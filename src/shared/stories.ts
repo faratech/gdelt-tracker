@@ -1,3 +1,4 @@
+import { HOUR } from "./time.ts";
 import type { Article } from "./types.ts";
 
 /** Reports of the same event by different outlets. */
@@ -20,41 +21,102 @@ const MIN_WORDS = 3;
 const COMMON = 0.02;
 /** Only this many stories sharing a word are compared, latest first. */
 const LOOK_BACK = 60;
+/** Reports this far apart in time need more in common, as similar things happen again. */
+const APART_MS = 36 * HOUR;
+const ALIKE_APART = 0.5;
 
 const STOP = new Set(
   ("the and for are was were with from after over says say said new his her its how why what who will has have had " +
     "not you your this that but more than out into about can all one two first today news live update updates video " +
-    "watch photos photo der die das und den von mit les des une dans pour sur los las del por que con para una").split(" "),
+    "watch photos photo der die das und den von mit les des une dans pour sur los las del por que con para una " +
+    "january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec " +
+    "monday tuesday wednesday thursday friday saturday sunday").split(" "),
 );
 
 /** Scripts written without spaces between words. */
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
+const WORD = /[\p{L}\p{M}\p{N}]+/gu;
+
+/** "chips" and "chip" are the same word here. */
+const singular = (word: string): string => (word.length > 4 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word);
+
+/** Pages that list news. They resemble each other, but tell of nothing in particular. */
+const LISTING = /^(tag|topic|category|archives?)\s*:|\blatest\b.*\bnews\b|\bnews\b.*\blatest\b|\bnews today\b/i;
+
+/** Figures such as a magnitude, which tell apart events of one kind. */
+const figures = (title: string): number[] => ownPart(title).match(/\d+[.,]\d+/g)?.map((n) => Number(n.replace(",", "."))) ?? [];
+/** First reports of a figure are often corrected a little. */
+const REVISED = 0.04;
+
+/**
+ * Learns which words are names, from how headlines write them. Only headlines
+ * that keep capitals for names can tell, but what they show holds for the rest.
+ */
+class Names {
+  private readonly lean = new Map<string, number>();
+
+  learn(title: string): void {
+    const later = (title.match(WORD) ?? []).slice(1).filter((w) => w.length > 2 && !/\d/.test(w));
+    const capital = later.map((w) => /^\p{Lu}/u.test(w));
+    if (capital.filter(Boolean).length > later.length / 2) return;
+    for (const [i, word] of later.entries()) {
+      const key = singular(word.toLowerCase());
+      this.lean.set(key, (this.lean.get(key) ?? 0) + (capital[i] ? 1 : -1));
+    }
+  }
+
+  has(word: string): boolean {
+    return (this.lean.get(word) ?? 0) > 0;
+  }
+}
+
+/** Outlets often add their name after a separator. */
+const ownPart = (title: string): string => title.split(/\s+[|–—-]\s+|\s*[|｜]\s*/)[0] ?? "";
+
 /** The words that tell one headline from another. */
 export function headlineWords(title: string): Set<string> {
-  // Outlets often add their name after a separator.
-  const own = title.split(/\s+[|–—-]\s+|\s*[|｜]\s*/)[0] ?? "";
-  const words = split(own);
+  const words = split(ownPart(title));
   return words.size >= MIN_WORDS ? words : split(title);
 }
 
 function split(text: string): Set<string> {
   const words = new Set<string>();
-  for (const word of text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []) {
+  for (const word of text.toLowerCase().match(WORD) ?? []) {
     if (UNSPACED.test(word)) {
       const letters = [...word];
       for (let i = 0; i < letters.length - 1; i++) words.add(`${letters[i]}${letters[i + 1]}`);
     } else if (!STOP.has(word) && (word.length > 2 || /^\d\d$/.test(word))) {
-      // "chips" and "chip" are the same word here.
-      words.add(word.length > 4 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word);
+      words.add(singular(word));
     }
   }
   return words;
 }
 
-interface Group {
+interface Headline {
   words: Set<string>;
+  /** Those of the words that are names of people, places and so on. */
+  names: Set<string>;
+  figures: number[];
   weight: number;
+}
+
+/**
+ * Whether two headlines can be of one event. Having a town or a stock phrase in
+ * common is not enough: the same names must come with the same happening.
+ */
+function compatible(a: Headline, b: Headline, shared: string[], apart: boolean): boolean {
+  const covered = shared.length / Math.min(a.words.size, b.words.size);
+  if (shared.length < 2 || (shared.length < 3 && covered < 0.6)) return false;
+  const sharedNames = shared.filter((w) => a.names.has(w)).length;
+  if (sharedNames === 0 && a.names.size > 0 && b.names.size > 0) return false;
+  if (sharedNames === shared.length && covered < 0.6) return false;
+  return a.figures.length === 0 || b.figures.length === 0 || a.figures.some((n) => b.figures.some((m) => Math.abs(n - m) <= (apart ? 0 : m * REVISED)));
+}
+
+interface Group extends Headline {
+  from: number;
+  to: number;
   articles: Article[];
 }
 
@@ -65,8 +127,10 @@ interface Group {
 export function* grouping(articles: Iterable<Article>): Generator<void, Story[]> {
   const items: { article: Article; words: Set<string> }[] = [];
   const uses = new Map<string, number>();
+  const names = new Names();
   for (const article of articles) {
     const words = headlineWords(article.title);
+    names.learn(article.title);
     for (const word of words) uses.set(word, (uses.get(word) ?? 0) + 1);
     items.push({ article, words });
     yield;
@@ -85,17 +149,26 @@ export function* grouping(articles: Iterable<Article>): Generator<void, Story[]>
     let group = byTitle.get(title);
     let weight = 0;
     for (const word of words) weight += weigh(word);
-    if (!group && words.size >= MIN_WORDS) {
+    const headline: Headline = { words, weight, names: new Set([...words].filter((w) => names.has(w))), figures: figures(title) };
+    const listing = LISTING.test(title);
+    const at = time(article);
+    if (!group && !listing && words.size >= MIN_WORDS) {
       const candidates = new Set<Group>();
       for (const word of words) {
         for (const candidate of byWord.get(word)?.slice(-LOOK_BACK) ?? []) candidates.add(candidate);
       }
-      let best = ALIKE;
+      let best = 0;
       for (const candidate of candidates) {
+        const both: string[] = [];
         let shared = 0;
-        for (const word of words) if (candidate.words.has(word)) shared += weigh(word);
+        for (const word of words) {
+          if (!candidate.words.has(word)) continue;
+          both.push(word);
+          shared += weigh(word);
+        }
         const alike = shared / (weight + candidate.weight - shared);
-        if (alike >= best) {
+        const apart = Math.max(candidate.from - at, at - candidate.to) > APART_MS;
+        if (alike >= Math.max(best, apart ? ALIKE_APART : ALIKE) && compatible(headline, candidate, both, apart)) {
           best = alike;
           group = candidate;
         }
@@ -103,10 +176,12 @@ export function* grouping(articles: Iterable<Article>): Generator<void, Story[]>
     }
     if (group) {
       group.articles.push(article);
+      group.from = Math.min(group.from, at);
+      group.to = Math.max(group.to, at);
     } else {
-      group = { words, weight, articles: [article] };
+      group = { ...headline, from: at, to: at, articles: [article] };
       groups.push(group);
-      for (const word of words) {
+      for (const word of listing ? [] : words) {
         const count = uses.get(word) ?? 0;
         if (count < 2 || count > common) continue;
         const sharing = byWord.get(word);

@@ -34,6 +34,23 @@ describe("grouping headlines", () => {
     );
   });
 
+  it("keeps apart events that only share a place, a stock phrase or a kind", () => {
+    const apart = [
+      ["M2.7 earthquake strikes near Santa Cruz, Chile", "1906 Santa Cruz hurricane"],
+      ["M2.5 earthquake strikes near Pica, Chile", "M3.2 earthquake strikes near Pica, Chile"],
+      ["Winter Haven woman charged with attempted murder", "Winter Haven shooting suspect in custody"],
+      ["Juvenile hospitalized after possible accidental shooting in Circleville", "Man hospitalized after accidental shooting in Reisterstown"],
+      ["Tag: Weather – NBC 7 San Diego", "Tag: San Diego weather – NBC 7 San Diego"],
+    ];
+    for (const pair of apart) assert.deepEqual(sizes(pair), [1, 1], pair[0]);
+  });
+
+  it("allows for corrected figures, unless the reports are days apart", () => {
+    const quakes = ["Japan issues advisory after 7.4 earthquake off Hokkaido", "Advisory in Japan after 7.2 earthquake off Hokkaido"];
+    assert.deepEqual(sizes(quakes), [2]);
+    assert.equal(groupStories(quakes.map((t, i) => report(t, { seenAt: i * 5 * 86_400_000 }))).length, 2);
+  });
+
   it("compares scripts without spaces, and leaves short headlines alone", () => {
     assert.deepEqual(sizes(["日本の北部で強い地震が発生", "日本の北部で強い地震、津波注意報", "中国の経済成長が減速"]), [2, 1]);
     assert.deepEqual(sizes(["Live", "Live", "Sport"]), [2, 1]);
