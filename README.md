@@ -48,6 +48,7 @@ All settings are environment variables, and all are optional.
 | `TRUST_PROXY` | off | Set to `1` behind a reverse proxy, so visitors are told apart by `X-Forwarded-For` |
 | `GDELT_API_BASE` | `https://api.gdeltproject.org/api/v2/doc/doc` | Where to find GDELT |
 | `GDELT_FIXTURE` | off | Set to `1` to use recorded sample data |
+| `ARCHIVE` | on | Set to `0` to stop keeping the last day of articles in memory. Searches then wait for GDELT |
 | `TRANSLATE` | on | Set to `0` to turn headline translation off |
 | `TRANSLATE_DIR` | a temporary folder | Where to keep downloaded translation models |
 | `NODE_USE_ENV_PROXY` | off | Node's own setting: `1` makes it use `HTTPS_PROXY` |
@@ -62,20 +63,28 @@ docker build -t gdelt-tracker . && docker run -p 8000:8000 gdelt-tracker
 
 Without Docker, run `npm ci && npm run build`, then `node dist/server.js`. Only `dist/` and `package.json` are needed at run time. `/healthz` answers `ok`.
 
-Run a single instance. The cache and the spacing between GDELT requests are kept in memory.
+Run a single instance. The cache, the articles and the spacing between GDELT requests are kept in memory.
+
+## How a search works
+
+1. **Straight away**, the server searches its own copy of the last 24 hours of articles, by headline and summary. The copy comes from the [article lists](https://blog.gdeltproject.org/announcing-the-gdelt-article-list-rss-feed/) GDELT publishes as files. It loads in a few seconds at start (about 100 MB), is updated every 2 minutes, and takes about 400 MB of memory.
+2. **When GDELT answers**, its own results are added. They take longer, but GDELT searches the full text of articles in every language, and goes back 7 days.
+
+If GDELT is busy, the first results stay and the page says what is missing. Searches using quotes or brackets go only to GDELT.
 
 ## GDELT's limits
 
 GDELT allows one request every 5 seconds from an IP address, and answers `429` beyond that. The server is built around this:
 
 - Answers are cached for 15 minutes, which is how often GDELT updates.
-- Identical searches made at the same time share one request.
+- A narrower period or country is answered from a wider search, if that one was complete.
+- Identical searches made at the same time share one request, and a search nobody is waiting for is given up.
 - Requests wait in a short queue, and are retried when GDELT refuses or drops them.
 - If GDELT stays unavailable, an earlier answer up to a day old is shown and labelled.
 
 On shared addresses, including most cloud platforms, other people's requests may count towards the same limit. Searches there can take a minute or fail, and the page then retries by itself.
 
-GDELT returns up to 250 articles per search.
+GDELT returns up to 250 articles per search, and the server adds up to 500 of its own.
 
 ## Translation
 
@@ -97,6 +106,7 @@ Headlines are translated by the server itself, using the open models that Mozill
 | `q` | yes | Search term, up to 200 characters |
 | `timespan` | no | `1h`, `6h`, `24h` (default), `3d` or `7d` |
 | `country` | no | Country name, such as `South Korea` |
+| `wait` | no | `1` waits for GDELT's own results. Without it, an answer may be marked `pending` |
 | `refresh` | no | `1` asks GDELT again if the cached answer is over 2 minutes old |
 
 The reply is a `NewsResponse`, and errors are an `ErrorResponse`; both are defined in [`src/shared/types.ts`](src/shared/types.ts). `GET /api/translations` takes the same parameters, for a search already made. It sends the headlines in English as they are ready: each line is a JSON list of `Translation`.
@@ -119,7 +129,7 @@ npm run typecheck && npm test
 
 ```
 src/shared/   types, countries, time and query rules used by both sides
-src/server/   HTTP server, GDELT client, cache, rate limit, translation
+src/server/   HTTP server, GDELT client, article archive, cache, rate limit, translation
 src/client/   page, map, time strip, article list, dialogs
 test/         unit tests, browser checks and the recorded sample
 ```

@@ -14,6 +14,8 @@ export interface State {
   query: SearchQuery;
   data: NewsResponse | null;
   loading: boolean;
+  /** True while GDELT's full-text results are awaited behind the quick ones. */
+  adding: boolean;
   failure: Failure | null;
   /** True while the page is waiting to retry by itself. */
   retrying: boolean;

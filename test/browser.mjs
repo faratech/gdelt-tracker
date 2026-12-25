@@ -216,6 +216,35 @@ await Promise.all([
     assert.equal(calls, 2);
   }),
 
+  check("quick results show first, and GDELT's are added without losing the place", {}, async (page) => {
+    let release;
+    let busy = true;
+    const answer = new Promise((resolve) => (release = resolve));
+    await page.route("**/api/news*", async (route) => {
+      const wait = new URL(route.request().url()).searchParams.get("wait") === "1";
+      const json = await (await route.fetch()).json();
+      if (!wait) return route.fulfill({ json: { ...json, pending: true, articles: json.articles.slice(0, 40) } });
+      if (busy) {
+        busy = false;
+        return route.fulfill({ status: 503, json: { error: { code: "upstream_busy", message: "Busy", retryAfter: 1 } } });
+      }
+      await answer;
+      return route.fulfill({ json });
+    });
+    await open(page);
+    assert.equal(await rows(page).count(), 40);
+    await page.getByText("this page will try it again").waitFor();
+    await page.getByText("Checking GDELT for more").waitFor();
+    const country = await pickCountry(page);
+    await page.locator("#feed").evaluate((list) => (list.scrollTop = 60));
+    const before = await rows(page).count();
+    release();
+    await page.waitForFunction(() => document.querySelector("#progress").hidden);
+    assert.ok((await rows(page).count()) > before);
+    assert.equal(await page.locator("#country").inputValue(), country);
+    assert.equal(await page.locator("#feed").evaluate((list) => list.scrollTop), 60);
+  }),
+
   check("a newer search wins over a slower earlier one", {}, async (page) => {
     await open(page);
     await page.route("**/api/news?q=slow*", async (route) => {

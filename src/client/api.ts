@@ -11,13 +11,18 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Get the articles for a search. Without `wait`, the answer comes at once but
+ * may be marked pending; with it, GDELT's full-text results are waited for.
+ */
 export async function fetchNews(
   query: SearchQuery,
-  refresh: boolean,
+  { refresh, wait }: { refresh: boolean; wait: boolean },
   signal: AbortSignal,
 ): Promise<NewsResponse> {
   const params = paramsFromQuery(query);
   if (refresh) params.set("refresh", "1");
+  if (wait) params.set("wait", "1");
 
   let response: Response;
   try {

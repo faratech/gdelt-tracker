@@ -21,13 +21,14 @@ export class Feed {
     this.events = events;
   }
 
-  update(articles: Article[], selected: string | null, now: number): void {
+  update(articles: Article[], selected: string | null, now: number, keepPlace = false): void {
     const same =
       articles.length === this.shown.length && articles.every((a, i) => a === this.shown[i]);
     if (!same) {
+      const top = keepPlace ? this.list.scrollTop : 0;
       this.shown = articles;
       this.list.replaceChildren(...articles.map((a) => this.row(a, now)));
-      this.list.scrollTop = 0;
+      this.list.scrollTop = top;
     } else {
       this.refreshHeadlines();
     }

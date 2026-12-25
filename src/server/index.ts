@@ -7,9 +7,10 @@ import { gzip } from "node:zlib";
 import { findCountry } from "../shared/countries.ts";
 import { keywordProblem, type SearchQuery } from "../shared/query.ts";
 import { isTimespan, MINUTE } from "../shared/time.ts";
-import type { ErrorResponse } from "../shared/types.ts";
+import type { ErrorResponse, NewsResponse } from "../shared/types.ts";
 import { GdeltClient, NewsError } from "./gdelt.ts";
 import { RateLimiter } from "./rateLimit.ts";
+import { Archive } from "./archive.ts";
 import { fixtureGet } from "./fixture.ts";
 import { Translator, WorkerBackend } from "./translate/translator.ts";
 import { loadAssets, serveAsset } from "./assets.ts";
@@ -35,6 +36,10 @@ const gdelt = new GdeltClient({
     spacingMs: 0,
   }),
 });
+// Loading takes a few seconds, and searches made meanwhile wait for it.
+const archive = sample || env.ARCHIVE === "0" ? null : new Archive();
+const archiveReady = Promise.race([archive?.start(), new Promise((r) => setTimeout(r, 15_000).unref())]);
+const quickLimiter = new RateLimiter(120, MINUTE);
 const limiter = new RateLimiter(intFromEnv("GDELT_RATE_LIMIT", 20), MINUTE);
 const assets = loadAssets(new URL("./public/", import.meta.url));
 
@@ -89,16 +94,47 @@ async function news(req: IncomingMessage, res: ServerResponse, params: URLSearch
   const query = parseQuery(params);
   const refresh = params.get("refresh") === "1";
 
-  // Cached answers cost nothing, so only searches that reach GDELT are counted.
-  let response = gdelt.cached(query, refresh);
-  if (!response) {
-    const wait = limiter.hit(clientAddress(req));
-    if (wait > 0) {
-      throw new NewsError("rate_limited", "That is a lot of searches in a minute.", wait);
-    }
-    response = await gdelt.search(query, refresh);
+  limit(quickLimiter, req);
+  await archiveReady;
+
+  let full = gdelt.cached(query, refresh);
+  if (!full && params.get("wait") !== "1") {
+    const quick = combine(query, undefined);
+    if (quick) return sendJson(req, res, 200, quick);
   }
-  sendJson(req, res, 200, response);
+  if (!full) {
+    // Cached answers cost nothing, so only searches that reach GDELT are counted.
+    limit(limiter, req);
+    const left = new AbortController();
+    res.on("close", () => left.abort());
+    full = await gdelt.search(query, refresh, left.signal);
+  }
+  sendJson(req, res, 200, combine(query, full));
+}
+
+function limit(rate: RateLimiter, req: IncomingMessage): void {
+  const wait = rate.hit(clientAddress(req));
+  if (wait > 0) throw new NewsError("rate_limited", "That is a lot of searches in a minute.", wait);
+}
+
+/** Join GDELT's results, if there are any yet, with the server's own headline matches. */
+function combine(query: SearchQuery, full: NewsResponse | undefined): NewsResponse | undefined {
+  const quick = archive?.search(query);
+  if (!quick) return full;
+  const base: NewsResponse = full ?? {
+    query: { q: query.q, timespan: query.timespan, country: query.country?.name ?? null },
+    fetchedAt: quick.updatedAt,
+    stale: false,
+    sample: false,
+    translates: translator !== null,
+    pending: true,
+    capped: false,
+    articles: [],
+  };
+  const urls = new Set(base.articles.map((a) => a.url));
+  const titles = new Set(base.articles.map((a) => a.title.toLowerCase()));
+  const extra = quick.articles.filter((a) => !urls.has(a.url) && !titles.has(a.title.toLowerCase()));
+  return { ...base, capped: base.capped || quick.capped, articles: [...base.articles, ...extra] };
 }
 
 /**
@@ -106,7 +142,8 @@ async function news(req: IncomingMessage, res: ServerResponse, params: URLSearch
  * Only GDELT's headlines are translated, never text from the request.
  */
 async function translations(req: IncomingMessage, res: ServerResponse, params: URLSearchParams) {
-  const news = gdelt.last(parseQuery(params));
+  const query = parseQuery(params);
+  const news = combine(query, gdelt.last(query));
   if (!translator || !news) throw new NewsError("not_found", "There is nothing to translate.");
   const left = new AbortController();
   res.on("close", () => left.abort());

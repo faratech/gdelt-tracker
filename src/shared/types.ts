@@ -22,7 +22,12 @@ export interface NewsResponse {
   sample: boolean;
   /** True when /api/translations can translate the headlines. */
   translates: boolean;
-  /** True when GDELT returned as many articles as it allows for one search. */
+  /**
+   * True when these are only the server's own headline matches from the last
+   * day. Ask again with wait=1 to add GDELT's full-text results.
+   */
+  pending: boolean;
+  /** True when there may be more articles than are given here. */
   capped: boolean;
   articles: Article[];
 }

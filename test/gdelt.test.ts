@@ -70,6 +70,48 @@ describe("GdeltClient", () => {
     assert.equal(calls.length, 2);
   });
 
+  it("narrows a complete wider search instead of asking again", async () => {
+    const at = (n: number, seendate: string, sourcecountry: string) => article(n, { seendate, sourcecountry });
+    const now = 1_000_000_000;
+    const stamp = (ago: number) => new Date(now - ago).toISOString().replace(/[-:]|\.\d+/g, "");
+    const { client, calls } = setUp([ok(at(1, stamp(0), "France"), at(2, stamp(0), "Spain"), at(3, stamp(120 * MINUTE), "France"))]);
+    await client.search(query());
+    const result = await client.search({ ...query("flood", "France"), timespan: "1h" });
+    assert.deepEqual(result.articles.map((a) => a.url), ["https://example.com/1"]);
+    assert.equal(calls.length, 1);
+  });
+
+  it("gives up a search nobody waits for, so the next one does not queue behind it", async () => {
+    const asked: string[] = [];
+    const { client } = setUp([], {
+      get: (url) => {
+        asked.push(url.searchParams.get("query") ?? "");
+        return asked.length === 1 ? new Promise(() => undefined) : Promise.resolve(ok(article(1))());
+      },
+    });
+    const left = new AbortController();
+    const first = client.search(query("old"), false, left.signal);
+    const refused = assert.rejects(first);
+    await new Promise((r) => setTimeout(r, 5));
+    const second = client.search(query("new"));
+    left.abort();
+    await refused;
+    assert.equal((await second).articles.length, 1);
+    assert.deepEqual(asked, ['"old"', '"new"']);
+  });
+
+  it("keeps a search going while anyone still waits for it", async () => {
+    let answer: (reply: Reply) => void = () => undefined;
+    const { client } = setUp([], { get: () => new Promise((resolve) => (answer = resolve)) });
+    const left = new AbortController();
+    const [first, second] = [client.search(query(), false, left.signal), client.search(query())];
+    await new Promise((r) => setTimeout(r, 5));
+    left.abort();
+    answer(ok(article(1))());
+    assert.equal((await second).articles.length, 1);
+    await first;
+  });
+
   it("lets a refresh ask again after two minutes, not before", async () => {
     const { client, calls, advance } = setUp([ok(article(1))]);
     await client.search(query());

@@ -1,6 +1,6 @@
 import { findCountry } from "../shared/countries.ts";
 import { buildGdeltQuery, MAX_RECORDS, queryKey, type SearchQuery } from "../shared/query.ts";
-import { DAY, MINUTE, parseSeenDate } from "../shared/time.ts";
+import { DAY, MINUTE, parseSeenDate, TIMESPANS, type Timespan } from "../shared/time.ts";
 import type { Article, ErrorCode, NewsResponse } from "../shared/types.ts";
 import { Cache } from "./cache.ts";
 import { httpGet, type Get, type Reply } from "./httpGet.ts";
@@ -50,10 +50,17 @@ export interface GdeltOptions {
   log?: (message: string) => void;
 }
 
+/** A search under way, given up when nobody is waiting for it any more. */
+interface Job {
+  result: Promise<NewsResponse>;
+  readers: number;
+  abandoned: AbortController;
+}
+
 export class GdeltClient {
   private readonly options: Required<GdeltOptions>;
   private readonly cache: Cache<NewsResponse>;
-  private readonly inFlight = new Map<string, Promise<NewsResponse>>();
+  private readonly inFlight = new Map<string, Job>();
   private tail: Promise<unknown> = Promise.resolve();
   private queued = 0;
   private nextAllowedAt = 0;
@@ -78,36 +85,80 @@ export class GdeltClient {
 
   /** The cached answer, if it is recent enough to use without asking GDELT. */
   cached(query: SearchQuery, refresh = false): NewsResponse | undefined {
-    return this.cache.get(queryKey(query), refresh ? REFRESH_MS : FRESH_MS);
+    const maxAge = refresh ? REFRESH_MS : FRESH_MS;
+    return this.cache.get(queryKey(query), maxAge) ?? this.narrowed(query, maxAge);
+  }
+
+  /** Answer from a wider search, if that one found everything there was. */
+  private narrowed(query: SearchQuery, maxAge: number): NewsResponse | undefined {
+    const spans = Object.keys(TIMESPANS) as Timespan[];
+    for (const timespan of spans.slice(spans.indexOf(query.timespan))) {
+      for (const country of new Set([query.country, null])) {
+        const wider = this.cache.get(queryKey({ ...query, timespan, country }), maxAge);
+        if (!wider || wider.capped) continue;
+        const since = wider.fetchedAt - TIMESPANS[query.timespan].ms;
+        return {
+          ...wider,
+          query: { q: query.q, timespan: query.timespan, country: query.country?.name ?? null },
+          articles: wider.articles.filter(
+            (a) => (a.seenAt ?? 0) >= since && (!query.country || a.country === query.country.name),
+          ),
+        };
+      }
+    }
+    return undefined;
   }
 
   /** The last answer to a search, however old. */
   last(query: SearchQuery): NewsResponse | undefined {
-    return this.cache.get(queryKey(query), STALE_MS);
+    return this.cached(query) ?? this.cache.get(queryKey(query), STALE_MS);
   }
 
-  async search(query: SearchQuery, refresh = false): Promise<NewsResponse> {
+  /** @param left Aborted when the reader goes away, so that others need not wait behind them. */
+  async search(query: SearchQuery, refresh = false, left?: AbortSignal): Promise<NewsResponse> {
     const hit = this.cached(query, refresh);
     if (hit) return hit;
 
     const key = queryKey(query);
-    const pending = this.inFlight.get(key);
-    if (pending) return pending;
+    const job = this.inFlight.get(key) ?? this.begin(key, query);
+    job.readers++;
+    const leave = (): void => {
+      if (--job.readers > 0) return;
+      job.abandoned.abort();
+      if (this.inFlight.get(key) === job) this.inFlight.delete(key);
+    };
+    if (left?.aborted) leave();
+    else left?.addEventListener("abort", leave, { once: true });
+    try {
+      return await job.result;
+    } finally {
+      left?.removeEventListener("abort", leave);
+    }
+  }
 
-    const job = this.load(key, query).finally(() => this.inFlight.delete(key));
+  private begin(key: string, query: SearchQuery): Job {
+    const abandoned = new AbortController();
+    const job: Job = {
+      readers: 0,
+      abandoned,
+      result: this.load(key, query, abandoned.signal).finally(() => {
+        if (this.inFlight.get(key) === job) this.inFlight.delete(key);
+      }),
+    };
     this.inFlight.set(key, job);
     return job;
   }
 
-  private async load(key: string, query: SearchQuery): Promise<NewsResponse> {
+  private async load(key: string, query: SearchQuery, abandoned: AbortSignal): Promise<NewsResponse> {
     try {
-      const articles = await this.enqueue(() => this.fetchWithRetry(query));
+      const articles = await this.enqueue(() => this.fetchWithRetry(query, abandoned));
       const response: NewsResponse = {
         query: { q: query.q, timespan: query.timespan, country: query.country?.name ?? null },
         fetchedAt: this.options.now(),
         stale: false,
         sample: this.options.sample,
         translates: this.options.translates,
+        pending: false,
         capped: articles.received >= MAX_RECORDS,
         articles: articles.list,
       };
@@ -135,21 +186,25 @@ export class GdeltClient {
     return run;
   }
 
-  private async fetchWithRetry(query: SearchQuery): Promise<ParsedArticles> {
-    const { now, sleep, spacingMs, deadlineMs, log } = this.options;
+  private async fetchWithRetry(query: SearchQuery, abandoned: AbortSignal): Promise<ParsedArticles> {
+    const { now, sleep, deadlineMs, log } = this.options;
+    const given = once(abandoned).then(() => {
+      throw new NewsError("upstream_failed", "Nobody is waiting for this search.");
+    });
+    given.catch(() => undefined);
     const giveUpAt = now() + deadlineMs;
     let throttled = false;
 
     for (let attempt = 1; ; attempt++) {
       const wait = this.nextAllowedAt - now();
-      if (wait > 0) await sleep(wait);
+      if (wait > 0) await Promise.race([sleep(wait), given]);
+      if (abandoned.aborted) await given;
       try {
-        return await this.fetchOnce(query);
+        return await Promise.race([this.fetchOnce(query), given]);
       } catch (error) {
         if (!(error instanceof TransientError)) throw error;
         throttled = error.throttled;
         log(`GDELT attempt ${attempt} failed: ${error.message}`);
-        if (throttled) this.nextAllowedAt = now() + spacingMs * Math.min(attempt, 3);
         if (this.nextAllowedAt >= giveUpAt) break;
       }
     }
@@ -170,6 +225,8 @@ export class GdeltClient {
     }).toString();
 
     let reply: Reply;
+    // Set before as well as after, in case this is abandoned halfway.
+    this.nextAllowedAt = now() + spacingMs;
     try {
       reply = await this.options.get(url, attemptTimeoutMs);
     } catch (error) {
@@ -185,6 +242,12 @@ export class GdeltClient {
     return parseArticleList(body, query.q);
   }
 }
+
+const once = (signal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal.aborted) resolve();
+    else signal.addEventListener("abort", () => resolve(), { once: true });
+  });
 
 interface ParsedArticles {
   list: Article[];
@@ -264,7 +327,7 @@ function str(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function httpUrl(value: unknown): string | null {
+export function httpUrl(value: unknown): string | null {
   if (typeof value !== "string" || !URL.canParse(value)) return null;
   const url = new URL(value);
   return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;

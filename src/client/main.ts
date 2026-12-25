@@ -1,5 +1,5 @@
 import { findCountry } from "../shared/countries.ts";
-import { keywordProblem, MAX_RECORDS, paramsFromQuery, queryFromParams, type SearchQuery } from "../shared/query.ts";
+import { keywordProblem, paramsFromQuery, queryFromParams, type SearchQuery } from "../shared/query.ts";
 import { formatAge, isTimespan, MINUTE, TIMESPANS } from "../shared/time.ts";
 import type { Article, NewsResponse } from "../shared/types.ts";
 import { ApiError, fetchNews, fetchTranslations, type Failure } from "./api.ts";
@@ -40,6 +40,7 @@ const state: State = {
   ...fromAddress(),
   data: null,
   loading: false,
+  adding: false,
   failure: null,
   retrying: false,
   language: null,
@@ -71,34 +72,65 @@ async function load({ refresh = false, keep = false, attempt = 0 } = {}): Promis
   const controller = new AbortController();
   current = controller;
   state.loading = true;
+  state.adding = false;
   state.translating = false;
   state.failure = null;
   render();
 
   try {
-    const data = await fetchNews(state.query, refresh, controller.signal);
+    const data = await fetchNews(state.query, { refresh, wait: false }, controller.signal);
     if (controller.signal.aborted) return;
-    state.data = data;
     if (!keep) state.language = null;
     state.range = null;
-    void translate(data, controller.signal);
+    // With nothing found yet, keep the page in its loading state.
+    show(data.pending && data.articles.length === 0 ? null : data, controller.signal);
+    if (data.pending) await addFullResults(refresh, controller.signal);
   } catch (error) {
     if (controller.signal.aborted) return;
-    state.failure =
-      error instanceof ApiError
-        ? error.failure
-        : { code: "internal", message: "The page could not read the reply." };
+    fail(error, () => void load({ refresh, keep, attempt: attempt + 1 }), attempt);
     // Results for another search would be misleading under this one's name.
     if (!keep) state.data = null;
-    // GDELT's limit often clears within a minute, so keep trying for a while.
-    const wait = "retryAfter" in state.failure ? state.failure.retryAfter : undefined;
-    state.retrying = state.failure.code === "upstream_busy" && wait !== undefined && attempt < AUTO_RETRIES;
-    if (state.retrying && wait !== undefined) {
-      retryTimer = setTimeout(() => void load({ refresh, keep, attempt: attempt + 1 }), wait * 1000);
-    }
+    state.loading = false;
+    render();
   }
-  state.loading = false;
+}
+
+/** Wait for GDELT's own search, which can take a minute, and add what it finds. */
+async function addFullResults(refresh: boolean, signal: AbortSignal, attempt = 0): Promise<void> {
+  state.adding = true;
+  state.loading = state.data === null;
+  state.failure = null;
   render();
+  try {
+    const data = await fetchNews(state.query, { refresh, wait: true }, signal);
+    if (signal.aborted) return;
+    state.adding = false;
+    show(data, signal, true);
+  } catch (error) {
+    if (signal.aborted) return;
+    state.adding = false;
+    state.loading = false;
+    fail(error, () => void addFullResults(refresh, signal, attempt + 1), attempt);
+    render();
+  }
+}
+
+function show(data: NewsResponse | null, signal: AbortSignal, keepPlace = false): void {
+  state.data = data;
+  state.loading = data === null;
+  render(keepPlace);
+  if (data) void translate(data, signal);
+}
+
+/** Record a failure, and try again later if GDELT is only busy: its limit often clears within a minute. */
+function fail(error: unknown, again: () => void, attempt: number): void {
+  state.failure =
+    error instanceof ApiError
+      ? error.failure
+      : { code: "internal", message: "The page could not read the reply." };
+  const wait = "retryAfter" in state.failure ? state.failure.retryAfter : undefined;
+  state.retrying = state.failure.code === "upstream_busy" && wait !== undefined && attempt < AUTO_RETRIES;
+  if (state.retrying && wait !== undefined) retryTimer = setTimeout(again, wait * 1000);
 }
 
 /** Fetch English headlines. The page is complete without them, so failures only leave the originals. */
@@ -121,7 +153,7 @@ async function translate(data: NewsResponse, signal: AbortSignal): Promise<void>
 
 function renderHeadlines(): void {
   el.translating.textContent = state.translating ? "Translating…" : "";
-  feed.update(visible(), state.country, Date.now());
+  feed.update(visible(), state.country, Date.now(), true);
 }
 
 function search(query: Partial<SearchQuery>): void {
@@ -171,7 +203,7 @@ function visible(): Article[] {
   return sorted(filtered(state), state.sort);
 }
 
-function render(): void {
+function render(keepPlace = false): void {
   const now = Date.now();
   const { data } = state;
   const articles = visible();
@@ -182,7 +214,7 @@ function render(): void {
   check(el.mode, state.mode);
   el.layout.classList.toggle("is-loading", state.loading);
   el.layout.setAttribute("aria-busy", String(state.loading));
-  el.progress.hidden = !state.loading;
+  el.progress.hidden = !state.loading && !state.adding;
   el.refresh.disabled = state.loading;
 
   const { places } = toPlaces(filtered(state, "country"));
@@ -203,7 +235,7 @@ function render(): void {
   el.englishRow.hidden = !data?.translates || !data.articles.some((a) => a.language !== "" && a.language !== "English");
   el.english.checked = state.english;
   el.translating.textContent = state.translating ? "Translating…" : "";
-  feed.update(articles, state.country, now);
+  feed.update(articles, state.country, now, keepPlace);
 }
 
 function renderSummary(articles: Article[], now: number): void {
@@ -223,7 +255,15 @@ function renderSummary(articles: Article[], now: number): void {
   const parts = [`Updated ${formatAge(data.fetchedAt, now).toLowerCase()}.`];
   if (data.sample) parts.unshift("Recorded articles about earthquakes, not live news.");
   if (data.stale) parts.unshift("GDELT is not answering, so this is an earlier result.");
-  if (data.capped) parts.push(`There may be more: GDELT returns up to ${MAX_RECORDS} per search.`);
+  if (data.capped) parts.push("There may be more than are shown.");
+  if (data.pending) {
+    const scope = "These match in the headline or summary, from the last 24 hours.";
+    parts.push(
+      state.adding
+        ? `${scope} Checking GDELT for more…`
+        : `${scope} GDELT's full search is ${state.failure?.code === "upstream_busy" ? "busy" : "not answering"}${state.retrying ? ", so this page will try it again" : ""}.`,
+    );
+  }
   el.status.textContent = parts.join(" ");
   el.status.classList.toggle("is-warning", data.stale || data.sample);
 }
@@ -259,7 +299,8 @@ function renderChips(): void {
 }
 
 function renderNotice(articles: Article[]): void {
-  if (state.failure) {
+  // Quick results stand by themselves; the status line says what is missing.
+  if (state.failure && !state.data?.pending) {
     const { title, advice } = explain(state.failure, state.retrying);
     const retry = h("button", { type: "button", className: "solid" }, state.retrying ? "Try now" : "Try again");
     retry.addEventListener("click", () => void load({ keep: state.data !== null }));
