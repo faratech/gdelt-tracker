@@ -18,7 +18,7 @@ const FILE_MINUTES = [1, 2];
 const LATE_MS = HOUR;
 const POLL_MS = 2 * MINUTE;
 const DOWNLOADS = 8;
-const MAX_FOUND = 500;
+const MAX_FOUND = 2000;
 const SUMMARY_LENGTH = 300;
 
 /** Fetch a file, or null if it does not exist. */
@@ -49,6 +49,8 @@ export class Archive {
   private readonly now: () => number;
   private readonly log: (message: string) => void;
   private updatedAt: number | null = null;
+  /** Called after new articles are loaded. */
+  onArticles: () => void = () => undefined;
 
   constructor(getFile: GetFile = download, now = Date.now, log = (message: string) => console.error(message)) {
     this.getFile = getFile;
@@ -82,14 +84,17 @@ export class Archive {
       }
     }
     let failure: unknown = null;
+    let added = false;
     const queue = wanted.values();
     await Promise.all(
       Array.from({ length: DOWNLOADS }, async () => {
         for (const time of queue) {
           try {
             const file = await this.getFile(`${FILES}${stamp(time)}.gal.json.gz`);
-            if (file) this.slices.set(time, await toSlice(time, file));
-            else if (now - time > LATE_MS) this.missing.add(time);
+            if (file) {
+              this.slices.set(time, await toSlice(time, file));
+              added = true;
+            } else if (now - time > LATE_MS) this.missing.add(time);
           } catch (error) {
             // It is asked for again at the next update.
             failure = error;
@@ -99,6 +104,7 @@ export class Archive {
     );
     if (failure) this.log(`Article files could not all be read: ${failure instanceof Error ? failure.message : failure}`);
     else this.updatedAt = now;
+    if (added) this.onArticles();
   }
 
   /** Which country each outlet publishes from, by its domain. */
@@ -115,6 +121,21 @@ export class Archive {
       this.outlets = outlets;
     } catch (error) {
       this.log(`The list of outlets could not be read: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+
+  /** Every recent article in one language, newest first. */
+  *recent(ms: number, language: string): Generator<Article> {
+    const ending = Buffer.from(`\t${language}`);
+    const since = this.now() - ms;
+    for (const [, slice] of [...this.slices].sort(([a], [b]) => b - a)) {
+      if (slice.seenAt < since) continue;
+      for (let line = 0; line < slice.recordStarts.length; line++) {
+        const end = (slice.recordStarts[line + 1] ?? slice.records.length + 1) - 1;
+        if (slice.records.compare(ending, 0, ending.length, end - ending.length, end) === 0) {
+          yield this.article(slice, line, "");
+        }
+      }
     }
   }
 

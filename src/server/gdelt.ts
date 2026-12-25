@@ -159,6 +159,7 @@ export class GdeltClient {
         sample: this.options.sample,
         translates: this.options.translates,
         pending: false,
+        coveredFrom: null,
         capped: articles.received >= MAX_RECORDS,
         articles: articles.list,
       };

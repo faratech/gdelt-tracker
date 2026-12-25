@@ -29,7 +29,23 @@ export interface NewsResponse {
   pending: boolean;
   /** True when there may be more articles than are given here. */
   capped: boolean;
+  /** Articles from before this time may be missing. Null if the whole period is covered. */
+  coveredFrom: number | null;
   articles: Article[];
+}
+
+/** The most widely covered stories. Each is a list of reports, newest first. */
+export interface TopResponse {
+  /** How far back the stories go. */
+  hours: number;
+  fetchedAt: number;
+  sample: boolean;
+  stories: Article[][];
+}
+
+/** How many articles a search has gained, or null if that needs GDELT's own search. */
+export interface CountsResponse {
+  counts: (number | null)[];
 }
 
 /** One headline in English. /api/translations sends a list of these on each line. */

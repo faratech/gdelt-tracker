@@ -69,6 +69,32 @@ describe("Archive", () => {
     assert.equal(find("(flood OR storm)"), undefined);
   });
 
+  it("gives the newest matches when there are too many, and says so", async () => {
+    const many = Array.from({ length: 2100 }, (_, i) => story(`Flood ${i}`));
+    const { archive } = await setUp({ "202601021201": [story("Flood now")], "202601020901": many });
+    const found = archive.search({ q: "flood", timespan: "24h", country: null });
+    assert.equal(found?.articles.length, 2000);
+    assert.equal(found?.capped, true);
+    assert.equal(found?.articles[0]?.title, "Flood now");
+  });
+
+  it("lists recent articles in one language, and says when new ones arrive", async () => {
+    const files = {
+      "202601021201": [story("New"), story("Neu", { lang: "de" }), story("Not German", { lang: "en" })],
+      "202601020901": [story("Old")],
+    };
+    const { archive, asked } = await setUp(files);
+    assert.deepEqual([...archive.recent(HOUR, "en")].map((a) => a.title), ["New", "Not German"]);
+    let told = 0;
+    archive.onArticles = () => told++;
+    await archive.update();
+    assert.equal(told, 0);
+    Object.assign(files, { "202601021202": [story("Late")] });
+    await archive.update();
+    assert.equal(told, 1);
+    assert.ok(asked.length > 0);
+  });
+
   it("asks again only for files that may still come, and forgets old ones", async () => {
     const files: Record<string, object[]> = { "202601020001": [story("Old flood")] };
     const { archive, asked, find, advance } = await setUp(files);
