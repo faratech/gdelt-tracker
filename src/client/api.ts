@@ -1,5 +1,5 @@
 import { paramsFromQuery, type SearchQuery } from "../shared/query.ts";
-import type { ErrorResponse, NewsResponse, Translation } from "../shared/types.ts";
+import type { ErrorResponse, NewsResponse, TopResponse, Translation } from "../shared/types.ts";
 
 export type Failure = ErrorResponse["error"] | { code: "offline"; message: string };
 
@@ -23,17 +23,35 @@ export async function fetchNews(
   const params = paramsFromQuery(query);
   if (refresh) params.set("refresh", "1");
   if (wait) params.set("wait", "1");
+  const news = await get<NewsResponse>(`/api/news?${params}`, signal);
+  if (!news) throw new ApiError({ code: "internal", message: "The server sent an empty answer." });
+  return news;
+}
 
+/** Get what the server already has, without asking GDELT. Null if that is nothing. */
+export function fetchQuick(query: SearchQuery, signal: AbortSignal): Promise<NewsResponse | null> {
+  const params = paramsFromQuery(query);
+  params.set("quick", "1");
+  return get<NewsResponse>(`/api/news?${params}`, signal);
+}
+
+export async function fetchTop(signal: AbortSignal): Promise<TopResponse> {
+  const top = await get<TopResponse>("/api/top", signal);
+  if (!top) throw new ApiError({ code: "internal", message: "The server sent an empty answer." });
+  return top;
+}
+
+async function get<T>(address: string, signal: AbortSignal): Promise<T | null> {
   let response: Response;
   try {
-    response = await fetch(`/api/news?${params}`, { signal });
+    response = await fetch(address, { signal });
   } catch (error) {
     if (signal.aborted) throw error;
     throw new ApiError({ code: "offline", message: "The server could not be reached." });
   }
-
+  if (response.status === 204) return null;
   const body: unknown = await response.json().catch(() => null);
-  if (response.ok && body) return body as NewsResponse;
+  if (response.ok && body) return body as T;
   const failure = (body as ErrorResponse | null)?.error;
   throw new ApiError(
     failure ?? { code: "internal", message: `The server answered with HTTP ${response.status}.` },

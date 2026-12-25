@@ -19,7 +19,7 @@ const page = {
         const found = built.find(([, output]) => output.entryPoint === source);
         return found[0].slice(out.length);
       };
-      const font = built.find(([path]) => /archivo-latin-wght-normal.*\.woff2$/.test(path));
+      const font = built.find(([path]) => /schibsted-grotesk-latin-wght-normal.*\.woff2$/.test(path));
       const html = (await readFile("src/client/index.html", "utf8"))
         .replace("{{styles}}", entry("src/client/styles.css"))
         .replace("{{theme}}", entry("src/client/theme.ts"))

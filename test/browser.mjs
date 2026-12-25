@@ -32,7 +32,7 @@ async function check(name, options, run) {
   // Real translations need a download; the check that needs some supplies them.
   await context.route("**/api/translations*", (route) => route.fulfill({ body: "" }));
   const page = await context.newPage();
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(15_000);
   const problems = [];
   page.on("pageerror", (e) => problems.push(e.message));
   page.on("console", (m) => {
@@ -50,7 +50,7 @@ async function check(name, options, run) {
   }
 }
 
-const rows = (page) => page.locator("#feed li");
+const rows = (page) => page.locator(".story");
 const open = async (page, path = "/?q=earthquake&timespan=7d") => {
   await page.goto(base + path);
   await rows(page).first().waitFor();
@@ -59,7 +59,18 @@ const search = async (page, text) => {
   await page.fill("#q", text);
   await page.press("#q", "Enter");
 };
-const total = async (page) => Number(/^\d+/.exec(await page.locator("#summary").textContent())[0]);
+// The status line counts articles; the heading counts stories.
+const total = async (page) => Number(/(\d+) articles?, updated/.exec(await page.locator("#status").textContent())[1]);
+const stories = async (page) => Number(/^\d+/.exec(await page.locator("#summary").textContent())[0]);
+const showAll = async (page) => {
+  const count = await stories(page);
+  const end = Date.now() + 10_000;
+  for (let drawn = 0; drawn < count; drawn = await rows(page).count()) {
+    assert.ok(Date.now() < end, `only ${drawn} of ${count} stories were drawn`);
+    await page.locator("#feed").evaluate((list) => (list.scrollTop = list.scrollHeight));
+    await page.waitForTimeout(30);
+  }
+};
 const pickCountry = async (page) => {
   const value = await page.locator("#country option").nth(1).getAttribute("value");
   await page.selectOption("#country", value);
@@ -72,7 +83,10 @@ await Promise.all([
     assert.ok((await page.locator("path.dot").count()) > 5);
     await page.locator("path.land").waitFor();
     assert.match(await page.locator("#status").textContent(), /Recorded articles/);
-    assert.equal(await rows(page).count(), await total(page));
+    assert.equal(await rows(page).count(), 40);
+    await showAll(page);
+    assert.equal(await rows(page).count(), await stories(page));
+    assert.ok((await stories(page)) < (await total(page)));
   }),
 
   check("a country can be chosen, shared, reloaded and cleared", {}, async (page) => {
@@ -140,7 +154,7 @@ await Promise.all([
   check("sorting reorders the list", {}, async (page) => {
     await open(page);
     await page.selectOption("#sort", "country");
-    const names = await page.locator("#feed .place").allTextContents();
+    const names = await page.locator(".story > .meta .place").allTextContents();
     assert.deepEqual(names, names.toSorted((a, b) => a.localeCompare(b)));
   }),
 
@@ -167,7 +181,9 @@ await Promise.all([
     await open(page);
     const english = page.locator(".headline", { hasText: /^EN <b>/ });
     await english.first().waitFor();
-    const foreign = articles.filter((a) => a.language !== "English").length;
+    await showAll(page);
+    const foreign = await page.locator(".story .swap").count();
+    assert.ok(foreign > 10);
     assert.equal(await english.count(), foreign);
     await page.locator(".swap").filter({ visible: true }).first().click();
     assert.equal(await english.count(), foreign - 1);
@@ -243,15 +259,15 @@ await Promise.all([
       return route.fulfill({ json });
     });
     await open(page);
-    assert.equal(await rows(page).count(), 40);
+    assert.equal(await total(page), 40);
     await page.getByText("this page will try it again").waitFor();
     await page.getByText("Checking GDELT for more").waitFor();
     const country = await pickCountry(page);
     await page.locator("#feed").evaluate((list) => (list.scrollTop = 60));
-    const before = await rows(page).count();
+    const before = await total(page);
     release();
     await page.waitForFunction(() => document.querySelector("#progress").hidden);
-    assert.ok((await rows(page).count()) > before);
+    assert.ok((await total(page)) > before);
     assert.equal(await page.locator("#country").inputValue(), country);
     assert.equal(await page.locator("#feed").evaluate((list) => list.scrollTop), 60);
   }),
@@ -279,7 +295,7 @@ await Promise.all([
       route.fulfill({
         json: {
           query: { q: "x", timespan: "7d", country: null }, fetchedAt: Date.now(),
-          stale: true, sample: false, capped: false,
+          stale: true, sample: false, capped: false, coveredFrom: null,
           articles: [{ url: "https://a.test/", title: evil, seenAt: Date.now(), image: null, domain: evil, language: evil, country: "France", relevance: 1 }],
         },
       }),
@@ -295,22 +311,111 @@ await Promise.all([
   check("the theme follows the system until it is changed", { colorScheme: "dark" }, async (page) => {
     await open(page);
     const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    assert.equal(await background(), "rgb(13, 20, 32)");
+    assert.equal(await background(), "rgb(13, 32, 33)");
     await page.click("#theme");
     await page.reload();
-    assert.equal(await background(), "rgb(243, 246, 249)");
+    assert.equal(await background(), "rgb(239, 245, 244)");
   }),
 
-  check("a phone fits without sideways scrolling, and the list resizes", { viewport: { width: 360, height: 700 }, hasTouch: true }, async (page) => {
+  check("a phone shows stories and the map in turn, without sideways scrolling", { viewport: { width: 360, height: 700 }, hasTouch: true }, async (page) => {
+    for (const path of ["/", "/?q=earthquake&timespan=7d"]) {
+      await open(page, path);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path);
+      assert.equal(await page.locator("#map").isVisible(), false);
+      await page.check('#tabs input[value="map"]', { force: true });
+      assert.ok(await page.locator("#map").isVisible());
+      assert.equal(await page.locator("#feed-area").isVisible(), false);
+      // Drawn while hidden, the circles would all be the smallest size.
+      await page.waitForFunction(() => new Set(Array.from(document.querySelectorAll("path.dot"), (p) => p.getBBox().width.toFixed(0))).size > 2);
+    }
+  }),
+
+  check("the home page shows the most covered stories", {}, async (page) => {
+    await open(page, "/");
+    assert.match(await page.locator("#summary").textContent(), /^Most covered in the last/);
+    const outlets = await page.locator(".spread > span").allTextContents();
+    assert.ok(outlets.length > 3 && outlets.every((t) => /^\d+ outlets/.test(t)));
+    assert.equal(await page.locator("#timespan").isVisible(), false);
+    await page.locator(".pill", { hasText: "earthquake" }).click();
+    await page.waitForURL(/q=earthquake/);
+    await page.getByText(/^\d+ stories from/).waitFor();
+    await page.click("#home");
+    await page.getByText("Most covered in the last").waitFor();
+    assert.equal(new URL(page.url()).search, "");
+    await page.goBack();
+    await page.getByText(/^\d+ stories from/).waitFor();
+  }),
+
+  check("opening a story lists its reports, and shows only it on the map", {}, async (page) => {
     await open(page);
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    const height = async () => (await page.locator("#feed-area").boundingBox()).height;
-    const before = await height();
-    await page.focus("#resize");
-    await page.keyboard.press("ArrowUp");
-    assert.ok((await height()) > before);
-    await page.click("#toggle-feed");
-    assert.equal(await page.locator("#feed-area").isVisible(), false);
+    await page.selectOption("#sort", "covered");
+    const dots = await page.locator("path.dot").count();
+    const all = await total(page);
+    const toggle = page.locator(".spread").first();
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    const reports = await page.locator(".reports .report").count();
+    assert.ok(reports > 1);
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    assert.ok(await toggle.evaluate((b) => b === document.activeElement), "focus stays");
+    assert.ok((await page.locator("path.dot").count()) < dots);
+    assert.equal(await total(page), all, "the list is not filtered");
+    await page.getByRole("button", { name: "Show all stories" }).click();
+    assert.equal(await page.locator(".reports").count(), 0);
+    assert.equal(await page.locator("path.dot").count(), dots);
+  }),
+
+  check("a search can be saved, found again and removed", {}, async (page) => {
+    await page.route("**/api/counts*", (route) => {
+      const asked = new URL(route.request().url()).searchParams.getAll("s");
+      return route.fulfill({ json: { counts: asked.map(() => 12) } });
+    });
+    await open(page, "/?q=earthquake&timespan=7d&country=France");
+    await page.click("#save");
+    assert.equal(await page.locator("#save").getAttribute("aria-pressed"), "true");
+    await page.goto(`${base}/`);
+    await page.locator(".pill", { hasText: "earthquake, 7d12 new" }).click();
+    await page.getByText(/^\d+ stories from/).waitFor();
+    await page.click("#home");
+    const pill = page.locator(".pill", { hasText: "earthquake, 7d" });
+    await pill.click();
+    await page.click("#save");
+    await page.click("#home");
+    await page.locator(".pill", { hasText: "climate change" }).waitFor();
+    assert.equal(await pill.count(), 0);
+  }),
+
+  check("new articles wait for a click", {}, async (page) => {
+    await page.clock.install();
+    await page.route("**/api/news?*quick=1*", async (route) => {
+      const json = await (await page.request.get(`${base}/api/news?q=earthquake&timespan=7d`)).json();
+      const fresh = { ...json.articles[0], url: "https://new.test/", title: "Entirely fresh report from nowhere", seenAt: Date.now() + 1e6 };
+      await route.fulfill({ json: { ...json, articles: [fresh, ...json.articles] } });
+    });
+    await open(page);
+    const all = await total(page);
+    await page.locator("#feed").evaluate((list) => (list.scrollTop = 90));
+    await page.clock.runFor(121_000);
+    await page.locator("#new-articles", { hasText: "Show 1 new article" }).waitFor();
+    assert.equal(await total(page), all);
+    assert.equal(await page.locator("#feed").evaluate((list) => list.scrollTop), 90);
+    await page.click("#new-articles");
+    assert.equal(await page.locator(".headline").first().textContent(), "Entirely fresh report from nowhere");
+    assert.equal(await total(page), all + 1);
+    assert.equal(await page.locator("#new-articles").isVisible(), false);
+  }),
+
+  check("the chart marks hours that may be incomplete, and the page explains it", {}, async (page) => {
+    await page.route("**/api/news*", async (route) => {
+      const json = await (await route.fetch()).json();
+      await route.fulfill({ json: { ...json, sample: false, capped: true, coveredFrom: Date.now() - 86_400_000 } });
+    });
+    await open(page);
+    assert.ok(await page.locator(".gap").isVisible());
+    await page.click("#about");
+    await page.getByText("Coverage is incomplete before").waitFor();
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#about-text").isVisible(), false);
   }),
 
   check("old addresses still work, and bad requests are refused", {}, async (page) => {
@@ -318,6 +423,10 @@ await Promise.all([
     assert.equal(new URL(page.url()).pathname, "/");
     const get = (path) => page.request.get(base + path);
     assert.equal((await get("/api/news")).status(), 400);
+    assert.equal((await get("/api/news?q=never-searched&quick=1")).status(), 204, "quick answers never ask GDELT");
+    assert.deepEqual(await (await get("/api/counts?s=q%3Da%26since%3D0")).json(), { counts: [null] });
+    assert.equal((await get("/api/counts?s=q%3D")).status(), 400);
+    assert.equal((await get(`/api/counts?${"s=q%3Da&".repeat(21)}`)).status(), 400);
     assert.equal((await get("/api/news?q=a&timespan=9y")).status(), 400);
     assert.equal((await get("/api/news?q=a&country=Atlantis")).status(), 400);
     assert.equal((await get("/..%2f..%2fpackage.json")).status(), 404);

@@ -3,7 +3,8 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import { csvField, fileName, toCsv } from "../src/client/export.ts";
-import { filtered, sorted, type State } from "../src/client/state.ts";
+import { filtered, order, visibleStories, type State } from "../src/client/state.ts";
+import { newArticles } from "../src/client/loader.ts";
 import { toBins } from "../src/client/timeline.ts";
 import { httpGet } from "../src/server/httpGet.ts";
 import { RateLimiter } from "../src/server/rateLimit.ts";
@@ -11,6 +12,7 @@ import { relevance } from "../src/server/relevance.ts";
 import { Cache } from "../src/server/cache.ts";
 import { findCountry } from "../src/shared/countries.ts";
 import { buildGdeltQuery, keywordProblem, paramsFromQuery, queryFromParams } from "../src/shared/query.ts";
+import { toStory, type Story } from "../src/shared/stories.ts";
 import { ageBand, formatAge, HOUR, MINUTE, parseSeenDate, TIMESPANS, type Timespan } from "../src/shared/time.ts";
 import type { Article } from "../src/shared/types.ts";
 
@@ -75,7 +77,7 @@ describe("time", () => {
     for (const timespan of Object.keys(TIMESPANS) as Timespan[]) {
       const span = TIMESPANS[timespan].ms;
       const articles = [0, 0.3, 0.6, 1].map((share) => article({ seenAt: NOW - span * share }));
-      const bins = toBins(articles, timespan, NOW);
+      const bins = toBins(articles, span, NOW);
       assert.equal(bins.reduce((sum, b) => sum + b.count, 0), 4, timespan);
       assert.ok(bins.length <= 50);
     }
@@ -90,23 +92,43 @@ it("scores headlines by how much of the search they contain", () => {
   assert.equal(relevance("Bushfire spreads", '("wild fire" OR bushfire)'), 5);
 });
 
-it("filters and sorts without changing the loaded data", () => {
+describe("the list", () => {
   const list = [
-    article({ country: "", relevance: 9, seenAt: 1 }),
-    article({ country: "Peru", relevance: 2, seenAt: 3 }),
-    article({ country: "Chile", relevance: 2, seenAt: 2, language: "Spanish" }),
+    article({ url: "a", country: "", relevance: 9, seenAt: 1, title: "One" }),
+    article({ url: "b", country: "Peru", relevance: 2, seenAt: 3, title: "Two" }),
+    article({ url: "c", country: "Chile", relevance: 2, seenAt: 2, language: "Spanish", title: "Three" }),
   ];
-  const state = {
-    data: { articles: list },
-    country: "Peru",
-    language: null,
-    range: { from: 2, to: 4 },
-  } as unknown as State;
-  assert.deepEqual(filtered(state).map((a) => a.country), ["Peru"]);
-  assert.deepEqual(filtered(state, "country").map((a) => a.country), ["Peru", "Chile"]);
-  assert.deepEqual(sorted(list, "country").map((a) => a.country), ["Chile", "Peru", ""]);
-  assert.deepEqual(sorted(list, "relevance").map((a) => a.seenAt), [1, 3, 2]);
-  assert.equal(list[0]?.country, "");
+  const state = (extra: Partial<State>): State =>
+    ({ view: "search", stories: list.map((a) => toStory([a])), country: null, language: null, range: null, open: null, sort: null, ...extra }) as State;
+  const countries = (stories: Story[]): string[] => stories.map((s) => s.lead.country);
+
+  it("filters articles, and can leave a filter out", () => {
+    const peru = state({ country: "Peru", range: { from: 2, to: 4 } });
+    assert.deepEqual(filtered(peru).map((a) => a.country), ["Peru"]);
+    assert.deepEqual(filtered(peru, "country").map((a) => a.country), ["Peru", "Chile"]);
+    assert.deepEqual(filtered(state({ open: "c" })).map((a) => a.url), ["c"]);
+  });
+
+  it("counts only the outlets that pass the filters", () => {
+    const joined = toStory([article({ country: "Peru", domain: "a.pe" }), article({ country: "Chile", domain: "b.cl" })], "key");
+    const [story] = visibleStories(state({ stories: [joined], country: "Peru" }));
+    assert.deepEqual([story?.key, story?.outlets, story?.countries], ["key", 1, 1]);
+    assert.equal(visibleStories(state({ stories: [joined], country: "Cuba" })).length, 0);
+  });
+
+  it("sorts", () => {
+    const stories = [...list.map((a) => toStory([a])), toStory([article({ domain: "x", seenAt: 0, relevance: 0, country: "Mali" }), article({ domain: "y", seenAt: 0, relevance: 0, country: "Mali" })])];
+    assert.deepEqual(countries(order(stories, "country")), ["Chile", "Mali", "Peru", ""]);
+    assert.deepEqual(countries(order(stories, "relevance")), ["", "Peru", "Chile", "Mali"]);
+    assert.deepEqual(countries(order(stories, "newest")), ["Peru", "Chile", "", "Mali"]);
+    assert.equal(order(stories, "covered")[0]?.lead.country, "Mali");
+  });
+});
+
+it("finds articles that are not on the page yet", () => {
+  const known = [article({ url: "a", title: "Flood" })];
+  const latest = [article({ url: "a", title: "Flood!" }), article({ url: "b", title: "FLOOD" }), article({ url: "c", title: "Fire" })];
+  assert.deepEqual(newArticles(known, latest).map((a) => a.url), ["c"]);
 });
 
 describe("export", () => {
@@ -114,7 +136,7 @@ describe("export", () => {
     assert.equal(csvField('say "hi", ok'), '"say ""hi"", ok"');
     assert.equal(csvField("=1+1"), "'=1+1");
     assert.equal(csvField(null), "");
-    assert.match(toCsv([{ ...article(), titleEnglish: "=Tale" }]), /^\ufefftitle,titleEnglish,url,.*\r\nStory,'=Tale,/);
+    assert.match(toCsv([{ ...article(), titleEnglish: "=Tale", story: "Story" }]), /^\ufefftitle,titleEnglish,url,.*\r\nStory,'=Tale,/);
   });
 
   it("makes safe file names", () => {

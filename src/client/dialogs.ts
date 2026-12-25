@@ -36,9 +36,11 @@ export function setUpDialogs(getState: () => State, getArticles: () => ExportedA
 
   byId("help", HTMLButtonElement).addEventListener("click", () => help.showModal());
   byId("share", HTMLButtonElement).addEventListener("click", () => {
-    const { query, country } = getState();
+    const { query, country, view } = getState();
     link.value = location.href;
-    const text = `News about ${query.q}${country ? ` from ${country}` : ""}, ${TIMESPANS[query.timespan].description}`;
+    const about = view === "home" ? "The most covered news stories" : `News about ${query.q}`;
+    const when = view === "home" ? "right now" : TIMESPANS[query.timespan].description;
+    const text = `${about}${country ? ` from ${country}` : ""}, ${when}`;
     byId("share-links", HTMLParagraphElement).replaceChildren(...shareLinks(link.value, text));
 
     const count = getArticles().length;
@@ -61,9 +63,9 @@ export function setUpDialogs(getState: () => State, getArticles: () => ExportedA
   });
 
   const save = (extension: "csv" | "json"): void => {
-    const { query } = getState();
+    const { query, view, hours } = getState();
     const articles = getArticles();
-    const name = fileName(query.q, query.timespan, extension);
+    const name = view === "home" ? fileName("top stories", `${hours}h`, extension) : fileName(query.q, query.timespan, extension);
     if (extension === "csv") download(name, "text/csv;charset=utf-8", toCsv(articles));
     else download(name, "application/json", toJson(articles));
     toast(`Downloaded ${name}`);

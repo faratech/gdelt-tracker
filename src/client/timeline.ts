@@ -1,23 +1,25 @@
-import { ageBand, DAY, HOUR, MINUTE, TIMESPANS, type AgeBand, type Timespan } from "../shared/time.ts";
+import { ageBand, DAY, HOUR, MINUTE, type AgeBand } from "../shared/time.ts";
 import type { Article } from "../shared/types.ts";
 import { h, plural } from "./dom.ts";
 import type { TimeRange } from "./state.ts";
 
-/** Bar width for each time range. GDELT's own resolution is 15 minutes. */
-const BIN_MS: Record<Timespan, number> = {
-  "1h": 15 * MINUTE,
-  "6h": 15 * MINUTE,
-  "24h": 30 * MINUTE,
-  "3d": 2 * HOUR,
-  "7d": 4 * HOUR,
-};
-const TICK_MS: Record<Timespan, number> = {
-  "1h": 15 * MINUTE,
-  "6h": HOUR,
-  "24h": 4 * HOUR,
-  "3d": 12 * HOUR,
-  "7d": DAY,
-};
+interface Scale {
+  /** The longest period this suits. */
+  upTo: number;
+  bar: number;
+  tick: number;
+}
+/** GDELT's own resolution is 15 minutes. */
+const SCALES: Scale[] = [
+  { upTo: HOUR, bar: 15 * MINUTE, tick: 15 * MINUTE },
+  { upTo: 6 * HOUR, bar: 15 * MINUTE, tick: HOUR },
+  { upTo: 12 * HOUR, bar: 15 * MINUTE, tick: 2 * HOUR },
+  { upTo: DAY, bar: 30 * MINUTE, tick: 4 * HOUR },
+  { upTo: 3 * DAY, bar: 2 * HOUR, tick: 12 * HOUR },
+  { upTo: Infinity, bar: 4 * HOUR, tick: DAY },
+];
+const TICK_WIDTH = 64;
+const scaleFor = (ms: number): Scale => SCALES.find((s) => ms <= s.upTo) as Scale;
 
 export interface Bin {
   from: number;
@@ -26,10 +28,11 @@ export interface Bin {
   age: AgeBand;
 }
 
-export function toBins(articles: Article[], timespan: Timespan, now: number): Bin[] {
-  const width = BIN_MS[timespan];
+/** Count articles over the last `ms` milliseconds. */
+export function toBins(articles: Article[], ms: number, now: number): Bin[] {
+  const width = scaleFor(ms).bar;
   const end = Math.floor(now / width) * width + width;
-  const start = Math.floor((now - TIMESPANS[timespan].ms) / width) * width;
+  const start = Math.floor((now - ms) / width) * width;
   const bins: Bin[] = [];
   const newest: number[] = [];
   for (let from = start; from < end; from += width) {
@@ -56,6 +59,7 @@ export class Timeline {
   private readonly onRange: (range: TimeRange | null) => void;
   private readonly plot = h("div", { className: "plot" });
   private readonly axis = h("div", { className: "axis" });
+  private readonly gap = h("div", { className: "gap" }, h("span", null, "Incomplete before this"));
   private readonly brush = h("div", { className: "brush", hidden: true });
   private readonly readout = h("div", { className: "tip strip-tip", hidden: true });
   private readonly from = slider("Start of period");
@@ -63,19 +67,21 @@ export class Timeline {
   private bins: Bin[] = [];
   private bars: HTMLElement[] = [];
   private range: TimeRange | null = null;
-  private timespan: Timespan = "24h";
+  private ms = DAY;
   private drag: { start: number; end: number } | null = null;
 
   constructor(root: HTMLElement, onRange: (range: TimeRange | null) => void) {
     this.root = root;
     this.onRange = onRange;
     root.append(this.from, this.to, this.plot, this.axis, this.readout);
+    new ResizeObserver(() => this.drawAxis()).observe(this.plot);
     this.listen();
   }
 
-  update(articles: Article[], timespan: Timespan, now: number, range: TimeRange | null): void {
-    this.bins = toBins(articles, timespan, now);
-    this.timespan = timespan;
+  /** @param coveredFrom Articles from before this time may be missing, which the chart says. */
+  update(articles: Article[], ms: number, now: number, range: TimeRange | null, coveredFrom: number | null): void {
+    this.bins = toBins(articles, ms, now);
+    this.ms = ms;
     this.range = range;
     const max = Math.max(1, ...this.bins.map((b) => b.count));
 
@@ -85,7 +91,12 @@ export class Timeline {
       if (bin.count === 0) bar.classList.add("is-empty");
       return bar;
     });
-    this.plot.replaceChildren(...this.bars, this.brush);
+    const [first, last] = [this.bins[0], this.bins.at(-1)];
+    this.gap.hidden = coveredFrom === null || !first || !last || coveredFrom <= first.from;
+    if (coveredFrom !== null && first && last) {
+      this.gap.style.width = `${Math.min(100, ((coveredFrom - first.from) / (last.to - first.from)) * 100)}%`;
+    }
+    this.plot.replaceChildren(this.gap, ...this.bars, this.brush);
     this.drawAxis();
 
     for (const input of [this.from, this.to]) {
@@ -101,14 +112,18 @@ export class Timeline {
     const first = this.bins[0];
     const last = this.bins.at(-1);
     if (!first || !last) return this.axis.replaceChildren();
-    const step = TICK_MS[this.timespan];
+    const step = scaleFor(this.ms).tick;
     // Line ticks up with local clock time, including half-hour time zones.
     const offset = new Date(last.to).getTimezoneOffset() * MINUTE;
     const ticks: HTMLElement[] = [];
+    // Drop labels that would touch on a narrow screen.
+    const room = (this.plot.offsetWidth * step) / (last.to - first.from);
+    const every = room > 0 ? Math.ceil(TICK_WIDTH / room) : 1;
+    let index = 0;
     for (let t = Math.ceil((first.from - offset) / step) * step + offset; t < last.to; t += step) {
       const left = ((t - first.from) / (last.to - first.from)) * 100;
-      if (left < 2 || left > 97) continue;
-      const tick = h("span", null, this.timespan === "7d" || this.timespan === "3d" ? dayLabel(t, step) : clock(t));
+      if (left < 3 || left > 96 || index++ % every !== 0) continue;
+      const tick = h("span", null, this.ms > DAY ? dayLabel(t, step) : clock(t));
       tick.style.left = `${left}%`;
       ticks.push(tick);
     }

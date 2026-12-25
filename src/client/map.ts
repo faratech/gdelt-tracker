@@ -25,8 +25,8 @@ const ATTRIBUTION =
   'Map: <a href="https://www.naturalearthdata.com/">Natural Earth</a>. ' +
   'News: <a href="https://www.gdeltproject.org/">GDELT</a>';
 const HEAT = {
-  light: { 0.2: "#c9d6ee", 0.5: "#4f74b8", 1: "#14213a" },
-  dark: { 0.2: "#24385f", 0.5: "#5b86d6", 1: "#e3ecff" },
+  light: { 0.2: "#a9d8d2", 0.5: "#1d8f86", 1: "#0c3a38" },
+  dark: { 0.2: "#1c4f4d", 0.5: "#1fa598", 1: "#dcfaf5" },
 };
 
 /** Group articles by the countries that can be drawn. */
@@ -92,6 +92,7 @@ export class NewsMap {
       const atHome = this.map.getZoom() <= this.map.getMinZoom();
       this.map.invalidateSize({ animate: false });
       this.fitWorld();
+      if (this.mode === "circles") this.sizeCircles();
       if (atHome) this.map.setView(this.map.getCenter(), this.map.getMinZoom(), { animate: false });
     }).observe(element);
   }
@@ -138,8 +139,6 @@ export class NewsMap {
       this.circleLayer.removeLayer(circle);
       this.circles.delete(name);
     }
-    const max = Math.max(1, ...this.places.map((p) => p.count));
-    const spread = Math.min(23, this.map.getSize().x / 26);
     // Largest first, so small circles are drawn on top and stay clickable.
     for (const place of this.places) {
       let circle = this.circles.get(place.name);
@@ -150,13 +149,22 @@ export class NewsMap {
         this.circles.set(place.name, circle);
         this.circleLayer.addLayer(circle);
       }
-      // Area, not radius, follows the count.
-      circle.setRadius(5 + spread * Math.sqrt(place.count / max));
       circle.setTooltipContent(tooltip(place, now));
       circle.bringToFront();
       circle.getElement()?.setAttribute("class", `leaflet-interactive ${this.classes(place, selected, now)}`);
     }
+    this.sizeCircles();
     this.highlight(this.highlighted);
+  }
+
+  /** Also needed when the map changes size: on a phone it starts out hidden. */
+  private sizeCircles(): void {
+    const max = Math.max(1, ...this.places.map((p) => p.count));
+    const spread = Math.min(23, this.map.getSize().x / 26);
+    // Area, not radius, follows the count.
+    for (const { name, count } of this.places) {
+      this.circles.get(name)?.setRadius(5 + spread * Math.sqrt(count / max));
+    }
   }
 
   private classes(place: Place, selected: string | null, now: number): string {

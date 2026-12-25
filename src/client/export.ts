@@ -1,9 +1,13 @@
 import type { Article } from "../shared/types.ts";
 
 /** An article with its English headline, if there is one. */
-export type ExportedArticle = Article & { titleEnglish: string | null };
+export type ExportedArticle = Article & {
+  titleEnglish: string | null;
+  /** The headline of the story it belongs to. */
+  story: string;
+};
 
-const COLUMNS = ["title", "titleEnglish", "url", "domain", "country", "language", "seenAt", "relevance"] as const;
+const COLUMNS = ["title", "titleEnglish", "url", "domain", "country", "language", "seenAt", "relevance", "story"] as const;
 
 /**
  * Format one CSV field. Text a spreadsheet would run as a formula gets a
