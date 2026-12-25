@@ -30,7 +30,7 @@ GDELT_FIXTURE=1 npm start
 
 - **The home page** ranks stories by how widely they are covered. It uses English headlines only, and a story needs at least 5 outlets in 3 countries. The cards can also be ordered by what is rising or newest.
 - **Stories** group reports with similar headlines. The number on a card is how many outlets reported it, and the marks show when. Pick one to see it on the globe, and **Read reports** to list its reports, the different headlines, and its countries. Grouping goes by headline, so it can split or join stories wrongly, and reports in different languages stay apart.
-- **The globe** lights up the countries whose outlets reported a story, which may not be where it happened. Taller beams mean more reports. Drag to turn it, scroll or pinch to zoom, and select a country to see only its outlets. The shading is daylight at the time shown.
+- **The globe** lights up the countries whose outlets reported a story, which may not be where it happened. Taller beams mean more reports. Outlets whose country is not known are counted in the side panel instead, as are over 70 sites of one syndicated network that are named after places they do not publish from. Drag to turn it, scroll or pinch to zoom, and select a country to see only its outlets. The shading is daylight at the time shown.
 - **Time** can be played or dragged along the bottom. Stories, countries and counts change to what was known then. **Watch it spread** plays one story from its first report. Shaded hours may be incomplete.
 - **Colour** is the age of the newest report: under 1 hour, under 6 hours, or older.
 - **Search** for a word or phrase and pick a period from 1 hour to 7 days. Several words are searched as an exact phrase. For combinations, use brackets, as in `("wild fire" OR bushfire)`.
@@ -137,7 +137,7 @@ npm run typecheck && npm test
 src/shared/   types, countries, story grouping, time and query rules used by both sides
 src/server/   HTTP server, GDELT client, article archive, top stories, cache, rate limit, translation
 src/client/   page, globe, story cards, time chart, side panel, saved items, dialogs
-scripts/      the globe's land dots, made at each build, and the translation model updater
+scripts/      the globe's dots and borders, made at each build, and the translation model updater
 test/         unit tests, browser checks and the recorded sample
 ```
 

@@ -4,7 +4,7 @@ import { findCountry } from "../shared/countries.ts";
 import type { SearchQuery } from "../shared/query.ts";
 import { DAY, HOUR, MINUTE, TIMESPANS } from "../shared/time.ts";
 import type { Article } from "../shared/types.ts";
-import { httpUrl, tidyTitle } from "./gdelt.ts";
+import { httpUrl, isPlaceless, tidyTitle } from "./gdelt.ts";
 import { relevance } from "./relevance.ts";
 
 const FILES = "https://data.gdeltproject.org/gdeltv3/gal/";
@@ -180,7 +180,7 @@ export class Archive {
       image: image || null,
       domain,
       language: languageName(language),
-      country: countryOf(domain, this.outlets),
+      country: isPlaceless(url) ? "" : countryOf(domain, this.outlets),
       relevance: relevance(title, phrase),
     };
   }

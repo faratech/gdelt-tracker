@@ -6,13 +6,15 @@ import { csvField, fileName, toCsv } from "../src/client/export.ts";
 import { newArticles } from "../src/client/loader.ts";
 import { toBins } from "../src/client/marks.ts";
 import { sameWords } from "../src/client/panel.ts";
-import { middleOf, sunAt, toPlaces } from "../src/client/places.ts";
+import { middleOf, middles, sunAt, toPlaces } from "../src/client/places.ts";
 import { look, passes, sameStory, type State } from "../src/client/state.ts";
+import { globeShapes } from "../scripts/land.ts";
+import { isPlaceless } from "../src/server/gdelt.ts";
 import { httpGet } from "../src/server/httpGet.ts";
 import { RateLimiter } from "../src/server/rateLimit.ts";
 import { relevance } from "../src/server/relevance.ts";
 import { Cache } from "../src/server/cache.ts";
-import { findCountry } from "../src/shared/countries.ts";
+import { COUNTRIES, findCountry } from "../src/shared/countries.ts";
 import { buildGdeltQuery, keywordProblem, paramsFromQuery, queryFromParams } from "../src/shared/query.ts";
 import { toStory } from "../src/shared/stories.ts";
 import { ageBand, formatAge, HOUR, MINUTE, parseSeenDate, TIMESPANS, type Timespan } from "../src/shared/time.ts";
@@ -144,6 +146,23 @@ describe("the stories", () => {
   });
 });
 
+it("draws every country on the globe, inside its own borders", async () => {
+  const { countries, borders } = await globeShapes();
+  const drawn = new Map(countries.map(([name, middle, dots]) => [name, { middle, dots }]));
+  assert.deepEqual(COUNTRIES.filter((c) => !drawn.has(c.name)).map((c) => c.name), []);
+  const [west = 0, north = 0] = drawn.get("United States")?.middle ?? [];
+  assert.ok(Math.abs(west + 980) < 30 && Math.abs(north - 395) < 20, "not pulled towards Alaska");
+  const france = drawn.get("France")?.dots ?? [];
+  assert.ok(france.every((v, i) => i % 2 === 1 || v > -60), "French Guiana is not lit up with France");
+  assert.ok((drawn.get("Taiwan")?.dots.length ?? 0) > 6);
+  assert.ok(borders.length > 150);
+});
+
+it("does not trust the place names of a syndicated network", () => {
+  assert.ok(isPlaceless("https://www.kenyastar.com/news/278812345/some-headline"));
+  for (const url of ["https://www.the-star.co.ke/news/2025-01-01-story/", "https://www.bbc.com/news/278812345", "https://a.com/news/278812/some-headline"]) assert.ok(!isPlaceless(url), url);
+});
+
 describe("the globe", () => {
   it("counts reports by country, and those without one", () => {
     const { places, unplaced } = toPlaces([article(), article({ country: "Peru" }), article({ seenAt: NOW }), article({ country: "" })]);
@@ -153,6 +172,7 @@ describe("the globe", () => {
 
   it("faces where most reports are", () => {
     const place = (name: string, count: number) => ({ name, count, newest: NOW });
+    middles.set("United States", [-98, 39.5]);
     const facing = middleOf([place("United States", 120), place("Japan", 1)]);
     assert.ok(facing && Math.abs(facing.lng + 98) < 5, String(facing?.lng));
     assert.equal(middleOf([]), null);

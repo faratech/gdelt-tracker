@@ -1,5 +1,5 @@
 // The build works this out from map outlines: see scripts/land.ts.
-declare module "land-dots" {
-  const land: [country: string, dots: number[]][];
-  export default land;
+declare module "globe-shapes" {
+  const shapes: import("../../scripts/land.ts").Globe;
+  export default shapes;
 }

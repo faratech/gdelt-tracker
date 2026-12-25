@@ -1,8 +1,8 @@
-import land from "land-dots";
+import shapes from "globe-shapes";
 import { findCountry } from "../shared/countries.ts";
 import { ageBand, HOUR, type AgeBand } from "../shared/time.ts";
 import { h, plural } from "./dom.ts";
-import { middleOf, positionOf, RAD, sunAt, vector, type Place, type Vector } from "./places.ts";
+import { middleOf, middles, positionOf, RAD, sunAt, vector, type Place, type Vector } from "./places.ts";
 
 export interface GlobeView {
   places: Place[];
@@ -19,11 +19,14 @@ const NARROW = 760;
 const MAX_ZOOM = 5;
 const stillness = matchMedia("(prefers-reduced-motion: reduce)");
 
-const LAND = land.map(([name, dots]) => {
-  const points: Vector[] = [];
-  for (let i = 0; i < dots.length; i += 2) points.push(vector((dots[i] ?? 0) / 10, (dots[i + 1] ?? 0) / 10));
-  return { name, points };
+const toVectors = (tenths: number[]): Vector[] =>
+  Array.from({ length: tenths.length / 2 }, (_, i) => vector((tenths[2 * i] ?? 0) / 10, (tenths[2 * i + 1] ?? 0) / 10));
+const LAND = shapes.countries.map(([name, [lng, lat], dots]) => {
+  middles.set(name, [lng / 10, lat / 10]);
+  return { name, points: toVectors(dots) };
 });
+const COASTS = shapes.coasts.map(toVectors);
+const BORDERS = shapes.borders.map(toVectors);
 
 /** A globe of dots. Countries reporting a story light up, with a beam as tall as their share of it. */
 export class Globe {
@@ -128,7 +131,7 @@ export class Globe {
     this.x = glide(this.x, x);
     this.y = glide(this.y, y);
     if (this.x !== x || this.y !== y) moving = true;
-    this.draw(time, this.x, this.y, radius * this.zoom);
+    this.draw(time, this.x, this.y, radius * this.zoom, moving || this.pointers.size > 0 || this.view.playing);
     const ripples = this.view.playing && !still && this.view.places.some((p) => this.joined(p));
     if (moving || ripples) this.wake();
   }
@@ -158,7 +161,7 @@ export class Globe {
 
   // ---- Drawing -------------------------------------------------------------
 
-  private draw(time: number, cx: number, cy: number, r: number): void {
+  private draw(time: number, cx: number, cy: number, r: number, moving: boolean): void {
     const { canvas, paint } = this;
     const { places, now, country } = this.view;
     const scale = Math.min(2, devicePixelRatio || 1);
@@ -176,7 +179,8 @@ export class Globe {
     this.drawBall(g, cx, cy, r);
 
     const heat = new Map(places.map((p) => [p.name, p]));
-    const size = r / 118;
+    // Zoomed in, the dots grow less than the land, so that its shape stays clear.
+    const size = r / 155 / this.zoom ** 0.55;
     for (const { name, points } of LAND) {
       const hot = heat.get(name);
       g.fillStyle = hot ? paint[ageBand(hot.newest, now)] : paint.dot;
@@ -195,7 +199,32 @@ export class Globe {
       g.fill();
     }
     g.globalAlpha = 1;
+    // The coasts are the slowest to draw and the least missed while the globe turns.
+    if (!moving) this.drawLines(g, COASTS, cx, cy, r, paint.dot, 0.55, 1);
+    this.drawLines(g, BORDERS, cx, cy, r, this.zoom > 1.6 ? paint.ink : paint.night, this.zoom > 1.6 ? 0.45 : 0.9, 1.6);
     this.drawBeams(g, time, cx, cy, r, w);
+  }
+
+  private drawLines(g: CanvasRenderingContext2D, lines: Vector[][], cx: number, cy: number, r: number, color: string, alpha: number, width: number): void {
+    g.strokeStyle = color;
+    g.globalAlpha = alpha;
+    g.lineWidth = width;
+    g.lineJoin = "round";
+    g.beginPath();
+    for (const line of lines) {
+      let drawing = false;
+      for (const point of line) {
+        const [x, y, z] = this.turn(point);
+        if (z < 0.02) drawing = false;
+        else if (drawing) g.lineTo(cx + x * r, cy - y * r);
+        else {
+          g.moveTo(cx + x * r, cy - y * r);
+          drawing = true;
+        }
+      }
+    }
+    g.stroke();
+    g.globalAlpha = 1;
   }
 
   /** The sphere, lit from where the sun is at the moment shown. */
@@ -351,6 +380,7 @@ export class Globe {
     canvas.addEventListener("pointercancel", (event) => {
       pointers.delete(event.pointerId);
       begin();
+      this.wake();
     });
     canvas.addEventListener("pointerleave", () => (this.tip.hidden = true));
     canvas.addEventListener(

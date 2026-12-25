@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import * as esbuild from "esbuild";
-import { landDots } from "./scripts/land.ts";
+import { globeShapes } from "./scripts/land.ts";
 
 const watch = process.argv.includes("--watch");
 const out = "dist/public";
@@ -33,12 +33,12 @@ const page = {
   },
 };
 
-/** Supply the dots that draw the land. */
+/** Supply the dots and lines that draw the land. */
 const land = {
   name: "land",
   setup(build) {
-    build.onResolve({ filter: /^land-dots$/ }, ({ path }) => ({ path, namespace: "land" }));
-    build.onLoad({ filter: /.*/, namespace: "land" }, async () => ({ contents: JSON.stringify(await landDots()), loader: "json" }));
+    build.onResolve({ filter: /^globe-shapes$/ }, ({ path }) => ({ path, namespace: "land" }));
+    build.onLoad({ filter: /.*/, namespace: "land" }, async () => ({ contents: JSON.stringify(await globeShapes()), loader: "json" }));
   },
 };
 

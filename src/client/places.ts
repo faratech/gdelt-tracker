@@ -14,8 +14,8 @@ export type Vector = readonly [x: number, y: number, z: number];
 export const RAD = Math.PI / 180;
 /** Degrees the globe tips, so that a story sits a little above the middle. */
 const TIP = 6;
-/** The capital of a wide country can be far from most of it. */
-const MIDDLES: Record<string, [lat: number, lng: number]> = { "United States": [39.5, -98] };
+/** The middle of each country, from the map. A capital can be far from most of its country. */
+export const middles = new Map<string, readonly [lng: number, lat: number]>();
 
 export const vector = (lng: number, lat: number): Vector => [
   Math.cos(lat * RAD) * Math.sin(lng * RAD),
@@ -50,7 +50,9 @@ export function toPlaces(articles: Article[]): { places: Place[]; unplaced: numb
 }
 
 export function positionOf(name: string): Vector {
-  const [lat, lng] = MIDDLES[name] ?? findCountry(name)?.position ?? [0, 0];
+  const middle = middles.get(name);
+  if (middle) return vector(...middle);
+  const [lat, lng] = findCountry(name)?.position ?? [0, 0];
   return vector(lng, lat);
 }
 

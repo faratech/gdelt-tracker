@@ -303,7 +303,7 @@ export function parseArticleList(body: string, keyword: string): ParsedArticles 
       image: httpUrl(item.socialimage),
       domain: str(item.domain) || new URL(url).hostname,
       language: str(item.language),
-      country: findCountry(country)?.name ?? country,
+      country: isPlaceless(url) ? "" : (findCountry(country)?.name ?? country),
       relevance: relevance(title, keyword),
     });
   }
@@ -333,6 +333,14 @@ export function httpUrl(value: unknown): string | null {
   const url = new URL(value);
   return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
 }
+
+/**
+ * One syndicated network runs over 70 sites named after places it does not publish
+ * from, such as kenyastar.com and iraqsun.com. All carry the same articles, so
+ * counting them by name would spread every story across the world. Only their
+ * addresses look like this: /news/278812345/some-headline
+ */
+export const isPlaceless = (url: string): boolean => /^https?:\/\/(www\.)?[^/.]+\.(com|net)\/news\/\d{9}\/[^/]+$/.test(url);
 
 /** GDELT puts spaces around punctuation ("2 . 7 - magnitude , says"). Undo that. */
 export function tidyTitle(title: string): string {

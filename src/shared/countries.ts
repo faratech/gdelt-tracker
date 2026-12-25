@@ -274,6 +274,8 @@ for (const [alias, name] of Object.entries(ALIASES)) {
   byKey.set(keyOf(alias), country);
 }
 
+export const COUNTRIES: readonly Country[] = [...new Set(byKey.values())];
+
 /** Look a country up by name, ignoring case, spacing and punctuation. */
 export function findCountry(name: string | null | undefined): Country | undefined {
   return name ? byKey.get(keyOf(name)) : undefined;
