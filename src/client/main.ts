@@ -2,30 +2,39 @@ import { findCountry } from "../shared/countries.ts";
 import { keywordProblem, paramsFromQuery, queryFromParams, type SearchQuery } from "../shared/query.ts";
 import { isTimespan, MINUTE, TIMESPANS } from "../shared/time.ts";
 import { setUpDialogs, toast } from "./dialogs.ts";
+import { STEPS } from "./dock.ts";
 import { h, storage } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
 import { Loader, newestSeen } from "./loader.ts";
-import { MAX_SAVED, SavedSearches } from "./saved.ts";
-import { visibleStories, type MapMode, type Sort, type State, type View } from "./state.ts";
-import { check, el, PageView, prefersEnglish, setIcon } from "./view.ts";
+import { MAX_SAVED, MAX_STORIES, readStories, SavedSearches, writeStories } from "./saved.ts";
+import { look, period, sameStory, type State, type View } from "./state.ts";
+import { el, PageView, prefersEnglish, setIcon } from "./view.ts";
+
+/** How long each step of a replay is shown. */
+const STEP_MS = 240;
+/** During a replay, a story must be this much wider than the leader to take its place. */
+const CLEARLY = 1.15;
 
 const state: State = {
   ...fromAddress(),
   data: null,
   stories: [],
+  kept: readStories(),
   hours: 12,
   loading: false,
   adding: false,
   failure: null,
   retrying: false,
   language: null,
-  range: null,
-  open: null,
-  sort: null,
+  at: null,
+  playing: null,
+  focus: null,
+  rank: "covered",
+  panel: null,
   translations: new Map(),
   translating: false,
   english: prefersEnglish(),
-  mode: "circles",
+  originals: new Set(),
 };
 
 /** The country in the address is a filter on the results, not a separate search. */
@@ -48,29 +57,41 @@ function address(): string {
 
 // ---- Actions ---------------------------------------------------------------
 
+/** Start again with another view: its own order, the latest time, and nothing left of the last one. */
+function open(changes: Partial<State>): void {
+  stop();
+  Object.assign(state, { rank: "covered", focus: null, at: null, panel: null, data: null, stories: [] }, changes);
+  el.suggest.hidden = true;
+  view.strip.toStart();
+  view.globe.follow();
+  void loader.load();
+}
+
 function search(query: Partial<SearchQuery>): void {
   const { country = null } = query;
   // A new topic starts afresh; a new period keeps the country that was chosen.
   const kept = country?.name ?? (query.q === undefined ? state.country : null);
-  Object.assign(state, { view: "search", sort: null, query: { ...state.query, ...query, country }, country: kept });
+  Object.assign(state, { view: "search", query: { ...state.query, ...query, country }, country: kept });
   history.pushState(null, "", address());
-  void loader.load();
+  open({});
 }
 
 function goHome(): void {
-  Object.assign(state, { view: "home", sort: null, country: null });
+  Object.assign(state, { view: "home", country: null });
   history.pushState(null, "", address());
-  void loader.load();
+  open({});
   void saved.count();
 }
 
 function selectCountry(country: string | null): void {
+  if (country === null && state.country === null) return;
   state.country = country === state.country ? null : country;
   history.replaceState(null, "", address());
-  if (state.country) view.map.reveal(state.country);
+  view.globe.follow();
   if (state.query.country && state.country !== state.query.country.name) {
     // Leaving a country-only search: go back to the worldwide one.
     state.query = { ...state.query, country: null };
+    stop();
     void loader.load({ keep: true });
     return;
   }
@@ -80,14 +101,98 @@ function selectCountry(country: string | null): void {
 function searchOnlyCountry(): void {
   const country = findCountry(state.country);
   if (!country) return;
+  stop();
   state.query = { ...state.query, country };
   void loader.load({ keep: true });
 }
 
+function pick(key: string | null): void {
+  if (state.playing) stop();
+  state.focus = key;
+  // On a phone the panel covers the story that was just picked.
+  if (state.panel === "stories" && matchMedia("(max-width: 760px)").matches) state.panel = null;
+  view.globe.follow();
+  view.render();
+}
+
+// ---- Time ------------------------------------------------------------------
+
+let timer: ReturnType<typeof setInterval> | undefined;
+
+function stop(): void {
+  clearInterval(timer);
+  state.playing = null;
+}
+
+function play(what: "story" | "all", from: number): void {
+  stop();
+  state.playing = what;
+  state.at = from;
+  if (what === "all") state.focus = null;
+  view.globe.follow();
+  timer = setInterval(advance, STEP_MS);
+  lead();
+  view.render();
+}
+
+function advance(): void {
+  const { from, to } = period(state);
+  const step = (to - from) / STEPS;
+  const next = (state.at ?? to) + step;
+  if (next > to - step / 2) {
+    if (state.playing === "all") state.focus = null;
+    state.at = null;
+    stop();
+  } else {
+    state.at = next;
+    lead();
+  }
+  view.render();
+}
+
+/** While all the news plays, show the story in the lead. A close race does not make it flicker. */
+function lead(): void {
+  if (state.playing !== "all" || state.view !== "home") return;
+  const { ranked } = look(state);
+  const [first] = ranked;
+  const held = ranked.find((s) => s.story.key === state.focus);
+  if (first && (!held || first.reach > held.reach * CLEARLY + 1)) state.focus = first.story.key;
+}
+
+function toggle(): void {
+  if (state.playing) {
+    stop();
+    view.render();
+    return;
+  }
+  const { from, to } = period(state);
+  if (state.at !== null) play(state.focus ? "story" : "all", state.at);
+  else play("all", from + (3 * (to - from)) / STEPS);
+}
+
+function replay(): void {
+  const { focus } = view.moment;
+  if (!focus) {
+    const { from, to } = period(state);
+    play("all", from + (to - from) / STEPS);
+    return;
+  }
+  const { from, to } = period(state);
+  const step = (to - from) / STEPS;
+  const first = Math.max(from, focus.story.articles.findLast((a) => a.seenAt !== null)?.seenAt ?? from);
+  state.focus = focus.story.key;
+  play("story", from + Math.ceil((first - from) / step) * step);
+}
+
+// ---- Set-up ----------------------------------------------------------------
+
 const saved = new SavedSearches();
 const loader = new Loader(state, {
-  render: (keepPlace) => view.render(keepPlace),
-  headlines: () => view.renderHeadlines(),
+  render: () => {
+    if (state.playing && state.at === null) stop();
+    view.render();
+  },
+  headlines: () => view.render(),
   waiting: (label) => {
     el.newArticles.hidden = label === "";
     el.newArticles.textContent = label;
@@ -96,42 +201,50 @@ const loader = new Loader(state, {
     if (state.view === "search") saved.markSeen(state.query, newestSeen(state.stories));
   },
 });
-const view = new PageView(
-  state,
-  saved,
-  {
-    selectCountry,
-    searchOnlyCountry,
-    search,
-    openStory: (key) => {
-      state.open = key;
-      view.render(true);
-    },
-    setRange: (range) => {
-      state.range = range;
-      view.render();
-    },
-    setLanguage: (language) => {
-      state.language = language;
-      view.render();
-    },
-    clearFilters: () => {
-      state.language = null;
-      state.range = null;
-      if (state.country) selectCountry(null);
-      else view.render();
-    },
-    retry: () => void loader.load({ keep: state.data !== null }),
+const view = new PageView(state, saved, {
+  selectCountry,
+  searchOnlyCountry,
+  search,
+  pick,
+  toggle,
+  setRank: (rank) => {
+    stop();
+    Object.assign(state, { rank, focus: null, at: null });
+    view.strip.toStart();
+    view.globe.follow();
+    view.render();
   },
-  isDark(),
-);
+  setPanel: (tab) => {
+    state.panel = tab;
+    view.render();
+  },
+  seek: (time) => {
+    // Stay with the story on show, whichever leads at that time.
+    state.focus ??= view.moment.focus?.story.key ?? null;
+    stop();
+    state.at = time;
+    view.render();
+  },
+  clearFilters,
+  swap: (article) => {
+    if (!state.originals.delete(article.url)) state.originals.add(article.url);
+    view.render();
+  },
+  retry: () => void loader.load({ keep: state.data !== null }),
+});
 saved.onChange = () => view.renderSaved();
+
+function clearFilters(): void {
+  state.language = null;
+  if (state.country) selectCountry(null);
+  else view.render();
+}
 
 setUpDialogs(
   () => state,
   () =>
-    visibleStories(state).flatMap((story) =>
-      story.articles.map((a) => ({
+    look(state).ranked.flatMap(({ story, seen }) =>
+      seen.map((a) => ({
         ...a,
         titleEnglish: a.language === "English" ? a.title : (state.translations.get(a.url) ?? null),
         story: story.lead.title,
@@ -145,36 +258,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-icon]")
   button.prepend(icon(button.dataset.icon as IconName));
   button.title = button.getAttribute("aria-label") ?? "";
 }
-
-function segments<T extends string>(fieldset: HTMLFieldSetElement, choices: [T, string, string?][], onPick: (value: T) => void): void {
-  for (const [value, label, title] of choices) {
-    const input = h("input", { type: "radio", name: fieldset.id, value });
-    if (title) input.setAttribute("aria-label", title);
-    input.addEventListener("change", () => onPick(value));
-    fieldset.append(h("label", { title: title ?? "" }, input, h("span", null, label)));
-  }
-}
-
-segments(
-  el.timespan,
-  Object.entries(TIMESPANS).map(([value, t]) => [value, t.label, `Search the ${t.description}`]),
-  (value) => {
-    if (isTimespan(value)) search({ timespan: value });
-  },
-);
-segments<MapMode>(
-  el.mode,
-  [["circles", "Circles"], ["groups", "Groups", "Groups: merge nearby countries"], ["heat", "Heat"]],
-  (mode) => {
-    state.mode = mode;
-    view.render(true);
-  },
-);
-// Only a phone shows these; a wider screen has room for both.
-segments<"stories" | "map">(el.tabs, [["stories", "Stories"], ["map", "Map"]], (tab) => {
-  el.layout.classList.toggle("show-map", tab === "map");
-});
-check(el.tabs, "stories");
+el.timespan.append(...Object.entries(TIMESPANS).map(([value, t]) => h("option", { value }, t.description.replace(/^l/, "L"))));
 
 el.home.addEventListener("click", (event) => {
   if (event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -193,15 +277,61 @@ el.search.addEventListener("submit", (event) => {
   search({ q: el.q.value.trim() });
 });
 el.q.addEventListener("input", () => el.q.setCustomValidity(""));
+el.q.addEventListener("focus", () => (el.suggest.hidden = false));
+el.q.addEventListener("click", () => (el.suggest.hidden = false));
+el.search.addEventListener("focusout", (event) => {
+  if (!(event.relatedTarget instanceof Node && el.search.contains(event.relatedTarget))) el.suggest.hidden = true;
+});
+el.search.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || el.suggest.hidden) return;
+  event.preventDefault();
+  if (el.suggest.contains(document.activeElement)) el.q.focus();
+  el.suggest.hidden = true;
+});
+// Pressing on a suggestion must not close the list before the click arrives, as Safari does not focus buttons.
+el.suggest.addEventListener("pointerdown", (event) => event.preventDefault());
 el.save.addEventListener("click", () => {
   const known = saved.find(state.query) !== undefined;
   if (!saved.toggle(state.query, newestSeen(state.stories))) toast(`You can save up to ${MAX_SAVED} searches. Remove one first.`);
-  else toast(known ? "Removed from saved searches" : "Search saved. Find it on the home page.");
+  else toast(known ? "Removed from saved searches" : "Search saved. Select the search box to find it again.");
 });
-el.refresh.addEventListener("click", () => void loader.load({ refresh: true, keep: true }));
+el.keep.addEventListener("click", () => {
+  const story = view.moment.focus?.story;
+  if (!story) return;
+  const known = sameStory(state.kept, story);
+  if (!known && state.kept.length >= MAX_STORIES) {
+    toast(`You can save up to ${MAX_STORIES} stories. Remove one first.`);
+    return;
+  }
+  state.kept = known ? state.kept.filter((s) => s !== known) : [story, ...state.kept];
+  writeStories(state.kept);
+  toast(known ? "Removed from saved stories" : "Story saved. Find it under Saved on the home page.");
+  view.render();
+});
+el.back.addEventListener("click", () => pick(null));
+el.replay.addEventListener("click", replay);
+el.read.addEventListener("click", () => {
+  state.panel = "reports";
+  view.render();
+});
+el.all.addEventListener("click", () => {
+  state.panel = state.panel === "stories" ? null : "stories";
+  view.render();
+});
+el.follow.addEventListener("click", () => view.globe.follow());
+el.previous.addEventListener("click", () => view.strip.step(-1));
+el.next.addEventListener("click", () => view.strip.step(1));
+el.clear.addEventListener("click", clearFilters);
+el.refresh.addEventListener("click", () => {
+  stop();
+  void loader.load({ refresh: true, keep: true });
+});
 el.newArticles.addEventListener("click", () => {
+  stop();
   loader.reveal();
-  document.getElementById("feed")?.focus({ preventScroll: true });
+});
+el.timespan.addEventListener("change", () => {
+  if (isTimespan(el.timespan.value)) search({ timespan: el.timespan.value });
 });
 el.country.addEventListener("change", () => selectCountry(el.country.value || null));
 el.language.addEventListener("change", () => {
@@ -212,22 +342,8 @@ el.english.addEventListener("change", () => {
   state.english = el.english.checked;
   storage.set("english", state.english ? "1" : "0");
   loader.retranslate();
-  view.renderHeadlines();
-});
-el.sort.addEventListener("change", () => {
-  state.sort = el.sort.value as Sort;
   view.render();
 });
-el.toggleFeed.addEventListener("click", () => {
-  el.layout.classList.toggle("wide-map");
-  showMapSize();
-});
-
-function showMapSize(): void {
-  const wide = el.layout.classList.contains("wide-map");
-  setIcon(el.toggleFeed, wide ? "compress" : "expand", wide ? "Show the stories again" : "Expand the map");
-  el.toggleFeed.setAttribute("aria-pressed", String(wide));
-}
 
 // ---- Theme -----------------------------------------------------------------
 
@@ -235,13 +351,12 @@ const systemDark = matchMedia("(prefers-color-scheme: dark)");
 
 function isDark(): boolean {
   const chosen = document.documentElement.dataset.theme;
-  return chosen ? chosen === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  return chosen ? chosen === "dark" : systemDark.matches;
 }
 
 function showTheme(): void {
-  const dark = isDark();
-  setIcon(el.theme, dark ? "sun" : "moon", dark ? "Use the light theme" : "Use the dark theme");
-  view.map.setTheme(dark);
+  setIcon(el.theme, "theme", isDark() ? "Use light colours" : "Use dark colours");
+  view.globe.setTheme();
 }
 
 el.theme.addEventListener("click", () => {
@@ -254,20 +369,21 @@ systemDark.addEventListener("change", showTheme);
 
 // ---- Start -----------------------------------------------------------------
 
-window.addEventListener("popstate", () => {
-  Object.assign(state, fromAddress(), { sort: null });
-  void loader.load();
+window.addEventListener("popstate", () => open(fromAddress()));
+window.addEventListener("storage", (event) => {
+  if (event.key !== "stories") return;
+  state.kept = readStories();
+  view.render();
 });
 
+// Ages change while the page stays open.
 setInterval(() => {
-  if (document.hidden) return;
-  view.refreshAges();
+  if (!document.hidden && !state.playing) view.render();
 }, MINUTE);
 setInterval(() => {
-  if (!document.hidden && state.view === "home") void saved.count();
+  if (!document.hidden) void saved.count();
 }, 2 * MINUTE);
 
 showTheme();
-showMapSize();
 void loader.load();
 void saved.count();

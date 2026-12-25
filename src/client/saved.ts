@@ -1,7 +1,8 @@
 import { findCountry } from "../shared/countries.ts";
 import { keywordProblem, paramsFromQuery, queryKey, type SearchQuery } from "../shared/query.ts";
 import { isTimespan } from "../shared/time.ts";
-import type { CountsResponse } from "../shared/types.ts";
+import { toStory, type Story } from "../shared/stories.ts";
+import type { Article, CountsResponse } from "../shared/types.ts";
 import { storage } from "./dom.ts";
 
 export interface Saved {
@@ -96,4 +97,40 @@ function read(): Saved[] {
     if (keywordProblem(q) || !isTimespan(timespan)) return [];
     return [{ query: { q, timespan, country: findCountry(params.get("country")) ?? null }, seen, fresh: null }];
   });
+}
+
+const STORIES_KEY = "stories";
+export const MAX_STORIES = 20;
+/** Reports kept of each, so that the browser's storage does not fill up. */
+const MAX_REPORTS = 200;
+
+const isArticle = (a: unknown): a is Article => {
+  if (typeof a !== "object" || a === null) return false;
+  const { url, title, domain, seenAt, country, language, image } = a as Record<string, unknown>;
+  return (
+    [title, domain, country, language].every((v) => typeof v === "string") &&
+    typeof url === "string" && /^https?:/.test(url) &&
+    (seenAt === null || typeof seenAt === "number") && (image === null || typeof image === "string")
+  );
+};
+
+/** Stories kept in this browser, so that they last after they leave the home page. */
+export function readStories(): Story[] {
+  let stored: unknown;
+  try {
+    stored = JSON.parse(storage.get(STORIES_KEY) ?? "[]");
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(stored)) return [];
+  return stored.slice(0, MAX_STORIES).flatMap((entry: unknown) => {
+    const articles = Array.isArray(entry) ? entry.filter(isArticle).map((a) => ({ ...a, relevance: 0 })) : [];
+    return articles.length > 0 ? [toStory(articles)] : [];
+  });
+}
+
+export function writeStories(stories: Story[]): void {
+  // Keep the first report, which marks where the story began.
+  const short = ({ articles }: Story): Article[] => (articles.length <= MAX_REPORTS ? articles : [...articles.slice(0, MAX_REPORTS - 1), ...articles.slice(-1)]);
+  storage.set(STORIES_KEY, JSON.stringify(stories.map(short)));
 }

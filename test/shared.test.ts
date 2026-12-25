@@ -3,16 +3,18 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import { csvField, fileName, toCsv } from "../src/client/export.ts";
-import { filtered, order, visibleStories, type State } from "../src/client/state.ts";
 import { newArticles } from "../src/client/loader.ts";
-import { toBins } from "../src/client/timeline.ts";
+import { toBins } from "../src/client/marks.ts";
+import { sameWords } from "../src/client/panel.ts";
+import { middleOf, sunAt, toPlaces } from "../src/client/places.ts";
+import { look, passes, sameStory, type State } from "../src/client/state.ts";
 import { httpGet } from "../src/server/httpGet.ts";
 import { RateLimiter } from "../src/server/rateLimit.ts";
 import { relevance } from "../src/server/relevance.ts";
 import { Cache } from "../src/server/cache.ts";
 import { findCountry } from "../src/shared/countries.ts";
 import { buildGdeltQuery, keywordProblem, paramsFromQuery, queryFromParams } from "../src/shared/query.ts";
-import { toStory, type Story } from "../src/shared/stories.ts";
+import { toStory } from "../src/shared/stories.ts";
 import { ageBand, formatAge, HOUR, MINUTE, parseSeenDate, TIMESPANS, type Timespan } from "../src/shared/time.ts";
 import type { Article } from "../src/shared/types.ts";
 
@@ -77,9 +79,8 @@ describe("time", () => {
     for (const timespan of Object.keys(TIMESPANS) as Timespan[]) {
       const span = TIMESPANS[timespan].ms;
       const articles = [0, 0.3, 0.6, 1].map((share) => article({ seenAt: NOW - span * share }));
-      const bins = toBins(articles, span, NOW);
+      const bins = toBins(articles, { from: NOW - span, to: NOW }, 48);
       assert.equal(bins.reduce((sum, b) => sum + b.count, 0), 4, timespan);
-      assert.ok(bins.length <= 50);
     }
   });
 });
@@ -92,37 +93,82 @@ it("scores headlines by how much of the search they contain", () => {
   assert.equal(relevance("Bushfire spreads", '("wild fire" OR bushfire)'), 5);
 });
 
-describe("the list", () => {
+describe("the stories", () => {
   const list = [
-    article({ url: "a", country: "", relevance: 9, seenAt: 1, title: "One" }),
-    article({ url: "b", country: "Peru", relevance: 2, seenAt: 3, title: "Two" }),
-    article({ url: "c", country: "Chile", relevance: 2, seenAt: 2, language: "Spanish", title: "Three" }),
+    article({ url: "a", country: "", relevance: 9, seenAt: NOW - 9 * HOUR }),
+    article({ url: "b", country: "Peru", relevance: 2, seenAt: NOW - HOUR }),
+    article({ url: "c", country: "Chile", relevance: 2, seenAt: NOW - 5 * HOUR, language: "Spanish" }),
   ];
-  const state = (extra: Partial<State>): State =>
-    ({ view: "search", stories: list.map((a) => toStory([a])), country: null, language: null, range: null, open: null, sort: null, ...extra }) as State;
-  const countries = (stories: Story[]): string[] => stories.map((s) => s.lead.country);
+  const wide = toStory(["w", "x", "y"].map((name, i) => article({ url: name, title: `Storm ${name}`, domain: name, country: "Mali", relevance: 0, seenAt: NOW - (8 + i) * HOUR })), "wide");
+  const state = (extra: Partial<State> = {}): State =>
+    ({
+      view: "search", query: { q: "a", timespan: "24h", country: null }, data: { fetchedAt: NOW }, stories: [...list.map((a) => toStory([a])), wide],
+      kept: [], hours: 12, country: null, language: null, at: null, playing: null, focus: null, rank: "covered", ...extra,
+    }) as State;
+  const leads = (extra: Partial<State>): string[] => look(state(extra), NOW).ranked.map((s) => s.seen[0]?.url ?? "");
 
-  it("filters articles, and can leave a filter out", () => {
-    const peru = state({ country: "Peru", range: { from: 2, to: 4 } });
-    assert.deepEqual(filtered(peru).map((a) => a.country), ["Peru"]);
-    assert.deepEqual(filtered(peru, "country").map((a) => a.country), ["Peru", "Chile"]);
-    assert.deepEqual(filtered(state({ open: "c" })).map((a) => a.url), ["c"]);
+  it("are ordered as asked", () => {
+    assert.deepEqual(leads({}), ["w", "b", "c", "a"]);
+    assert.deepEqual(leads({ rank: "newest" }), ["b", "c", "w", "a"]);
+    assert.deepEqual(leads({ rank: "relevance" }), ["a", "b", "c", "w"]);
+    assert.deepEqual(leads({ rank: "rising" }), ["b"], "only those with a report in the last sixth of the period");
   });
 
-  it("counts only the outlets that pass the filters", () => {
-    const joined = toStory([article({ country: "Peru", domain: "a.pe" }), article({ country: "Chile", domain: "b.cl" })], "key");
-    const [story] = visibleStories(state({ stories: [joined], country: "Peru" }));
-    assert.deepEqual([story?.key, story?.outlets, story?.countries], ["key", 1, 1]);
-    assert.equal(visibleStories(state({ stories: [joined], country: "Cuba" })).length, 0);
+  it("are filtered, and a filter can be left out", () => {
+    assert.deepEqual(leads({ country: "Peru" }), ["b"]);
+    assert.deepEqual(leads({ language: "Spanish" }), ["c"]);
+    assert.deepEqual(list.filter(passes(state({ country: "Peru", language: "English" }), "country")).map((a) => a.url), ["a", "b"]);
   });
 
-  it("sorts", () => {
-    const stories = [...list.map((a) => toStory([a])), toStory([article({ domain: "x", seenAt: 0, relevance: 0, country: "Mali" }), article({ domain: "y", seenAt: 0, relevance: 0, country: "Mali" })])];
-    assert.deepEqual(countries(order(stories, "country")), ["Chile", "Mali", "Peru", ""]);
-    assert.deepEqual(countries(order(stories, "relevance")), ["", "Peru", "Chile", "Mali"]);
-    assert.deepEqual(countries(order(stories, "newest")), ["Peru", "Chile", "", "Mali"]);
-    assert.equal(order(stories, "covered")[0]?.lead.country, "Mali");
+  it("show only what was known at an earlier time", () => {
+    const moment = look(state({ at: NOW - 8.5 * HOUR }), NOW);
+    assert.deepEqual(moment.ranked.map((s) => [s.seen[0]?.url, s.outlets]), [["x", 2], ["a", 1]]);
+    assert.equal(moment.now, NOW - 8.5 * HOUR);
+    const early = look(state({ at: NOW - 11 * HOUR, focus: "wide" }), NOW);
+    assert.deepEqual([early.ranked.length, early.focus?.story.key, early.focus?.outlets], [0, "wide", 0], "stays with the chosen story");
   });
+
+  it("lead with the first at home, and with none in a search", () => {
+    assert.equal(look(state(), NOW).focus, null);
+    assert.equal(look(state({ view: "home" }), NOW).focus?.story.key, "wide");
+  });
+
+  it("can be saved, and pick up later reports", () => {
+    const old = toStory([article({ url: "x" })], "old key");
+    assert.equal(sameStory([wide], old), wide);
+    const [kept] = look(state({ rank: "saved", kept: [old] }), NOW).ranked;
+    assert.equal(kept?.outlets, 3);
+    const gone = look(state({ rank: "saved", kept: [toStory([article({ url: "gone", seenAt: NOW - 90 * HOUR })])] }), NOW);
+    assert.equal(gone.ranked.length, 1);
+    assert.equal(gone.period.from, NOW - 90 * HOUR, "the chart reaches back to it");
+  });
+});
+
+describe("the globe", () => {
+  it("counts reports by country, and those without one", () => {
+    const { places, unplaced } = toPlaces([article(), article({ country: "Peru" }), article({ seenAt: NOW }), article({ country: "" })]);
+    assert.deepEqual(places.map((p) => [p.name, p.count, p.newest]), [["France", 2, NOW], ["Peru", 1, NOW - HOUR]]);
+    assert.equal(unplaced, 1);
+  });
+
+  it("faces where most reports are", () => {
+    const place = (name: string, count: number) => ({ name, count, newest: NOW });
+    const facing = middleOf([place("United States", 120), place("Japan", 1)]);
+    assert.ok(facing && Math.abs(facing.lng + 98) < 5, String(facing?.lng));
+    assert.equal(middleOf([]), null);
+  });
+
+  it("is lit from where the sun is", () => {
+    const noon = sunAt(Date.UTC(2025, 5, 21, 12));
+    assert.equal(noon.lng, 0);
+    assert.ok(Math.abs(noon.lat - 23.4) < 0.2);
+    assert.ok(sunAt(Date.UTC(2025, 11, 21, 18)).lat < -23);
+  });
+});
+
+it("counts headlines that say the same", () => {
+  const titles = ["Bill to be signed", "Bill to be signed - Daily News", "“Bill to be signed”", "Storm - live updates", "Bill to be signed | Herald"];
+  assert.deepEqual(sameWords(titles), [["Bill to be signed", 4], ["Storm - live updates", 1]]);
 });
 
 it("finds articles that are not on the page yet", () => {

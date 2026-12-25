@@ -1,4 +1,4 @@
-import { grouping, headlineWords, toStory, type Story } from "../shared/stories.ts";
+import { grouping, headlineWords, reach, toStory, type Story } from "../shared/stories.ts";
 import { HOUR } from "../shared/time.ts";
 import type { Article, TopResponse } from "../shared/types.ts";
 import type { Archive } from "./archive.ts";
@@ -34,12 +34,6 @@ async function inTurns<T>(steps: Generator<unknown, T>): Promise<T> {
   }
 }
 
-/** Chains print one text in many papers, so different headlines count for more than copies. */
-function reach({ articles, countries }: Story): number {
-  const headlines = new Set(articles.map((a) => a.title.toLowerCase())).size;
-  return headlines * Math.sqrt(countries);
-}
-
 /** The stories with the widest coverage, widest first. */
 export async function topStories(articles: Iterable<Article>, bar = BAR): Promise<Article[][]> {
   const stories = await inTurns(grouping(articles));
@@ -52,7 +46,7 @@ export async function topStories(articles: Iterable<Article>, bar = BAR): Promis
 
 function widest(stories: Story[], count: number): Story[] {
   return stories
-    .map((story) => ({ story, reach: reach(story) }))
+    .map((story) => ({ story, reach: reach(story.articles, story.countries) }))
     .sort((a, b) => b.reach - a.reach)
     .slice(0, count)
     .map(({ story }) => story);

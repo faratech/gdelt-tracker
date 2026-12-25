@@ -129,6 +129,11 @@ export function groupStories(articles: Iterable<Article>): Story[] {
 
 const time = (article: Article): number => article.seenAt ?? 0;
 
+/** Chains print one text in many papers, so different headlines count for more than copies. */
+export function reach(articles: Article[], countries: number): number {
+  return new Set(articles.map((a) => a.title.toLowerCase())).size * Math.sqrt(countries);
+}
+
 export function toStory(reports: Article[], key?: string): Story {
   const articles = reports.toSorted((a, b) => time(b) - time(a));
   const titles = new Map<string, number>();

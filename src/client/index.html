@@ -8,87 +8,86 @@
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <script src="{{theme}}"></script>
-  <link rel="preload" href="{{font}}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{{title-font}}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{{text-font}}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{{styles}}">
   <script src="{{main}}" defer></script>
 </head>
 <body>
-  <header class="mast">
+  <canvas id="globe" role="img" aria-label="Globe"></canvas>
+  <div id="progress" hidden></div>
+
+  <header>
     <h1><a id="home" href="/">GDELT tracker</a></h1>
-    <form id="search" role="search">
-      <label class="visually-hidden" for="q">Search the news</label>
-      <input id="q" name="q" type="search" list="suggestions" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Search the news">
-      <datalist id="suggestions"></datalist>
-      <button id="save" class="plain" type="button" aria-pressed="false" hidden></button>
+    <form id="search" role="search" class="glass">
       <button id="submit" class="plain" type="submit" data-icon="search" aria-label="Search"></button>
+      <label class="visually-hidden" for="q">Search the news</label>
+      <input id="q" name="q" type="search" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Search the news">
+      <span id="fresh" hidden></span>
+      <button id="save" class="plain" type="button" aria-pressed="false" hidden></button>
+      <div id="suggest" class="glass" hidden></div>
     </form>
-    <fieldset id="timespan" class="segments">
-      <legend class="visually-hidden">Time range</legend>
-    </fieldset>
     <div class="tools">
-      <button id="share" class="plain" type="button" data-icon="share" aria-label="Share or export"></button>
-      <button id="help" class="plain" type="button" data-icon="help" aria-label="How to use this page"></button>
-      <button id="theme" class="plain" type="button" aria-label="Switch theme"></button>
+      <button id="share" class="plain glass" type="button" data-icon="share" aria-label="Share or export"></button>
+      <button id="help" class="plain glass" type="button" data-icon="help" aria-label="How to use this page"></button>
+      <button id="theme" class="plain glass" type="button" data-icon="theme" aria-label="Switch theme"></button>
     </div>
   </header>
 
-  <fieldset id="tabs" class="segments">
-    <legend class="visually-hidden">What to show</legend>
-  </fieldset>
-
-  <main id="layout">
-    <section id="feed-area" aria-label="Stories">
-      <div class="feed-head">
-        <div id="saved" hidden></div>
-        <div class="summary">
-          <h2 id="summary" aria-live="polite">Loading</h2>
-          <button id="refresh" class="plain" type="button" data-icon="refresh" aria-label="Check for newer articles"></button>
-        </div>
-        <p class="status"><span id="status"></span> <button id="about" class="link" type="button" popovertarget="about-text">How complete is this?</button></p>
-        <div id="about-text" popover></div>
-        <div class="filters">
-          <select id="country" aria-label="Country"></select>
-          <select id="language" aria-label="Language"></select>
-          <select id="sort" aria-label="Sort by"></select>
-          <label id="english-row" class="toggle" hidden><input id="english" type="checkbox"> In English <span id="translating" aria-live="polite"></span></label>
-        </div>
-        <div id="chips"></div>
-        <div id="spread-axis" aria-hidden="true"></div>
+  <main>
+    <section id="hero" aria-labelledby="title">
+      <button id="back" class="glass" type="button" data-icon="left" hidden><span></span></button>
+      <h2 id="title" dir="auto">Loading</h2>
+      <p id="extent"><b></b> <span></span></p>
+      <p id="translated" hidden><span></span> <button class="link" type="button"></button></p>
+      <div class="actions">
+        <button id="replay" class="solid" type="button" data-icon="play">Watch it spread</button>
+        <button id="read" class="glass" type="button">Read reports</button>
+        <a id="read-one" class="glass" target="_blank" rel="noopener noreferrer">Read the report</a>
+        <button id="keep" class="plain glass" type="button" aria-pressed="false"></button>
       </div>
-      <button id="new-articles" class="solid" type="button" hidden></button>
-      <div id="notice"></div>
-      <ol id="feed" tabindex="-1"></ol>
+      <div id="advice"></div>
+      <p id="status-line"><span id="status"></span> <span class="together"><button id="about" class="link" type="button" popovertarget="about-text">How complete is this?</button> <button id="refresh" class="plain" type="button" data-icon="refresh" aria-label="Check for newer articles"></button></span></p>
+      <p id="summary" class="visually-hidden" aria-live="polite"></p>
     </section>
-
-    <div id="side">
-      <section class="map-area" aria-label="Map">
-        <div id="map"></div>
-        <fieldset id="mode" class="segments on-map">
-          <legend class="visually-hidden">Map style</legend>
-        </fieldset>
-        <button id="toggle-feed" class="plain on-map" type="button" aria-pressed="false"></button>
-        <p id="map-note" class="on-map" hidden></p>
-      </section>
-
-      <section class="strip" aria-label="Articles over time">
-        <div class="strip-head">
-          <h2>Articles over time</h2>
-          <ul class="ages" aria-label="Colours">
-            <li data-age="new">Under 1 hour</li>
-            <li data-age="recent">Under 6 hours</li>
-            <li data-age="older">Older</li>
-          </ul>
-        </div>
-        <div id="timeline"></div>
-      </section>
-
-      <section id="places" aria-labelledby="places-title">
-        <h2 id="places-title">Where outlets are based</h2>
-        <ol id="place-bars"></ol>
-      </section>
+    <div id="stage">
+      <button id="follow" class="glass" type="button" hidden>Follow the story</button>
     </div>
-    <div id="progress" hidden></div>
   </main>
+
+  <button id="new-articles" class="solid" type="button" hidden></button>
+
+  <section id="stories" aria-label="Stories">
+    <div class="controls">
+      <div class="filters">
+      <fieldset id="rank" class="segments">
+        <legend class="visually-hidden">Order of stories</legend>
+      </fieldset>
+      <select id="timespan" class="glass" aria-label="Period"></select>
+      <select id="country" class="glass" aria-label="Country"></select>
+      <select id="language" class="glass" aria-label="Language"></select>
+      <label id="english-row" class="glass" hidden><input id="english" type="checkbox"> In English <span id="translating" aria-live="polite"></span></label>
+      <button id="clear" class="quiet" type="button" hidden>Clear filters</button>
+      </div>
+      <div class="steps">
+        <button id="all" class="glass" type="button" data-icon="list"><span></span></button>
+        <button id="previous" class="plain glass" type="button" data-icon="left" aria-label="Previous story"></button>
+        <button id="next" class="plain glass" type="button" data-icon="right" aria-label="Next story"></button>
+      </div>
+    </div>
+    <div id="strip"></div>
+  </section>
+
+  <section id="dock" class="glass" aria-label="Time">
+    <ul class="ages" aria-label="Colours">
+      <li class="age-new">Under 1 hour</li>
+      <li class="age-recent">Under 6 hours</li>
+      <li class="age-older">Older</li>
+    </ul>
+  </section>
+
+  <aside id="panel" class="glass" aria-label="Details" hidden></aside>
+  <div id="about-text" popover></div>
 
   <dialog id="share-dialog" aria-labelledby="share-title">
     <div class="dialog-head">
@@ -116,15 +115,15 @@
     <p>Start from the most covered stories, or search for a topic. Several words are searched as an exact phrase. To combine terms, use brackets: <kbd>("wild fire" OR bushfire)</kbd></p>
     <dl>
       <dt>Stories</dt>
-      <dd>Reports with similar headlines are shown as one story. Open it to see every outlet, and to see only that story on the map. Reports in different languages stay separate.</dd>
-      <dt>Marks under a headline</dt>
-      <dd>Each mark is when outlets picked the story up, oldest on the left. Taller marks mean more outlets.</dd>
-      <dt>Map</dt>
-      <dd>Each circle is a country, placed at its capital. It shows where outlets are based, which may not be where the story happened. Select a circle to see only that country.</dd>
-      <dt>Articles over time</dt>
-      <dd>Drag across the chart to see only that period.</dd>
+      <dd>Reports with similar headlines are shown as one story. Pick one to see where it was reported. The list button shows every story at once. Reports in different languages stay separate.</dd>
+      <dt>Globe</dt>
+      <dd>Lit countries have outlets reporting the story, which may not be where it happened. Taller beams mean more reports. Drag to turn it, scroll or pinch to zoom, and select a country to see only its outlets. The shading is daylight at the time shown.</dd>
+      <dt>Time</dt>
+      <dd>Press play to watch the news build up, or drag through the chart. Stories, countries and counts change to what was known then. <b>Watch it spread</b> plays one story from its first report.</dd>
+      <dt>Saved stories</dt>
+      <dd>Use the star beside a story to keep it. <b>Saved</b> on the home page lists them, also after they have left the news.</dd>
       <dt>Saved searches</dt>
-      <dd>Use the star beside a search to keep it. The number shows what is new since you last looked. They are kept in this browser only.</dd>
+      <dd>Use the star in the search box to keep a search. It is then offered when you select the box, and the number shows what is new since you last looked. They are kept in this browser only.</dd>
       <dt>Translation</dt>
       <dd>Headlines are translated into English by a program, so expect some mistakes. You can see the original of each one. <b>Read in English</b> opens the whole article in Google Translate.</dd>
     </dl>
@@ -132,6 +131,6 @@
   </dialog>
 
   <div id="toast" role="status"></div>
-  <noscript>This page needs JavaScript to draw the map and load articles.</noscript>
+  <noscript>This page needs JavaScript to draw the globe and load articles.</noscript>
 </body>
 </html>

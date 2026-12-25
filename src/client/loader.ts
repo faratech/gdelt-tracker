@@ -1,7 +1,7 @@
 import { groupStories, toStory, type Story } from "../shared/stories.ts";
 import type { Article, NewsResponse, TopResponse } from "../shared/types.ts";
 import { ApiError, fetchNews, fetchQuick, fetchTop, fetchTranslations } from "./api.ts";
-import type { State } from "./state.ts";
+import { isForeign, sameStory, type State } from "./state.ts";
 
 const AUTO_RETRIES = 3;
 const LIVE_MS = 2 * 60_000;
@@ -49,7 +49,7 @@ export class Loader {
     state.adding = false;
     state.translating = false;
     state.failure = null;
-    if (!keep) state.open = null;
+    if (!keep) state.focus = null;
     this.events.render(keep);
 
     try {
@@ -63,7 +63,7 @@ export class Loader {
       const data = await fetchNews(state.query, { refresh, wait: false }, signal);
       if (signal.aborted) return;
       if (!keep) state.language = null;
-      state.range = null;
+      state.at = null;
       // With nothing found yet, keep the page in its loading state.
       this.show(data.pending && data.articles.length === 0 ? null : data, signal, keep);
       if (data.pending) await this.addFullResults(refresh, signal);
@@ -109,7 +109,10 @@ export class Loader {
 
   private showTop(top: TopResponse, keepPlace: boolean): void {
     const { state } = this;
+    const chosen = state.stories.find((s) => s.key === state.focus);
     state.stories = top.stories.map((articles) => toStory(articles));
+    this.keepChosen(chosen);
+    state.at = null;
     state.hours = top.hours;
     state.data = {
       query: { q: "", timespan: "", country: null },
@@ -128,16 +131,21 @@ export class Loader {
 
   private setData(data: NewsResponse | null): void {
     const { state } = this;
-    const open = state.stories.find((s) => s.key === state.open);
+    const chosen = state.stories.find((s) => s.key === state.focus);
     state.data = data;
     state.stories = data ? groupStories(data.articles) : [];
-    // A story can gain an earlier report, and so a new key, while it is open.
-    if (open) state.open = state.stories.find((s) => s.articles.some((a) => a.url === open.lead.url))?.key ?? null;
+    this.keepChosen(chosen);
   }
 
   private clearFilters(): void {
     this.state.language = null;
-    this.state.range = null;
+    this.state.at = null;
+  }
+
+  /** A story can gain an earlier report, and so a new key, while it is on show. */
+  private keepChosen(chosen: Story | undefined): void {
+    const { state } = this;
+    if (chosen) state.focus = sameStory(state.stories, chosen)?.key ?? null;
   }
 
   /** Record a failure, and try again later if GDELT is only busy: its limit often clears within a minute. */
@@ -222,7 +230,7 @@ export class Loader {
 }
 
 export const hasForeign = (articles: Article[]): boolean =>
-  articles.some((a) => a.language !== "" && a.language !== "English");
+  articles.some(isForeign);
 
 /** Articles in the second list that are not in the first, by address or by headline. */
 export function newArticles(known: Article[], latest: Article[]): Article[] {

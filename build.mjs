@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import * as esbuild from "esbuild";
+import { landDots } from "./scripts/land.ts";
 
 const watch = process.argv.includes("--watch");
 const out = "dist/public";
@@ -19,15 +20,25 @@ const page = {
         const found = built.find(([, output]) => output.entryPoint === source);
         return found[0].slice(out.length);
       };
-      const font = built.find(([path]) => /schibsted-grotesk-latin-wght-normal.*\.woff2$/.test(path));
+      const font = (name) => built.find(([path]) => path.includes(`${name}-normal`) && path.endsWith(".woff2"))[0].slice(out.length);
       const html = (await readFile("src/client/index.html", "utf8"))
         .replace("{{styles}}", entry("src/client/styles.css"))
         .replace("{{theme}}", entry("src/client/theme.ts"))
-        .replace("{{font}}", font[0].slice(out.length))
+        .replace("{{title-font}}", font("bricolage-grotesque-latin-opsz"))
+        .replace("{{text-font}}", font("geist-latin-wght"))
         .replace("{{main}}", entry("src/client/main.ts"));
       await writeFile(`${out}/index.html`, html);
       await cp("src/client/favicon.svg", `${out}/favicon.svg`);
     });
+  },
+};
+
+/** Supply the dots that draw the land. */
+const land = {
+  name: "land",
+  setup(build) {
+    build.onResolve({ filter: /^land-dots$/ }, ({ path }) => ({ path, namespace: "land" }));
+    build.onLoad({ filter: /.*/, namespace: "land" }, async () => ({ contents: JSON.stringify(await landDots()), loader: "json" }));
   },
 };
 
@@ -41,11 +52,11 @@ const client = {
   outdir: `${out}/assets`,
   entryNames: "[name]-[hash]",
   assetNames: "[name]-[hash]",
-  loader: { ".woff2": "file", ".png": "file", ".json": "file" },
+  loader: { ".woff2": "file" },
   publicPath: "/assets",
   metafile: true,
   logLevel: "warning",
-  plugins: [page],
+  plugins: [land, page],
 };
 
 const server = {

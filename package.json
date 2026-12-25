@@ -20,16 +20,13 @@
   },
   "devDependencies": {
     "@browsermt/bergamot-translator": "0.4.9",
-    "@fontsource-variable/schibsted-grotesk": "5.3.1",
+    "@fontsource-variable/bricolage-grotesque": "5.3.2",
+    "@fontsource-variable/geist": "5.3.1",
     "@types/geojson": "7946.0.16",
-    "@types/leaflet": "1.9.23",
     "@types/node": "26.6.12",
     "@types/topojson-client": "3.1.5",
     "@types/topojson-specification": "1.0.5",
     "esbuild": "0.28.2",
-    "leaflet": "1.9.4",
-    "leaflet.heat": "1.0.1",
-    "leaflet.markercluster": "2.0.0",
     "topojson-client": "3.1.0",
     "typescript": "7.1.2",
     "world-atlas": "2.0.2"

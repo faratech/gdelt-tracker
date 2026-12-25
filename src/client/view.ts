@@ -1,209 +1,186 @@
-import type { Story } from "../shared/stories.ts";
-import { formatAge, HOUR, TIMESPANS } from "../shared/time.ts";
+import { formatAge, TIMESPANS } from "../shared/time.ts";
 import type { Article } from "../shared/types.ts";
 import type { Failure } from "./api.ts";
+import { Dock, formatMoment } from "./dock.ts";
 import { byId, h, plural, storage } from "./dom.ts";
-import { Feed } from "./feed.ts";
+import { Globe } from "./globe.ts";
 import { icon, type IconName } from "./icons.ts";
 import { hasForeign } from "./loader.ts";
-import { NewsMap, toPlaces } from "./map.ts";
+import { byTime, everywhere, extent, Panel } from "./panel.ts";
+import { toPlaces } from "./places.ts";
 import type { SavedSearches } from "./saved.ts";
-import { countBy, filtered, period, sortOf, visibleStories, type Sort, type State } from "./state.ts";
-import { formatRange, Timeline } from "./timeline.ts";
+import { candidates, countBy, headline, look, passes, sameStory, type Moment, type PanelTab, type Rank, type State } from "./state.ts";
+import { Strip } from "./strip.ts";
 
 export const el = {
-  layout: byId("layout", HTMLElement),
   home: byId("home", HTMLAnchorElement),
   search: byId("search", HTMLFormElement),
   q: byId("q", HTMLInputElement),
-  suggestions: byId("suggestions", HTMLDataListElement),
+  fresh: byId("fresh", HTMLSpanElement),
+  suggest: byId("suggest", HTMLDivElement),
   save: byId("save", HTMLButtonElement),
-  timespan: byId("timespan", HTMLFieldSetElement),
-  tabs: byId("tabs", HTMLFieldSetElement),
-  mode: byId("mode", HTMLFieldSetElement),
   theme: byId("theme", HTMLButtonElement),
-  toggleFeed: byId("toggle-feed", HTMLButtonElement),
-  mapNote: byId("map-note", HTMLParagraphElement),
-  placeBars: byId("place-bars", HTMLOListElement),
-  saved: byId("saved", HTMLDivElement),
-  summary: byId("summary", HTMLHeadingElement),
+  hero: byId("hero", HTMLElement),
+  back: byId("back", HTMLButtonElement),
+  title: byId("title", HTMLHeadingElement),
+  extent: byId("extent", HTMLParagraphElement),
+  translated: byId("translated", HTMLParagraphElement),
+  replay: byId("replay", HTMLButtonElement),
+  read: byId("read", HTMLButtonElement),
+  readOne: byId("read-one", HTMLAnchorElement),
+  keep: byId("keep", HTMLButtonElement),
+  advice: byId("advice", HTMLDivElement),
+  statusLine: byId("status-line", HTMLParagraphElement),
   status: byId("status", HTMLSpanElement),
+  summary: byId("summary", HTMLParagraphElement),
   about: byId("about", HTMLButtonElement),
   aboutText: byId("about-text", HTMLDivElement),
   refresh: byId("refresh", HTMLButtonElement),
+  follow: byId("follow", HTMLButtonElement),
+  newArticles: byId("new-articles", HTMLButtonElement),
+  stories: byId("stories", HTMLElement),
+  rank: byId("rank", HTMLFieldSetElement),
+  timespan: byId("timespan", HTMLSelectElement),
   country: byId("country", HTMLSelectElement),
   language: byId("language", HTMLSelectElement),
-  sort: byId("sort", HTMLSelectElement),
   englishRow: byId("english-row", HTMLLabelElement),
   english: byId("english", HTMLInputElement),
   translating: byId("translating", HTMLSpanElement),
-  chips: byId("chips", HTMLDivElement),
-  spreadAxis: byId("spread-axis", HTMLDivElement),
-  newArticles: byId("new-articles", HTMLButtonElement),
-  notice: byId("notice", HTMLDivElement),
+  clear: byId("clear", HTMLButtonElement),
+  all: byId("all", HTMLButtonElement),
+  previous: byId("previous", HTMLButtonElement),
+  next: byId("next", HTMLButtonElement),
   progress: byId("progress", HTMLDivElement),
 };
 
 const TOPICS = ["climate change", "election", "earthquake", "economy", "technology", "football"];
-const BARS = 8;
-const SORTS: [Sort, string][] = [
-  ["newest", "Newest first"],
-  ["covered", "Most covered"],
-  ["relevance", "Best match"],
-  ["country", "By country"],
-];
+const RANKS: Record<State["view"], [Rank, string][]> = {
+  home: [["covered", "Widest reach"], ["rising", "Rising"], ["newest", "Newest"], ["saved", "Saved"]],
+  search: [["covered", "Most covered"], ["rising", "Rising"], ["newest", "Newest"], ["relevance", "Best match"]],
+};
 
 /** What people can do from inside the rendered parts. */
 export interface Actions {
   selectCountry: (country: string | null) => void;
   searchOnlyCountry: () => void;
-  openStory: (key: string | null) => void;
-  setRange: (range: State["range"]) => void;
-  setLanguage: (language: string | null) => void;
+  pick: (key: string | null) => void;
+  setRank: (rank: Rank) => void;
+  setPanel: (tab: PanelTab | null) => void;
   clearFilters: () => void;
   search: (query: Partial<State["query"]>) => void;
+  seek: (time: number | null) => void;
+  toggle: () => void;
+  swap: (article: Article) => void;
   retry: () => void;
 }
 
 /** Draws the state on the page. */
 export class PageView {
-  readonly map: NewsMap;
-  private readonly timeline: Timeline;
-  private readonly feed: Feed;
+  readonly globe: Globe;
+  readonly strip: Strip;
+  moment: Moment;
+  private readonly dock: Dock;
+  private readonly panel: Panel;
   private readonly state: State;
   private readonly saved: SavedSearches;
   private readonly actions: Actions;
-  private allPlaces = false;
 
-  constructor(state: State, saved: SavedSearches, actions: Actions, dark: boolean) {
+  constructor(state: State, saved: SavedSearches, actions: Actions) {
     this.state = state;
     this.saved = saved;
     this.actions = actions;
-    this.map = new NewsMap(byId("map", HTMLDivElement), dark, actions.selectCountry);
-    this.timeline = new Timeline(byId("timeline", HTMLDivElement), actions.setRange);
-    this.feed = new Feed(byId("feed", HTMLOListElement), {
-      onSelect: actions.selectCountry,
-      onHover: (country) => this.map.highlight(country),
-      onOpen: actions.openStory,
-      english: (article) => (state.english ? state.translations.get(article.url) : undefined),
+    this.moment = look(state);
+    this.globe = new Globe(byId("globe", HTMLCanvasElement), byId("stage", HTMLDivElement), actions.selectCountry, (free) => {
+      el.follow.hidden = !free;
+    });
+    this.strip = new Strip(byId("strip", HTMLDivElement), actions.pick);
+    this.dock = new Dock(byId("dock", HTMLElement), { toggle: actions.toggle, latest: () => actions.seek(null), seek: actions.seek });
+    this.panel = new Panel(byId("panel", HTMLElement), {
+      close: () => actions.setPanel(null),
+      tab: actions.setPanel,
+      pick: actions.pick,
+      country: actions.selectCountry,
+      swap: actions.swap,
     });
   }
 
-  render(keepPlace = false): void {
-    const now = Date.now();
+  render(): void {
     const { state } = this;
-    const { data } = state;
     const home = state.view === "home";
-    const stories = visibleStories(state);
-    const articles = stories.flatMap((s) => s.articles);
+    const moment = look(state);
+    this.moment = moment;
 
     document.title = home ? "GDELT tracker" : `${state.query.q} | GDELT tracker`;
-    document.body.classList.toggle("is-home", home);
     if (document.activeElement !== el.q) el.q.value = home ? "" : state.query.q;
-    check(el.timespan, state.query.timespan);
-    check(el.mode, state.mode);
-    el.timespan.hidden = home;
-    el.layout.classList.toggle("is-loading", state.loading);
-    el.layout.setAttribute("aria-busy", String(state.loading));
+    document.body.classList.toggle("is-loading", state.loading);
+    document.body.classList.toggle("has-panel", state.panel !== null);
+    document.body.setAttribute("aria-busy", String(state.loading));
     el.progress.hidden = !state.loading && !state.adding;
     el.refresh.disabled = state.loading;
 
-    const { places, unplaced } = toPlaces(filtered(state, "country"));
-    this.map.update(places, state.mode, state.country, now);
-    this.renderMapNote(unplaced);
-    this.renderPlaces(places);
-
-    const { from, to } = period(state);
-    this.timeline.update(filtered(state, "range"), to - from, to, state.range, data?.coveredFrom ?? null);
-
-    // The menus offer what the whole list holds, not only the open story.
-    const closed = { ...state, open: null };
-    options(el.country, "All countries", countBy(filtered(closed, "country"), "country"), state.country);
-    options(el.language, "All languages", countBy(filtered(closed, "language"), "language"), state.language);
-    el.language.hidden = !state.language && el.language.options.length < 3;
-    renderSorts(home, sortOf(state));
-    el.englishRow.hidden = !data?.translates || !hasForeign(data.articles);
-    el.english.checked = state.english;
-
+    this.renderTime();
+    this.strip.update({
+      moment,
+      rank: state.rank,
+      title: (article) => headline(state, article).title,
+      charted: (articles) => articles.filter(passes(state, "time")),
+    });
+    this.panel.update(state, moment);
+    this.renderControls();
     this.renderSaved();
-    this.renderSummary(stories, articles, now);
-    this.renderChips();
-    this.renderNotice(stories);
-    this.renderList(stories, keepPlace, now);
+    this.renderHero();
+    this.renderStatus();
   }
 
-  renderHeadlines(): void {
-    this.renderList(visibleStories(this.state), true, Date.now());
-  }
-
-  private renderList(stories: Story[], keepPlace: boolean, now: number): void {
-    const { state } = this;
-    el.translating.textContent = state.translating ? "translating…" : "";
-    const span = period(state);
-    const spread = stories.some((s) => s.articles.length > 1);
-    el.spreadAxis.replaceChildren(...(spread ? axis(span.to - span.from) : []));
-    this.feed.update({
-      stories,
-      open: state.open,
-      country: state.country,
-      period: span,
+  /** The globe and the chart of what is on show: one story, or everything found. */
+  private renderTime(): void {
+    const { state, moment } = this;
+    const { focus, ranked, now, period } = moment;
+    const shown = focus ? everywhere(focus, state) : ranked.flatMap((s) => s.story.articles).filter(passes(state, "country"));
+    this.globe.update({
+      places: toPlaces(shown).places,
       now,
-      lead: state.view === "home" && !state.country && sortOf(state) === "covered",
-      keepPlace,
+      country: state.country,
+      playing: state.playing !== null,
+      when: (time) => formatMoment(time, period.to),
     });
+    const charted = (focus ? focus.story.articles : candidates(state).flatMap((s) => s.articles)).filter(passes(state, "time"));
+    this.dock.update(state, charted, period, now);
   }
 
-  /** Called every minute, so that ages stay right. */
-  refreshAges(): void {
-    if (!this.state.data) return;
-    const now = Date.now();
-    this.feed.refreshAges(now);
-    const stories = visibleStories(this.state);
-    this.renderSummary(stories, stories.flatMap((s) => s.articles), now);
-  }
-
-  private renderMapNote(unplaced: number): void {
-    const { state } = this;
-    if (state.open) {
-      const all = h("button", { type: "button", className: "link" }, "Show all stories");
-      all.addEventListener("click", () => this.actions.openStory(null));
-      el.mapNote.replaceChildren("Showing the open story only. ", all);
-      el.mapNote.hidden = false;
-      return;
+  private renderControls(): void {
+    const { state, moment } = this;
+    const home = state.view === "home";
+    const ranks = RANKS[state.view];
+    if (el.rank.dataset.view !== state.view) {
+      el.rank.dataset.view = state.view;
+      el.rank.querySelectorAll("label").forEach((label) => label.remove());
+      for (const [value, label] of ranks) {
+        const input = h("input", { type: "radio", name: "rank", value });
+        input.addEventListener("change", () => this.actions.setRank(value));
+        el.rank.append(h("label", null, input, h("span", null, label)));
+      }
     }
-    el.mapNote.hidden = unplaced === 0;
-    el.mapNote.textContent = `${plural(unplaced, "article")} with no known country`;
-  }
+    for (const input of el.rank.querySelectorAll("input")) input.checked = input.value === state.rank;
+    el.timespan.hidden = home;
+    el.timespan.value = state.query.timespan;
 
-  private renderPlaces(places: { name: string; count: number }[]): void {
-    const max = Math.max(1, ...places.map((p) => p.count));
-    const shown = this.allPlaces ? places : places.slice(0, BARS);
-    const rows = shown.map(({ name, count }) => {
-      const bar = h("span", { className: "bar-fill" });
-      bar.style.setProperty("--size", String(count / max));
-      const button = h(
-        "button",
-        { type: "button", title: `${plural(count, "article")} from ${name}` },
-        h("span", { className: "bar-name" }, name),
-        h("span", { className: "bar-track" }, bar),
-        h("span", { className: "bar-count" }, count.toLocaleString()),
-      );
-      button.setAttribute("aria-pressed", String(this.state.country === name));
-      button.addEventListener("click", () => this.actions.selectCountry(name));
-      button.addEventListener("pointerenter", () => this.map.highlight(name));
-      button.addEventListener("pointerleave", () => this.map.highlight(null));
-      return h("li", null, button);
-    });
-    if (places.length > BARS) {
-      const toggle = h("button", { type: "button", className: "link" }, this.allPlaces ? "Show fewer" : `Show all ${places.length}`);
-      toggle.addEventListener("click", () => {
-        this.allPlaces = !this.allPlaces;
-        this.renderPlaces(places);
-        el.placeBars.querySelector<HTMLElement>(".link")?.focus();
-      });
-      rows.push(h("li", { className: "bar-more" }, toggle));
-    }
-    el.placeBars.replaceChildren(...rows);
+    const everything = candidates(state).flatMap((s) => s.articles);
+    const names = (field: "country" | "language"): [string, number][] => countBy(everything.filter(passes(state, field)), field);
+    options(el.country, "Everywhere", names("country"), state.country);
+    options(el.language, "Any language", names("language"), state.language);
+    el.language.hidden = !state.language && el.language.options.length < 3;
+    el.englishRow.hidden = !state.data?.translates || !hasForeign(state.data.articles);
+    el.english.checked = state.english;
+    el.translating.textContent = state.translating ? "translating…" : "";
+    el.clear.hidden = !state.country && !state.language;
+
+    const count = moment.ranked.length;
+    el.all.querySelector("span")!.textContent = count === 1 ? "1 story" : `All ${count.toLocaleString()} stories`;
+    el.all.hidden = el.previous.hidden = el.next.hidden = count === 0;
+    el.previous.disabled = el.next.disabled = count < 2;
+    el.all.title = "List the stories";
+    el.all.setAttribute("aria-expanded", String(state.panel === "stories"));
   }
 
   renderSaved(): void {
@@ -214,127 +191,172 @@ export class PageView {
     setIcon(el.save, "star", isSaved ? "Remove from saved searches" : "Save this search");
     el.save.setAttribute("aria-pressed", String(isSaved));
 
-    el.suggestions.replaceChildren(
-      ...list.map(({ query, fresh }) => h("option", { value: query.q, label: fresh ? `Saved, ${fresh} new` : "Saved" })),
-      ...TOPICS.filter((t) => !list.some((s) => s.query.q === t)).map((t) => h("option", { value: t })),
-    );
+    const fresh = list.reduce((sum, s) => sum + (s.fresh ?? 0), 0);
+    el.fresh.hidden = state.view !== "home" || fresh === 0;
+    el.fresh.textContent = `${fresh.toLocaleString()} new`;
+    el.fresh.title = "New articles in your saved searches";
 
-    el.saved.hidden = state.view !== "home";
-    if (state.view !== "home") return;
-    const link = (text: string, query: State["query"], fresh: number | null): HTMLElement => {
-      const button = h("button", { type: "button", className: "pill" }, text, fresh ? h("b", null, `${fresh} new`) : null);
+    const link = (text: string, query: State["query"], count: number | null): HTMLElement => {
+      const button = h("button", { type: "button", className: "suggestion" }, h("span", null, text), count ? h("b", null, `${count} new`) : null);
       button.addEventListener("click", () => this.actions.search(query));
       return button;
     };
-    const pills =
-      list.length > 0
-        ? list.map(({ query, fresh }) =>
-            link(
-              `${query.q}${query.country ? `, ${query.country.name}` : ""}${query.timespan === "24h" ? "" : `, ${TIMESPANS[query.timespan].label}`}`,
-              query,
-              fresh,
-            ),
-          )
-        : TOPICS.map((q) => link(q, { q, timespan: "24h", country: null }, null));
-    el.saved.replaceChildren(h("span", null, list.length > 0 ? "Saved" : "Try"), ...pills);
+    const topics = TOPICS.filter((t) => !list.some((s) => s.query.q === t)).map((q) => link(q, { q, timespan: "24h", country: null }, null));
+    const kept = list.map(({ query, fresh }) =>
+      link([query.q, query.country?.name, query.timespan === "24h" ? null : TIMESPANS[query.timespan].description].filter(Boolean).join(", "), query, fresh),
+    );
+    // Rebuilding under the pointer or the focus would lose a click.
+    const signature = [...kept, ...topics].map((b) => b.textContent).join("|");
+    if (el.suggest.dataset.for === signature) return;
+    el.suggest.dataset.for = signature;
+    el.suggest.replaceChildren(
+      ...(kept.length > 0 ? [h("h3", null, "Saved searches"), ...kept] : []),
+      h("h3", null, "Topics to try"),
+      h("div", { className: "topics" }, ...topics),
+    );
   }
 
-  private renderSummary(stories: Story[], articles: Article[], now: number): void {
-    const { state } = this;
+  private renderHero(): void {
+    const { state, moment, actions } = this;
+    const { focus, ranked, period } = moment;
+    const { data } = state;
+    const notice = this.notice();
+    const story = notice ? null : focus;
+    const seen = focus ? focus.seen : byTime(ranked);
+    const lead = story?.story.lead;
+
+    let title = notice?.title ?? "";
+    if (!notice) title = lead ? headline(state, lead).title : state.query.q;
+    if (el.title.textContent !== title) {
+      el.title.textContent = title;
+      el.title.dataset.size = title.length > 80 ? "s" : title.length > 50 ? "m" : "l";
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        el.title.animate([{ opacity: 0, transform: "translateY(22px)" }, {}], { duration: 450, easing: "cubic-bezier(.2,.9,.3,1)" });
+      }
+    }
+    el.advice.replaceChildren(...(notice ? [h("p", null, notice.advice), h("div", { className: "actions" }, ...notice.buttons)] : []));
+
+    const found = state.stories.length > 0;
+    el.back.hidden = notice !== null || state.view === "home" || !focus || !found;
+    const back = `All results for ${state.query.q}`;
+    el.back.querySelector("span")!.textContent = back;
+
+    for (const element of [el.extent, el.replay, el.read, el.readOne, el.keep]) element.hidden = notice !== null;
+    el.translated.hidden = true;
+    if (notice) return;
+
+    const { outlets, where } = extent(seen);
+    const [count, rest] = [el.extent.querySelector("b"), el.extent.querySelector("span")] as [HTMLElement, HTMLElement];
+    const all = focus ? focus.story.articles : (data?.articles ?? []);
+    const first = all.findLast((a) => a.seenAt !== null)?.seenAt;
+    if (seen.length === 0) {
+      count.textContent = "Not reported yet";
+      rest.textContent = `${state.country ? `in ${state.country} ` : ""}at ${formatMoment(moment.now, period.to)}`;
+    } else {
+      count.textContent = plural(outlets, "outlet");
+      rest.textContent = `${where}${focus && first ? `, first seen ${formatMoment(first, period.to)}` : ""}`;
+    }
+
+    const single = focus !== null && focus.story.articles.length === 1;
+    el.replay.hidden = all.length < 2;
+    el.read.hidden = single;
+    el.readOne.hidden = !single;
+    if (single && lead) el.readOne.href = lead.url;
+    el.keep.hidden = !story;
+    if (story) {
+      const kept = sameStory(state.kept, story.story) !== undefined;
+      setIcon(el.keep, "star", kept ? "Remove from saved stories" : "Save this story");
+      el.keep.setAttribute("aria-pressed", String(kept));
+    }
+    if (lead && lead.language !== "English" && (state.translations.has(lead.url) && state.english)) {
+      const { translated } = headline(state, lead);
+      el.translated.hidden = false;
+      const [note, swap] = [el.translated.querySelector("span"), el.translated.querySelector("button")] as [HTMLElement, HTMLButtonElement];
+      note.textContent = translated ? `Translated from ${lead.language}.` : `In ${lead.language}.`;
+      swap.textContent = translated ? "See original" : "See translation";
+      swap.onclick = () => actions.swap(lead);
+    }
+  }
+
+  private renderStatus(): void {
+    const { state, moment } = this;
     const { data } = state;
     el.about.hidden = !data || data.articles.length === 0;
-    if (!data) {
-      const waiting = state.view === "home" ? "Finding the most covered stories" : `Searching for ${state.query.q}`;
-      el.summary.textContent = state.loading ? waiting : "No results";
-      el.status.textContent = state.loading && state.view === "search" ? "GDELT can take up to a minute when it is busy." : "";
-      return;
-    }
-    const countries = countBy(articles, "country");
-    const where = countries.length === 1 ? countries[0]?.[0] : plural(countries.length, "country", "countries");
-    if (stories.length === 0) el.summary.textContent = state.view === "home" ? "Search the news" : "No articles";
-    else if (state.view === "home" && !state.country && !state.range) {
-      const time = state.hours > 48 ? `${Math.round(state.hours / 24)} days` : `${state.hours} hours`;
-      el.summary.textContent = `Most covered in the last ${time}`;
-    } else el.summary.textContent = `${plural(stories.length, "story", "stories")} from ${where}`;
-
+    el.refresh.hidden = !data;
+    const summary: string[] = [];
     const parts: string[] = [];
-    if (data.sample) parts.push("Recorded articles about earthquakes, not live news.");
-    if (data.stale) parts.push("GDELT is not answering, so this is an earlier result.");
-    const updated = `updated ${formatAge(data.fetchedAt, now).toLowerCase()}`;
-    if (articles.length > 0) parts.push(`${plural(articles.length, "article")}, ${updated}.`);
-    if (state.adding) parts.push("Checking GDELT for more…");
-    else if (data.pending && state.failure) {
-      const how = state.failure.code === "upstream_busy" ? "busy" : "not answering";
-      parts.push(`GDELT's full search is ${how}${state.retrying ? ", so this page will try it again" : ""}.`);
+    if (!data) {
+      if (state.loading && state.view === "search") parts.push("GDELT can take up to a minute when it is busy.");
+    } else {
+      const articles = moment.ranked.reduce((sum, s) => sum + s.seen.length, 0);
+      if (data.sample) parts.push("Recorded articles about earthquakes, not live news.");
+      if (data.stale) parts.push("GDELT is not answering, so this is an earlier result.");
+      if (articles > 0) {
+        summary.push(`${plural(moment.ranked.length, "story", "stories")}, ${plural(articles, "article")}`);
+        parts.push(`${summary[0]}, updated ${formatAge(data.fetchedAt, Date.now()).toLowerCase()}.`);
+      }
+      if (state.adding) parts.push("Checking GDELT for more…");
+      else if (state.failure) {
+        const how = state.failure.code === "upstream_busy" ? "busy" : "not answering";
+        parts.push(`GDELT's full search is ${how}${state.retrying ? ", so this page will try it again" : ""}.`);
+      }
     }
-    el.status.textContent = parts.join(" ");
-    el.status.classList.toggle("is-warning", data.stale || data.sample);
+    el.status.replaceChildren(parts.join(" "));
+    if (state.view === "search" && state.country && !state.query.country && data?.capped) {
+      const more = h("button", { type: "button", className: "link" }, `Search for more from ${state.country}`);
+      more.addEventListener("click", this.actions.searchOnlyCountry);
+      el.status.append(" ", more);
+    }
+    el.status.classList.toggle("is-warning", data !== null && (data.stale || data.sample));
+    // Announced when results change, not at every step of a replay.
+    if (!state.playing && el.summary.textContent !== (summary[0] ?? "")) el.summary.textContent = summary[0] ?? "";
     el.aboutText.replaceChildren(...completeness(state).map((text) => h("p", null, text)));
   }
 
-  private renderChips(): void {
-    const { state, actions } = this;
-    const chips: HTMLElement[] = [];
-    const chip = (label: string, remove: () => void): void => {
-      const button = h("button", { type: "button", className: "chip" }, label, icon("close"));
-      button.setAttribute("aria-label", `Remove filter: ${label}`);
-      button.addEventListener("click", remove);
-      chips.push(button);
-    };
-    if (state.country) chip(state.country, () => actions.selectCountry(null));
-    if (state.language) chip(state.language, () => actions.setLanguage(null));
-    if (state.range) chip(formatRange(state.range), () => actions.setRange(null));
-    if (state.view === "search" && state.country && !state.query.country && state.data?.capped) {
-      const button = h("button", { type: "button", className: "link" }, `Search for more from ${state.country}`);
-      button.addEventListener("click", actions.searchOnlyCountry);
-      chips.push(button);
-    }
-    el.chips.replaceChildren(...chips);
-  }
-
-  private renderNotice(stories: Story[]): void {
-    const { state, actions } = this;
+  /** What to say in place of a story: that it is loading, that something failed, or that nothing was found. */
+  private notice(): { title: string; advice: string; buttons: (HTMLElement | string)[] } | null {
+    const { state, actions, moment } = this;
     const { data } = state;
-    const show = (title: string, advice: string, ...buttons: (HTMLElement | null)[]): void => {
-      el.notice.replaceChildren(
-        h("div", { className: "notice" }, h("h3", null, title), h("p", null, advice), h("div", { className: "row" }, ...buttons)),
-      );
-    };
     const button = (label: string, act: () => void, main = false): HTMLElement => {
-      const element = h("button", { type: "button", className: main ? "solid" : "" }, label);
+      const element = h("button", { type: "button", className: main ? "solid" : "glass" }, label);
       element.addEventListener("click", act);
       return element;
     };
+    const say = (title: string, advice: string, ...buttons: (HTMLElement | null)[]) => ({ title, advice, buttons: buttons.filter((b) => b !== null) });
 
-    // Quick results stand by themselves; the status line says what is missing.
-    if (state.failure && !data?.pending) {
-      const { title, advice } = explain(state.failure, state.retrying);
-      const again = state.failure.code === "bad_request" ? null : button(state.retrying ? "Try now" : "Try again", actions.retry, true);
-      return show(title, advice, again);
+    if (moment.focus || moment.ranked.length > 0) return null;
+    if (state.rank === "saved") {
+      if (state.kept.length === 0) return say("No saved stories yet", "Use the star beside a story to keep it here.", button("See the top stories", () => actions.setRank("covered"), true));
+    } else if (!data) {
+      if (state.failure) {
+        const { title, advice } = explain(state.failure, state.retrying);
+        return say(title, advice, state.failure.code === "bad_request" ? null : button(state.retrying ? "Try now" : "Try again", actions.retry, true));
+      }
+      return say(state.view === "home" ? "Finding the top stories" : `Searching for ${state.query.q}`, "");
     }
-    if (state.loading || !data || stories.length > 0) return el.notice.replaceChildren();
-    if (state.stories.length > 0) {
-      return show(
-        "Nothing loaded matches these filters",
-        "Remove a filter to see the rest.",
+    if (candidates(state).length > 0) {
+      if (state.at !== null) return say("Nothing reported yet", `At ${formatMoment(state.at, moment.period.to)}, none of these stories had been seen.`, button("Jump to latest", () => actions.seek(null), true));
+      if (state.rank === "rising" && !state.country && !state.language) return say("Nothing is rising right now", "No story has gained outlets lately.", button("See the most covered", () => actions.setRank("covered"), true));
+      return say(
+        "Nothing here matches these filters",
+        "Clear them to see the rest.",
         button("Clear filters", actions.clearFilters, true),
-        state.view === "search" && state.country && !state.query.country
-          ? button(`Search only ${state.country}`, actions.searchOnlyCountry)
-          : null,
+        state.view === "search" && state.country && !state.query.country ? button(`Search only ${state.country}`, actions.searchOnlyCountry) : null,
       );
     }
+    if (state.loading) return say(`Searching for ${state.query.q}`, "");
     if (state.view === "home") {
-      return show("Search for a topic to begin", "This server does not keep the articles needed to work out the most covered stories.");
+      return say("Search for a topic to begin", "This server does not keep the articles needed to work out the top stories.");
     }
     const { q, country, timespan } = state.query;
-    if (data.sample) {
-      return show(
+    if (data?.sample) {
+      return say(
         `Nothing about ${q} in the sample data`,
         "This copy holds only recorded articles about earthquakes, and does not contact GDELT. Searches for other topics need the live version.",
         button("Show the earthquake articles", () => actions.search({ q: "earthquake", timespan: "7d" }), true),
       );
     }
-    show(
+    return say(
       `Nothing about ${q}${country ? ` from ${country.name}` : ""} in the ${TIMESPANS[timespan].description}`,
       "Several words are searched as an exact phrase, so fewer words find more.",
       timespan === "7d" ? null : button("Search the last 7 days", () => actions.search({ timespan: "7d" }), true),
@@ -361,14 +383,8 @@ function completeness(state: State): string[] {
     lines.push("These come from GDELT's search of full articles, and from headlines and summaries in the last 24 hours.");
   }
   if (data.capped) lines.push("There were more articles than are shown here. A shorter period or a single country shows more of them.");
-  if (data.coveredFrom !== null) lines.push(`Coverage is incomplete before ${new Date(data.coveredFrom).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. The chart marks this period.`);
+  if (data.coveredFrom !== null) lines.push(`Coverage is incomplete before ${new Date(data.coveredFrom).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. The time chart marks this period.`);
   return lines;
-}
-
-function axis(ms: number): HTMLElement[] {
-  const hours = Math.round(ms / HOUR);
-  const start = hours === 1 ? "1 hour ago" : hours > 48 ? `${hours / 24} days ago` : `${hours} hours ago`;
-  return [h("span", null, start), h("span", null, "Now")];
 }
 
 function explain(failure: Failure, retrying: boolean): { title: string; advice: string } {
@@ -396,24 +412,18 @@ function options(select: HTMLSelectElement, all: string, counts: [string, number
   const entries = [...counts];
   // Keep the chosen value in the list even when nothing matches it.
   if (selected && !entries.some(([name]) => name === selected)) entries.unshift([selected, 0]);
+  // Rebuilding a menu closes it, so leave it alone if nothing changed.
+  const signature = entries.join("|");
+  if (select.dataset.for === signature) {
+    select.value = selected ?? "";
+    return;
+  }
+  select.dataset.for = signature;
   select.replaceChildren(
     h("option", { value: "" }, all),
     ...entries.map(([name, count]) => h("option", { value: name }, `${name} (${count})`)),
   );
   select.value = selected ?? "";
-}
-
-function renderSorts(home: boolean, chosen: Sort): void {
-  // Best match compares headlines with the searched words, and the home page has none.
-  const sorts = SORTS.filter(([value]) => !home || value !== "relevance");
-  if (el.sort.options.length !== sorts.length) {
-    el.sort.replaceChildren(...sorts.map(([value, label]) => h("option", { value }, label)));
-  }
-  el.sort.value = chosen;
-}
-
-export function check(fieldset: HTMLFieldSetElement, value: string): void {
-  for (const input of fieldset.querySelectorAll("input")) input.checked = input.value === value;
 }
 
 export function setIcon(button: HTMLButtonElement, name: IconName, label: string): void {
