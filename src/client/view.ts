@@ -332,7 +332,7 @@ export class PageView {
         const { title, advice } = explain(state.failure, state.retrying);
         return say(title, advice, state.failure.code === "bad_request" ? null : button(state.retrying ? "Try now" : "Try again", actions.retry, true));
       }
-      return say(state.view === "home" ? "Finding the top stories" : `Searching for ${state.query.q}`, "");
+      return say(state.view === "home" ? "Finding the top stories" : `Searching for ${state.query.q}`, state.adding ? "No headline matches so far. GDELT is now checking the full text of articles, which can take a minute." : "");
     }
     if (candidates(state).length > 0) {
       if (state.at !== null) return say("Nothing reported yet", `At ${formatMoment(state.at, moment.period.to)}, none of these stories had been seen.`, button("Jump to latest", () => actions.seek(null), true));
@@ -378,9 +378,9 @@ function completeness(state: State): string[] {
   }
   const lines = ["Reports with similar headlines are shown as one story. This is done by a program, so now and then a story is split or two are joined."];
   if (data.pending) {
-    lines.push("So far these match in the headline or summary, from the last 24 hours. GDELT's own search also reads the full text of articles, and is added when it answers.");
+    lines.push("So far these match in the headline or summary. GDELT's own search also reads the full text of articles. It is slower, and what it finds is added here by itself.");
   } else {
-    lines.push("These come from GDELT's search of full articles, and from headlines and summaries in the last 24 hours.");
+    lines.push("These come from GDELT's search of full articles, and from headlines and summaries.");
   }
   if (data.capped) lines.push("There were more articles than are shown here. A shorter period or a single country shows more of them.");
   if (data.coveredFrom !== null) lines.push(`Coverage is incomplete before ${new Date(data.coveredFrom).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. The time chart marks this period.`);

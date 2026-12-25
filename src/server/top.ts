@@ -52,7 +52,7 @@ function widest(stories: Story[], count: number): Story[] {
     .map(({ story }) => story);
 }
 
-const ROUTINE = /horoscope|crossword|wordle|lottery|obituar|weather forecast/i;
+const ROUTINE = /horoscope|crossword|wordle|lottery|obituar|weather forecast|last.minute/i;
 const DATE_WORDS = /^(\d+\w*|january|february|march|april|june|july|august|september|october|november|december|\w+day|\w+sday|merry|happy|christma|christmas|year)$/;
 
 /** Some headlines appear everywhere without telling of any event. */
@@ -149,7 +149,7 @@ export class TopStories {
 
   private async work(): Promise<void> {
     const articles: Article[] = [];
-    await inTurns(collect(this.archive.recent(TOP_HOURS * HOUR, "en"), articles));
+    await inTurns(collect(this.archive.recent(TOP_HOURS * HOUR, "English"), articles));
     const stories = await topStories(articles);
     this.latest = { hours: TOP_HOURS, fetchedAt: Date.now(), sample: false, stories };
   }

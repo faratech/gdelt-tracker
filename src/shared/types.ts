@@ -23,8 +23,8 @@ export interface NewsResponse {
   /** True when /api/translations can translate the headlines. */
   translates: boolean;
   /**
-   * True when these are only the server's own headline matches from the last
-   * day. Ask again with wait=1 to add GDELT's full-text results.
+   * True when these are only the server's own matches, by headline and summary.
+   * Ask again with wait=1 to add GDELT's full-text results.
    */
   pending: boolean;
   /** True when there may be more articles than are given here. */

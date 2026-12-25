@@ -10,7 +10,7 @@ import { DAY, HOUR, isTimespan, MINUTE, TIMESPANS } from "../shared/time.ts";
 import type { Article, CountsResponse, ErrorResponse, NewsResponse, TopResponse } from "../shared/types.ts";
 import { GdeltClient, NewsError } from "./gdelt.ts";
 import { RateLimiter } from "./rateLimit.ts";
-import { Archive } from "./archive.ts";
+import { openArchive } from "./archive.ts";
 import { fixtureGet } from "./fixture.ts";
 import { topStories, TopStories } from "./top.ts";
 import { Translator, WorkerBackend } from "./translate/translator.ts";
@@ -37,10 +37,13 @@ const gdelt = new GdeltClient({
     spacingMs: 0,
   }),
 });
-// Loading takes a few seconds, and searches made meanwhile wait for it.
-const archive = sample || env.ARCHIVE === "0" ? null : new Archive();
+const archive =
+  sample || env.ARCHIVE === "0"
+    ? null
+    : openArchive(join(env.ARCHIVE_DIR || join(tmpdir(), "gdelt-tracker-news"), "news.db"), Math.max(1, intFromEnv("ARCHIVE_DAYS", 7)));
 const top = archive && new TopStories(archive);
-const archiveReady = Promise.race([archive?.start(), new Promise((r) => setTimeout(r, 15_000).unref())]);
+// The first start takes some seconds, and searches made meanwhile wait for it.
+const archiveReady = Promise.race([archive?.loaded, new Promise((r) => setTimeout(r, 15_000).unref())]);
 const quickLimiter = new RateLimiter(120, MINUTE);
 const countLimiter = new RateLimiter(20, MINUTE);
 const MAX_COUNTS = 20;
@@ -190,7 +193,7 @@ function combine(query: SearchQuery, full: NewsResponse | undefined): NewsRespon
   // GDELT gives its best matches, not its newest, so a capped answer may miss any hour.
   const complete = full !== undefined && !full.capped && !full.stale;
   const start = Date.now() - TIMESPANS[query.timespan].ms;
-  const reached = quick.capped ? (quick.articles.at(-1)?.seenAt ?? 0) : Date.now() - DAY;
+  const reached = quick.capped ? (quick.articles.at(-1)?.seenAt ?? 0) : quick.coveredFrom;
   return {
     ...base,
     capped: base.capped || quick.capped,

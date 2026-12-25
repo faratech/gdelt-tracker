@@ -62,6 +62,7 @@ const client = {
 const server = {
   entryPoints: {
     server: "src/server/index.ts",
+    "archive-worker": "src/server/archiveWorker.ts",
     "translate-worker": "src/server/translate/worker.ts",
   },
   bundle: true,
@@ -94,7 +95,7 @@ if (watch) {
         clearTimeout(timer);
         timer = setTimeout(() => {
           child?.kill();
-          child = spawn(process.execPath, ["dist/server.js"], { stdio: "inherit" });
+          child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "dist/server.js"], { stdio: "inherit" });
         }, 150);
       });
     },

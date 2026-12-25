@@ -4,7 +4,7 @@
 
 See which stories the world's news outlets are covering, where, and how recently. The home page lists the most covered stories of the last 12 hours. Search for a topic and the app groups the reports and shows them on a globe, using live data from the [GDELT Project](https://www.gdeltproject.org/).
 
-It is one TypeScript project: a small Node server and a browser page. There is no database, and no API key is needed.
+It is one TypeScript project: a small Node server and a browser page. No API key or database server is needed: the last week of news is kept in one file.
 
 ## Run it
 
@@ -29,11 +29,11 @@ GDELT_FIXTURE=1 npm start
 ## Use it
 
 - **The home page** ranks stories by how widely they are covered. It uses English headlines only, and a story needs at least 5 outlets in 3 countries. The cards can also be ordered by what is rising or newest.
-- **Stories** group reports with similar headlines. The number on a card is how many outlets reported it, and the marks show when. Pick one to see it on the globe, and **Read reports** to list its reports, the different headlines, and its countries. Grouping goes by headline, so it can split or join stories wrongly, and reports in different languages stay apart.
+- **Stories** group reports with similar headlines. The number on a card is how many outlets reported it, and the marks show when. Pick one to see it on the globe, and **Read reports** to list its reports, the different headlines, and its countries. Headlines are grouped when they share the same names and the same happening, and not when only a place or a stock phrase matches. This is still done by comparing words, so it can split or join stories wrongly, and reports in different languages stay apart.
 - **The globe** lights up the countries whose outlets reported a story, which may not be where it happened. Taller beams mean more reports. Outlets whose country is not known are counted in the side panel instead, as are over 70 sites of one syndicated network that are named after places they do not publish from. Drag to turn it, scroll or pinch to zoom, and select a country to see only its outlets. The shading is daylight at the time shown.
 - **Time** can be played or dragged along the bottom. Stories, countries and counts change to what was known then. **Watch it spread** plays one story from its first report. Shaded hours may be incomplete.
 - **Colour** is the age of the newest report: under 1 hour, under 6 hours, or older.
-- **Search** for a word or phrase and pick a period from 1 hour to 7 days. Several words are searched as an exact phrase. For combinations, use brackets, as in `("wild fire" OR bushfire)`.
+- **Search** for a word or phrase and pick a period from 1 hour to 7 days. Several words are searched as an exact phrase. For combinations, use quotes and brackets, as in `("wild fire" OR bushfire)`, and `-` to leave a word out.
 - **New articles** are looked for every 2 minutes while the page is open. A button offers them, and nothing moves until you press it.
 - **Save a search or a story** with its star. The search box offers saved searches, with a count of new articles, and **Saved** on the home page lists stories. Up to 20 of each are kept, in your browser only.
 - **Headlines are shown in English**, translated on the server. Untick the box to see them all as written, or use **See original** for one. **Read in English** opens the whole article in Google Translate.
@@ -51,7 +51,9 @@ All settings are environment variables, and all are optional.
 | `TRUST_PROXY` | off | Set to `1` behind a reverse proxy, so visitors are told apart by `X-Forwarded-For` |
 | `GDELT_API_BASE` | `https://api.gdeltproject.org/api/v2/doc/doc` | Where to find GDELT |
 | `GDELT_FIXTURE` | off | Set to `1` to use recorded sample data |
-| `ARCHIVE` | on | Set to `0` to stop keeping the last day of articles in memory. Searches then wait for GDELT, and there are no top stories, live updates or counts |
+| `ARCHIVE` | on | Set to `0` to keep no articles. Searches then wait for GDELT, and there are no top stories, live updates or counts |
+| `ARCHIVE_DIR` | a temporary folder | Where to keep the news archive, about 2 GB. A lasting folder saves loading it again after a restart |
+| `ARCHIVE_DAYS` | `7` | Days of news to keep. Fewer take less disk |
 | `TRANSLATE` | on | Set to `0` to turn headline translation off |
 | `TRANSLATE_DIR` | a temporary folder | Where to keep downloaded translation models |
 | `NODE_USE_ENV_PROXY` | off | Node's own setting: `1` makes it use `HTTPS_PROXY` |
@@ -61,19 +63,27 @@ All settings are environment variables, and all are optional.
 Any host that runs Node works. PHP-only hosting, which suited version 1, does not.
 
 ```bash
-docker build -t gdelt-tracker . && docker run -p 8000:8000 gdelt-tracker
+docker build -t gdelt-tracker . && docker run -p 8000:8000 -v gdelt-data:/data gdelt-tracker
 ```
 
-Without Docker, run `npm ci && npm run build`, then `node dist/server.js`. Only `dist/` and `package.json` are needed at run time. `/healthz` answers `ok`.
+The `/data` volume keeps the news archive and the translation models when the container is replaced.
 
-Run a single instance. The cache, the articles and the spacing between GDELT requests are kept in memory.
+Without Docker, run `npm ci && npm run build`, then `node --disable-warning=ExperimentalWarning dist/server.js`. The warning is about Node's built-in SQLite, which holds the archive. Only `dist/` and `package.json` are needed at run time. `/healthz` answers `ok`.
+
+Run a single instance. The cache and the spacing between GDELT requests are kept in memory.
 
 ## How a search works
 
-1. **Straight away**, the server searches its own copy of the last 24 hours of articles, by headline and summary. The copy comes from the [article lists](https://blog.gdeltproject.org/announcing-the-gdelt-article-list-rss-feed/) GDELT publishes as files. It loads in a few seconds at start (about 100 MB), is updated every 2 minutes, and takes about 550 MB of memory.
-2. **When GDELT answers**, its own results are added. They take longer, but GDELT searches the full text of articles in every language, and goes back 7 days.
+1. **Straight away**, the server searches its own copy of the last 7 days of articles, by headline and summary, in well under a second. The copy comes from the [article lists](https://blog.gdeltproject.org/announcing-the-gdelt-article-list-rss-feed/) GDELT publishes as files.
+2. **When GDELT answers**, its own results are added. They take longer, but GDELT searches the full text of articles in every language.
 
-If GDELT is busy, the first results stay and the page says what is missing. Searches using quotes or brackets go only to GDELT.
+If GDELT is busy, the first results stay and the page says what is missing. Searches using GDELT's own operators, such as `theme:` or `tone>5`, go only to GDELT.
+
+### The news archive
+
+It looks after itself. At the first start it loads the newest 12 hours in a few seconds, then the rest of the week in the background, which took 2 minutes in a test on a fast connection (about 800 MB). The page says how far back it reaches meanwhile. After that it looks for new articles every 2 minutes, drops those over 7 days old, and fetches again whatever it missed, for example while the server was off. If the file is damaged, it is loaded again. Everything in it is a copy of public files, so it needs no backup.
+
+A week is about 2.8 million articles.
 
 ## GDELT's limits
 
