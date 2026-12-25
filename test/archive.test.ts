@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import { gzipSync } from "node:zlib";
 import { Archive } from "../src/server/archive.ts";
@@ -55,12 +56,14 @@ describe("Archive", () => {
   it("finds whole words in headlines and summaries, newest first", async () => {
     const { find } = await setUp({
       "202601021201": [story("Award season"), story("War ends")],
-      "202601020902": [story("Peace talks", { desc: "The WAR may end" }), story("Two wars, one city"), story("Warsaw")],
+      "202601020902": [story("Peace talks", { desc: "Both sides say the WAR may end soon" }), story("Two wars, one city"), story("Warsaw")],
     });
     assert.deepEqual(find("war"), ["War ends", "Peace talks", "Two wars, one city"]);
     assert.deepEqual(find("war", "1h"), ["War ends"]);
     assert.deepEqual(find("one  city"), ["Two wars, one city"]);
     assert.deepEqual(find("peace"), ["Peace talks"]);
+    assert.deepEqual(find("war peace"), ["Peace talks"], "in any order");
+    assert.deepEqual(find("the city of wars"), ["Two wars, one city"], "small words need not match");
     assert.deepEqual(find("season war"), []);
   });
 
@@ -76,7 +79,7 @@ describe("Archive", () => {
     const { archive } = await setUp({ "202601021202": [story("Flood", { image: "javascript:x", lang: "zh-Hant" }), story("Flood"), { title: "Flood", url: "ftp://x" }] });
     const found = archive.search({ q: "flood", timespan: "1h", country: null });
     assert.deepEqual(found?.articles, [{
-      url: "https://news.example.com/Flood", title: "Flood", seenAt: Date.parse("2026-01-02T12:00:00Z"), image: null,
+      url: "https://news.example.com/Flood", title: "Flood", summary: "", seenAt: Date.parse("2026-01-02T12:00:00Z"), image: null,
       domain: "news.example.com", language: "Chinese", country: "France", relevance: 10,
     }]);
   });
@@ -175,6 +178,22 @@ describe("Archive", () => {
       const third = new Store(path);
       assert.equal(third.files().size, 0);
       third.close();
+    } finally {
+      rmSync(folder, { recursive: true });
+    }
+  });
+
+  it("replaces a file made by an older version", () => {
+    const folder = mkdtempSync(join(tmpdir(), "news-test-"));
+    try {
+      const path = join(folder, "news.db");
+      const old = new DatabaseSync(path);
+      old.exec("CREATE TABLE articles (url TEXT, title TEXT); PRAGMA user_version = 1;");
+      old.close();
+      const store = new Store(path);
+      store.add(NOW, [{ url: "https://a.example/", title: "Flood", summary: "Water rose", image: null, domain: "a.example", language: "English", country: "" }]);
+      assert.equal([...store.search('"flood"', 0, null)][0]?.summary, "Water rose");
+      store.close();
     } finally {
       rmSync(folder, { recursive: true });
     }

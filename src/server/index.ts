@@ -6,13 +6,14 @@ import { join } from "node:path";
 import { gzip } from "node:zlib";
 import { findCountry } from "../shared/countries.ts";
 import { keywordProblem, type SearchQuery } from "../shared/query.ts";
+import { isSection, type Section } from "../shared/sections.ts";
 import { DAY, HOUR, isTimespan, MINUTE, TIMESPANS } from "../shared/time.ts";
-import type { Article, CountsResponse, ErrorResponse, NewsResponse, TopResponse } from "../shared/types.ts";
+import type { Article, CountsResponse, ErrorResponse, NewsResponse, TopicsResponse, TopResponse } from "../shared/types.ts";
 import { GdeltClient, NewsError } from "./gdelt.ts";
 import { RateLimiter } from "./rateLimit.ts";
 import { openArchive } from "./archive.ts";
 import { fixtureGet } from "./fixture.ts";
-import { topStories, TopStories } from "./top.ts";
+import { newestStories, topStories, TopStories } from "./top.ts";
 import { Translator, WorkerBackend } from "./translate/translator.ts";
 import { loadAssets, serveAsset } from "./assets.ts";
 
@@ -47,6 +48,7 @@ const archiveReady = Promise.race([archive?.loaded, new Promise((r) => setTimeou
 const quickLimiter = new RateLimiter(120, MINUTE);
 const countLimiter = new RateLimiter(20, MINUTE);
 const MAX_COUNTS = 20;
+const MAX_SUMMARIES = 24;
 const limiter = new RateLimiter(intFromEnv("GDELT_RATE_LIMIT", 20), MINUTE);
 const assets = loadAssets(new URL("./public/", import.meta.url));
 
@@ -83,7 +85,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     case "/api/news":
       return news(req, res, url.searchParams);
     case "/api/top":
-      return topNews(req, res);
+      return topNews(req, res, url.searchParams);
+    case "/api/topics":
+      return topics(req, res, url.searchParams);
     case "/api/counts":
       return counts(req, res, url.searchParams);
     case "/api/translations":
@@ -130,41 +134,59 @@ async function news(req: IncomingMessage, res: ServerResponse, params: URLSearch
   sendJson(req, res, 200, combine(query, full));
 }
 
-async function topNews(req: IncomingMessage, res: ServerResponse) {
+async function topNews(req: IncomingMessage, res: ServerResponse, params: URLSearchParams) {
+  const section = params.get("section");
+  if (section !== null && !isSection(section)) throw new NewsError("bad_request", "Unknown section.");
   limit(quickLimiter, req);
   await archiveReady;
-  const found = sample ? await sampleTop() : await top?.get();
+  const found = sample ? await sampleTop(section) : await top?.get(section);
   // Without an archive there is nothing to work them out from.
   const response: TopResponse = found ?? { hours: 0, fetchedAt: Date.now(), sample, stories: [] };
   sendJson(req, res, 200, response);
 }
 
 /** The recording is of one search, so the bar is lower than for a day of all news. */
-async function sampleTop(): Promise<TopResponse> {
+async function sampleTop(section: Section | null): Promise<TopResponse> {
   const news = await gdelt.search({ q: "earthquake", timespan: "7d", country: null });
+  const stories = await topStories(news.articles, { outlets: 2, countries: 1 });
   return {
     hours: (7 * DAY) / HOUR,
     fetchedAt: news.fetchedAt,
     sample,
-    stories: await topStories(news.articles, { outlets: 2, countries: 1 }),
+    stories: section ? stories.sections[section] : stories.top,
   };
 }
 
 /** Count what each saved search has gained since it was last looked at. */
 async function counts(req: IncomingMessage, res: ServerResponse, params: URLSearchParams) {
+  const response: CountsResponse = { counts: [] };
+  for await (const { found, since } of savedSearches(req, params)) response.counts.push(found && gained(found, since));
+  sendJson(req, res, 200, response);
+}
+
+/** The newest stories of each saved search. */
+async function topics(req: IncomingMessage, res: ServerResponse, params: URLSearchParams) {
+  const response: TopicsResponse = { topics: [] };
+  for await (const { found, since } of savedSearches(req, params)) {
+    response.topics.push(found && { fresh: gained(found, since), stories: await newestStories(found) });
+  }
+  sendJson(req, res, 200, response);
+}
+
+const gained = (articles: Article[], since: number): number => articles.filter((a) => (a.seenAt ?? 0) > since).length;
+
+/** Each search in the request, with what the archive has for it. */
+async function* savedSearches(req: IncomingMessage, params: URLSearchParams): AsyncGenerator<{ found: Article[] | null; since: number }> {
   limit(countLimiter, req);
   const searches = params.getAll("s").map((s) => new URLSearchParams(s));
   if (searches.length > MAX_COUNTS) throw new NewsError("bad_request", `Ask about ${MAX_COUNTS} searches or fewer.`);
   const asked = searches.map((s) => ({ query: parseQuery(s), since: Number(s.get("since")) }));
   await archiveReady;
-  const response: CountsResponse = { counts: [] };
   for (const { query, since } of asked) {
-    const found = archive?.search(query);
-    response.counts.push(found ? found.articles.filter((a) => (a.seenAt ?? 0) > since).length : null);
+    yield { found: archive?.search(query)?.articles ?? null, since };
     // Let other requests in between.
     await new Promise((resolve) => setImmediate(resolve));
   }
-  sendJson(req, res, 200, response);
 }
 
 function limit(rate: RateLimiter, req: IncomingMessage): void {
@@ -187,6 +209,8 @@ function combine(query: SearchQuery, full: NewsResponse | undefined): NewsRespon
     coveredFrom: null,
     articles: [],
   };
+  // GDELT's results come without summaries.
+  const summaries = new Map(quick.articles.map((a) => [a.url, a.summary]));
   const urls = new Set(base.articles.map((a) => a.url));
   const titles = new Set(base.articles.map((a) => a.title.toLowerCase()));
   const extra = quick.articles.filter((a) => !urls.has(a.url) && !titles.has(a.title.toLowerCase()));
@@ -198,18 +222,24 @@ function combine(query: SearchQuery, full: NewsResponse | undefined): NewsRespon
     ...base,
     capped: base.capped || quick.capped,
     coveredFrom: !complete && reached > start + HOUR ? reached : null,
-    articles: [...base.articles, ...extra],
+    articles: [...base.articles.map((a) => (a.summary ? a : { ...a, summary: summaries.get(a.url) ?? "" })), ...extra],
   };
 }
 
 /**
- * Send the headlines of a search already made, in English, as they are ready.
- * Only GDELT's headlines are translated, never text from the request.
+ * Send the headlines of a search already made, in English, as they are ready,
+ * or the summaries of a few of its articles, given by `url`. Only what GDELT
+ * supplied is translated, never text from the request.
  */
 async function translations(req: IncomingMessage, res: ServerResponse, params: URLSearchParams) {
   const query = parseQuery(params);
   const news = combine(query, gdelt.last(query));
   if (!translator || !news) throw new NewsError("not_found", "There is nothing to translate.");
+  const urls = new Set(params.getAll("url").slice(0, MAX_SUMMARIES));
+  const batches = (signal: AbortSignal) =>
+    urls.size > 0
+      ? translator.translate(news.articles.filter((a) => urls.has(a.url)), "summary", signal)
+      : translator.translate(newest(news.articles), "title", signal);
   const left = new AbortController();
   res.on("close", () => left.abort());
   res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
@@ -219,7 +249,7 @@ async function translations(req: IncomingMessage, res: ServerResponse, params: U
   }
   res.flushHeaders();
   try {
-    for await (const batch of translator.headlines(newest(news.articles), left.signal)) {
+    for await (const batch of batches(left.signal)) {
       if (!res.write(`${JSON.stringify(batch)}\n`)) await once(res, "drain", { signal: left.signal });
     }
   } catch (error) {

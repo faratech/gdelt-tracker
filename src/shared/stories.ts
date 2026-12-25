@@ -209,15 +209,17 @@ export function reach(articles: Article[], countries: number): number {
   return new Set(articles.map((a) => a.title.toLowerCase())).size * Math.sqrt(countries);
 }
 
-export function toStory(reports: Article[], key?: string): Story {
+/** @param prefers Outlets to take the headline from, where they have the story. */
+export function toStory(reports: Article[], prefers?: (article: Article) => boolean): Story {
   const articles = reports.toSorted((a, b) => time(b) - time(a));
   const titles = new Map<string, number>();
   for (const { title } of articles) titles.set(title, (titles.get(title) ?? 0) + 1);
   // The headline most outlets use, then one with a picture, then the newest.
   const score = (a: Article): number => (titles.get(a.title) ?? 0) * 2 + (a.image ? 1 : 0);
-  const lead = articles.reduce((best, a) => (score(a) > score(best) ? a : best));
+  const liked = prefers ? articles.filter(prefers) : [];
+  const lead = (liked.length > 0 ? liked : articles).reduce((best, a) => (score(a) > score(best) ? a : best));
   return {
-    key: key ?? (articles.at(-1) ?? lead).url,
+    key: (articles.at(-1) ?? lead).url,
     lead,
     articles,
     outlets: new Set(articles.map((a) => a.domain)).size,

@@ -1,6 +1,8 @@
 export interface Article {
   url: string;
   title: string;
+  /** The outlet's own summary. Empty where there is none, as in GDELT's search results. */
+  summary: string;
   /** When GDELT first saw the article, in epoch milliseconds. Null if unreadable. */
   seenAt: number | null;
   image: string | null;
@@ -43,15 +45,27 @@ export interface TopResponse {
   stories: Article[][];
 }
 
+/** The newest stories of a search, in brief. */
+export interface Topic {
+  /** Articles gained since the time that was asked about. */
+  fresh: number;
+  stories: { outlets: number; countries: number; newest: number; /** A few of its reports. */ articles: Article[] }[];
+}
+
+/** One for each search asked about, or null if that needs GDELT's own search. */
+export interface TopicsResponse {
+  topics: (Topic | null)[];
+}
+
 /** How many articles a search has gained, or null if that needs GDELT's own search. */
 export interface CountsResponse {
   counts: (number | null)[];
 }
 
-/** One headline in English. /api/translations sends a list of these on each line. */
+/** One headline or summary in English. /api/translations sends a list of these on each line. */
 export interface Translation {
   url: string;
-  title: string;
+  text: string;
 }
 
 export type ErrorCode =

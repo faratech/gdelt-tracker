@@ -1,3 +1,5 @@
+import { isPlain, OPERATOR, plainWords } from "../shared/query.ts";
+
 /** Scripts written without spaces between words, or with endings joined on. Each character is indexed by itself. */
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu;
 
@@ -25,8 +27,8 @@ function* tokens(q: string): Generator<Token | null> {
     if (symbol) yield symbol === "(" ? { kind: "(" } : { kind: ")" };
     else if (word === "OR") yield { kind: "or" };
     else if (word === "AND") continue;
-    // GDELT's own operators, such as theme: or tone>5, need GDELT.
-    else if (word && /[:<>=]/.test(word)) yield null;
+    // These need GDELT.
+    else if (word && OPERATOR.test(word)) yield null;
     else if (word) yield { kind: "term", text: word.replace(/^-/, ""), not: word.startsWith("-") };
     else yield { kind: "term", text: quoted ?? "", not: not === "-" };
   }
@@ -34,12 +36,11 @@ function* tokens(q: string): Generator<Token | null> {
 
 /**
  * Put a search in the index's syntax, or return null if only GDELT can answer
- * it. As at GDELT, plain text is one phrase, and with quotes or brackets words
- * are separate, (a OR b) means either, and -word leaves a word out.
+ * it. All words have to match, in any order. Quotes hold a phrase together,
+ * (a OR b) means either, and -word leaves a word out.
  */
 export function toMatch(q: string): string | null {
-  if (!/["()]/.test(q)) return phrase(q);
-  const list = [...tokens(q)];
+  const list = [...tokens(isPlain(q) ? plainWords(q).join(" ") : q)];
   let at = 0;
 
   /** Everything up to a closing bracket or the end. */

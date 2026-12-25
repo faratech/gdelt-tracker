@@ -31,28 +31,28 @@ export class Translator {
     this.failed = new Cache(100, now);
   }
 
-  /** Translate headlines into English, giving them out as they are ready. */
-  async *headlines(articles: Article[], signal: AbortSignal): AsyncGenerator<Translation[]> {
+  /** Translate headlines, or summaries, into English, giving them out as they are ready. */
+  async *translate(articles: Article[], part: "title" | "summary", signal: AbortSignal): AsyncGenerator<Translation[]> {
     const ready: Translation[] = [];
     const waiting: { article: Article; code: LanguageCode }[] = [];
     for (const article of articles) {
-      const code = modelFor(article.language, article.title);
-      if (!code) continue;
-      const known = this.known(code, article.title);
-      if (known !== undefined) ready.push({ url: article.url, title: known });
+      const code = modelFor(article.language, article[part]);
+      if (!code || !article[part]) continue;
+      const known = this.known(code, article[part]);
+      if (known !== undefined) ready.push({ url: article.url, text: known });
       else waiting.push({ article, code });
     }
     if (ready.length > 0) yield ready;
 
-    for (const part of [waiting.slice(0, FIRST), waiting.slice(FIRST)]) {
+    for (const turn of [waiting.slice(0, FIRST), waiting.slice(FIRST)]) {
       // By language, because changing model is slow.
-      for (const [code, group] of Map.groupBy(part, (w) => w.code)) {
+      for (const [code, group] of Map.groupBy(turn, (w) => w.code)) {
         for (let i = 0; i < group.length; i += BATCH) {
           const batch = group.slice(i, i + BATCH).map((w) => w.article);
           if (signal.aborted) return;
-          const titles = await this.enqueue(() => this.batch(code, batch.map((a) => a.title), signal));
-          if (!titles) break;
-          yield batch.map((a, n) => ({ url: a.url, title: titles[n] ?? a.title }));
+          const texts = await this.enqueue(() => this.batch(code, batch.map((a) => a[part]), signal));
+          if (!texts) break;
+          yield batch.map((a, n) => ({ url: a.url, text: texts[n] ?? a[part] }));
         }
       }
     }

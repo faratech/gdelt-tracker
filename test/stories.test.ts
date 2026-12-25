@@ -8,7 +8,7 @@ let next = 0;
 const report = (title: string, extra: Partial<Article> = {}): Article => {
   const id = next++;
   return {
-    url: `https://${id}.example/`, title, seenAt: 1000 - id, image: null, domain: `${id}.example`,
+    url: `https://${id}.example/`, title, summary: "", seenAt: 1000 - id, image: null, domain: `${id}.example`,
     language: "English", country: "France", relevance: 0, ...extra,
   };
 };
@@ -79,7 +79,7 @@ describe("top stories", () => {
     places.map((_, i) => report(titles[i % titles.length] ?? "", { country: countries[i % countries.length] ?? "" }));
 
   it("puts wide coverage first, and leaves out what only one country or site prints", async () => {
-    const top = await topStories([
+    const { top } = await topStories([
       ...spread(["Governor opens new county library downtown"], ["Peru"]),
       ...Array.from({ length: 9 }, () => report("Apartment listings near central station today", { domain: "one.example" })),
       ...spread(["Quake topples historic bridge in capital"], ["France", "Peru", "Chile"]),
@@ -90,7 +90,7 @@ describe("top stories", () => {
 
   it("joins stories told in different words", async () => {
     const noise = places.flatMap((p) => spread([`${p} minister resigns amid budget dispute ${p}`]));
-    const top = await topStories([
+    const { top } = await topStories([
       ...noise,
       ...spread(["Floods kill 115 people in Congo capital Kinshasa"]),
       ...spread(["Congo capital Kinshasa counts victims as floods recede"]),
@@ -102,7 +102,7 @@ describe("top stories", () => {
 
   it("counts an outlet once, and skips greetings and listings", async () => {
     const twice = spread(["Volcano erupts on remote southern island"]).flatMap((a) => [a, { ...a, url: `${a.url}2` }]);
-    const top = await topStories([...twice, ...spread(["Merry Christmas"]), ...spread(["Daily Horoscope for all twelve signs"]), ...spread(["December 24th, 2026"])]);
+    const { top } = await topStories([...twice, ...spread(["Merry Christmas"]), ...spread(["Daily Horoscope for all twelve signs"]), ...spread(["December 24th, 2026"])]);
     assert.deepEqual(top.map((s) => s.length), [6]);
   });
 });

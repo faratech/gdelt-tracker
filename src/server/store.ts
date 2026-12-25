@@ -7,7 +7,7 @@ import type { Article } from "../shared/types.ts";
 import { toIndexed } from "./match.ts";
 
 /** Raise this when the tables change. An older file is then thrown away and loaded again. */
-const VERSION = 1;
+const VERSION = 2;
 export const QUARTER = 15 * MINUTE;
 /** Room for this many articles in each minute's file. */
 const PER_MINUTE = 2 ** 20;
@@ -17,14 +17,14 @@ const idFrom = (time: number): number => Math.floor(time / MINUTE) * PER_MINUTE;
 /** GDELT's own search dates articles by the quarter of an hour. */
 const seenAt = (id: number): number => Math.floor((Math.floor(id / PER_MINUTE) * MINUTE) / QUARTER) * QUARTER;
 
-export type Entry = Pick<Article, "url" | "title" | "image" | "domain" | "language" | "country"> & { summary: string };
-type Row = { id: number; url: string; title: string; image: string | null; domain: string; language: string; country: string };
+export type Entry = Pick<Article, "url" | "title" | "summary" | "image" | "domain" | "language" | "country">;
+type Row = { id: number; url: string; title: string; summary: string; image: string | null; domain: string; language: string; country: string };
 
 const TABLES = `
   CREATE TABLE files (time INTEGER PRIMARY KEY, found INTEGER NOT NULL) STRICT;
   CREATE TABLE notes (name TEXT PRIMARY KEY, value BLOB NOT NULL) STRICT;
   CREATE TABLE articles (
-    id INTEGER PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, image TEXT,
+    id INTEGER PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, image TEXT,
     domain TEXT NOT NULL, language TEXT NOT NULL, country TEXT NOT NULL
   ) STRICT;
   CREATE VIRTUAL TABLE words USING fts5(
@@ -75,12 +75,12 @@ export class Store {
       // Another server may share this folder.
       const added = this.sql("INSERT OR IGNORE INTO files VALUES (?, ?)").run(time, entries ? 1 : 0);
       if (added.changes === 0 || !entries) return;
-      const article = this.sql("INSERT INTO articles VALUES (?, ?, ?, ?, ?, ?, ?)");
+      const article = this.sql("INSERT INTO articles VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
       const words = this.sql("INSERT INTO words (rowid, title, summary, place) VALUES (?, ?, ?, ?)");
       let id = idFrom(time);
       // Last first, so that the newest-first order keeps the order of the file.
       for (const { url, title, image, domain, language, country, summary } of entries.slice(0, PER_MINUTE).reverse()) {
-        article.run(id, url, title, image, domain, language, country);
+        article.run(id, url, title, summary, image, domain, language, country);
         words.run(id, toIndexed(title), toIndexed(summary), placeWord(country));
         id++;
       }

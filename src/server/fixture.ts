@@ -1,4 +1,5 @@
 import { findCountry } from "../shared/countries.ts";
+import { sought } from "../shared/query.ts";
 import type { Get } from "./httpGet.ts";
 import { DAY, parseSeenDate, TIMESPANS, isTimespan } from "../shared/time.ts";
 
@@ -20,17 +21,17 @@ export function fixtureGet(json: string): Get {
 
   return async ({ searchParams: params }) => {
     const query = params.get("query") ?? "";
-    if (query.startsWith('"fail"')) return { status: 404, body: "" };
-    if (query.startsWith('"xy"')) return { status: 200, body: "The specified phrase is too short." };
+    if (/^"?fail\b/.test(query)) return { status: 404, body: "" };
+    if (/^"?xy\b/.test(query)) return { status: 200, body: "The specified phrase is too short." };
 
-    const phrase = /^"([^"]*)"/.exec(query)?.[1]?.toLowerCase();
+    const words = sought(query).map((word) => word.toLowerCase());
     const now = Date.now();
     const shift = now - 5 * 60_000 - newest;
     const timespan = params.get("timespan");
     const span = isTimespan(timespan) ? TIMESPANS[timespan].ms : DAY;
     const code = /sourcecountry:(\w+)/.exec(query)?.[1];
     const articles = recorded
-      .filter((a) => !phrase || phrase === "earthquake" || a.title.toLowerCase().includes(phrase))
+      .filter((a) => words.every((word) => word === "earthquake" || a.title.toLowerCase().includes(word)))
       .filter((a) => !code || findCountry(a.sourcecountry)?.code === code)
       .map((a) => ({ ...a, time: (parseSeenDate(a.seendate) ?? 0) + shift }))
       .filter((a) => a.time >= now - span)

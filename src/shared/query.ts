@@ -25,22 +25,57 @@ export function keywordProblem(raw: string): string | null {
   return null;
 }
 
+/** GDELT's own operators, such as theme: or tone>5. */
+export const OPERATOR = /^-?[a-z]+\d*[:<>=]/i;
+/** Quotes and brackets are for people who want to say exactly what to match. */
+const EXACT = /["()]/;
+/** GDELT refuses short words in quotes, so only those with other signs in them, such as "covid-19", get any. */
+const WORD = /^-?[\p{L}\p{M}\p{N}]+$/u;
+const SMALL = new Set("a an and are at by for from in is of on or the to with".split(" "));
+
+/** The words of a plain search that have to match. Small ones are left out, unless there is nothing else. */
+export function plainWords(q: string): string[] {
+  const words = q.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w) && w !== "AND");
+  const large = words.filter((w) => w === "OR" || !SMALL.has(w.toLowerCase()));
+  return large.some((w) => w !== "OR") ? large : words;
+}
+
+export const isPlain = (q: string): boolean => !EXACT.test(q);
+
+/** The words and phrases a search looks for, to mark them in what is found. */
+export function sought(q: string): string[] {
+  if (isPlain(q)) return plainWords(q).filter((w) => w !== "OR" && !w.startsWith("-") && !OPERATOR.test(w)).map(trimmed).filter(Boolean);
+  return [...q.matchAll(/(-?)(?:"([^"]*)"|([^\s"()]+))/g)]
+    .filter(([, not, , word]) => !not && word !== "OR" && word !== "AND" && !word?.startsWith("-") && !(word && OPERATOR.test(word)))
+    .map(([, , phrase, word]) => trimmed(phrase ?? word ?? ""))
+    .filter(Boolean);
+}
+
+const trimmed = (word: string): string => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, "");
+
 /**
- * Turn what someone typed into GDELT's query syntax. Plain text is searched as
- * an exact phrase. Text that already uses quotes or brackets is passed through,
- * so GDELT operators such as ("wild fire" OR bushfire) work.
+ * Turn what someone typed into GDELT's query syntax. All plain words have to
+ * match, in any order. Text that already uses quotes or brackets is passed
+ * through, so GDELT operators such as ("wild fire" OR bushfire) work.
  */
 export function buildGdeltQuery(query: SearchQuery): string {
   const q = query.q.trim();
-  const keyword = /["()]/.test(q) ? q : `"${q.replace(/\s+/g, " ")}"`;
+  let keyword = q;
+  if (isPlain(q)) {
+    const plain = plainWords(q);
+    // GDELT refuses words of one or two letters, unless they are part of a phrase.
+    const phrase = plain.some((w) => w !== "OR" && [...w].length < 3) && !plain.some((w) => w === "OR" || w.startsWith("-") || OPERATOR.test(w));
+    const words = phrase ? [`"${q.replace(/\s+/g, " ")}"`] : plain.map((w) => (w === "OR" || OPERATOR.test(w) || WORD.test(w) ? w : w.replace(/^(-?)(.*)$/, '$1"$2"')));
+    keyword = words.includes("OR") ? `(${words.join(" ")})` : words.join(" ");
+  }
   return query.country ? `${keyword} sourcecountry:${query.country.code}` : keyword;
 }
 
 /** One key per distinct search, so equivalent searches share a cache entry. */
 export function queryKey(query: SearchQuery): string {
   const q = query.q.trim().replace(/\s+/g, " ");
-  // Operators such as OR are case-sensitive; plain phrases are not.
-  const normal = /["()]/.test(q) ? q : q.toLowerCase();
+  // Operators such as OR are case-sensitive; plain words are not.
+  const normal = isPlain(q) && !/\bOR\b/.test(q) ? q.toLowerCase() : q;
   return JSON.stringify([normal, query.timespan, query.country?.code ?? ""]);
 }
 

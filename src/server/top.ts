@@ -1,12 +1,13 @@
 import { grouping, headlineWords, reach, toStory, type Story } from "../shared/stories.ts";
+import { SECTIONS, sectionsOf, type Section } from "../shared/sections.ts";
 import { HOUR } from "../shared/time.ts";
-import type { Article, TopResponse } from "../shared/types.ts";
+import type { Article, Topic, TopResponse } from "../shared/types.ts";
 import type { Archive } from "./archive.ts";
 
 export const TOP_HOURS = 12;
 const MAX_STORIES = 30;
 /** Smaller groups are not candidates, but may belong to a larger one. */
-const MAX_COMPARED = 400;
+const MAX_COMPARED = 1200;
 /** From 0, no words in common, to 1, the same words. */
 const SAME_STORY = 0.4;
 /** Work done before letting waiting requests through. */
@@ -18,6 +19,9 @@ export interface Bar {
   countries: number;
 }
 const BAR: Bar = { outlets: 5, countries: 3 };
+/** A subject has fewer big stories than the whole of the news, and many matter in one country only. */
+const SECTION_OUTLETS = 3;
+const MAX_IN_SECTION = 25;
 
 const pause = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
@@ -34,14 +38,43 @@ async function inTurns<T>(steps: Generator<unknown, T>): Promise<T> {
   }
 }
 
-/** The stories with the widest coverage, widest first. */
-export async function topStories(articles: Iterable<Article>, bar = BAR): Promise<Article[][]> {
+/** The stories with the widest coverage, widest first, and those of each section. */
+export async function topStories(articles: Iterable<Article>, bar = BAR): Promise<{ top: Article[][]; sections: Record<Section, Article[][]> }> {
   const stories = await inTurns(grouping(articles));
   await pause();
-  const large = widest(stories.filter((s) => s.outlets >= Math.min(3, bar.outlets) && isNews(s.lead.title)), MAX_COMPARED);
-  const merged = await inTurns(merge(large));
+  const large = widest(stories.filter((s) => s.outlets >= Math.min(SECTION_OUTLETS, bar.outlets) && isNews(s.lead.title)), MAX_COMPARED);
+  const merged = widest(await inTurns(merge(large)), MAX_COMPARED);
   const wide = merged.filter((s) => s.outlets >= bar.outlets && s.countries >= bar.countries);
-  return widest(wide, MAX_STORIES).map((story) => onePerOutlet(story.articles));
+  const sections = Object.fromEntries(Object.keys(SECTIONS).map((name) => [name, []])) as unknown as Record<Section, Article[][]>;
+  await inTurns(sort(merged, sections));
+  return { top: wide.slice(0, MAX_STORIES).map((story) => onePerOutlet(story.articles)), sections };
+}
+
+/** Put each story in the sections it belongs to, keeping their order. */
+function* sort(stories: Story[], into: Record<Section, Article[][]>): Generator<void, void> {
+  for (const story of stories) {
+    yield;
+    const articles = onePerOutlet(story.articles);
+    for (const name of sectionsOf(articles)) if (into[name].length < MAX_IN_SECTION) into[name].push(articles);
+  }
+}
+
+const REPORTS_IN_BRIEF = 8;
+const STORIES_IN_BRIEF = 3;
+
+/** The newest stories among the articles of a search. Those with several outlets come before single reports. */
+export async function newestStories(articles: Article[]): Promise<Topic["stories"]> {
+  const stories = await inTurns(grouping(articles));
+  const newest = (s: Story): number => s.articles[0]?.seenAt ?? 0;
+  return stories
+    .sort((a, b) => Number(b.outlets > 1) - Number(a.outlets > 1) || newest(b) - newest(a))
+    .slice(0, STORIES_IN_BRIEF)
+    .map((s) => ({
+      outlets: s.outlets,
+      countries: s.countries,
+      newest: newest(s),
+      articles: [s.lead, ...onePerOutlet(s.articles).filter((a) => a !== s.lead)].slice(0, REPORTS_IN_BRIEF),
+    }));
 }
 
 function widest(stories: Story[], count: number): Story[] {
@@ -52,7 +85,7 @@ function widest(stories: Story[], count: number): Story[] {
     .map(({ story }) => story);
 }
 
-const ROUTINE = /horoscope|crossword|wordle|lottery|obituar|weather forecast|last.minute/i;
+const ROUTINE = /horoscope|crossword|wordle|lottery|obituar|weather (forecast|statement|advisory|alert)|last.minute|\bhints?\b.*\banswers?\b|\banswers?\b.*\bhints?\b|spangram|net worth|how to watch|viewing options|live stream|\bpreview\b|\bodds\b|predictions?\b|\binactives\b/i;
 const DATE_WORDS = /^(\d+\w*|january|february|march|april|june|july|august|september|october|november|december|\w+day|\w+sday|merry|happy|christma|christmas|year)$/;
 
 /** Some headlines appear everywhere without telling of any event. */
@@ -115,7 +148,7 @@ function onePerOutlet(articles: Article[]): Article[] {
 /** Keeps the top stories ready, working them out again when articles arrive. */
 export class TopStories {
   private readonly archive: Archive;
-  private latest: TopResponse | null = null;
+  private latest: { fetchedAt: number; stories: Awaited<ReturnType<typeof topStories>> } | null = null;
   private running: Promise<void> | null = null;
   private again = false;
 
@@ -125,9 +158,11 @@ export class TopStories {
   }
 
   /** Waits for the first list. Null if it could not be made. */
-  async get(): Promise<TopResponse | null> {
+  async get(section: Section | null): Promise<TopResponse | null> {
     if (!this.latest) await this.refresh();
-    return this.latest;
+    if (!this.latest) return null;
+    const { fetchedAt, stories } = this.latest;
+    return { hours: TOP_HOURS, fetchedAt, sample: false, stories: section ? stories.sections[section] : stories.top };
   }
 
   refresh(): Promise<void> {
@@ -150,8 +185,7 @@ export class TopStories {
   private async work(): Promise<void> {
     const articles: Article[] = [];
     await inTurns(collect(this.archive.recent(TOP_HOURS * HOUR, "English"), articles));
-    const stories = await topStories(articles);
-    this.latest = { hours: TOP_HOURS, fetchedAt: Date.now(), sample: false, stories };
+    this.latest = { stories: await topStories(articles), fetchedAt: Date.now() };
   }
 }
 

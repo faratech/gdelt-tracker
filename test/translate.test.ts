@@ -7,7 +7,7 @@ import { fixtureGet } from "../src/server/fixture.ts";
 import { readFileSync } from "node:fs";
 
 const article = (n: number, language: string): Article => ({
-  url: `https://a.test/${n}`, title: `Title ${n}`, seenAt: n, image: null,
+  url: `https://a.test/${n}`, title: `Title ${n}`, summary: "", seenAt: n, image: null,
   domain: "a.test", language, country: "", relevance: 0,
 });
 
@@ -19,7 +19,7 @@ function setUp(translate: Backend["translate"] = async (_, texts) => texts.map((
   );
   const run = async (articles: Article[], signal = new AbortController().signal) => {
     const all: Translation[] = [];
-    for await (const batch of translator.headlines(articles, signal)) all.push(...batch);
+    for await (const batch of translator.translate(articles, "title", signal)) all.push(...batch);
     return all;
   };
   return { calls, run };
@@ -43,7 +43,7 @@ describe("translation", () => {
     const articles = Array.from({ length: 20 }, (_, i) => article(i, i % 2 ? "French" : "English"));
     const all = await run(articles);
     assert.equal(all.length, 10);
-    assert.deepEqual(all[0], { url: "https://a.test/1", title: "Title 1 in English" });
+    assert.deepEqual(all[0], { url: "https://a.test/1", text: "Title 1 in English" });
     assert.deepEqual(calls, [["fr", 8], ["fr", 2]]);
     assert.equal((await run(articles)).length, 10);
     assert.equal(calls.length, 2);

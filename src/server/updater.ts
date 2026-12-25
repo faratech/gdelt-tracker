@@ -1,7 +1,8 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 import { findCountry } from "../shared/countries.ts";
 import { DAY, HOUR, MINUTE } from "../shared/time.ts";
-import { httpUrl, isPlaceless, tidyTitle } from "./gdelt.ts";
+import { httpUrl, isPlaceless, tidyTitle, withoutOutlet } from "./gdelt.ts";
+import { tidySummary, withoutRepeats } from "./summary.ts";
 import { isDamaged, QUARTER, type Entry, type Store } from "./store.ts";
 
 const FILES = "https://data.gdeltproject.org/gdeltv3/gal/";
@@ -14,7 +15,6 @@ const FILE_MINUTES = [1, 2];
 const LATE_MS = HOUR;
 export const POLL_MS = 2 * MINUTE;
 const DOWNLOADS = 6;
-const SUMMARY_LENGTH = 300;
 /** The home page needs this much. Searches wait for it at the first start, but not for the rest. */
 const FIRST_MS = 12 * HOUR;
 /** How often progress is reported while loading. */
@@ -141,20 +141,21 @@ export class Updater {
         continue;
       }
       const url = httpUrl(raw.url);
-      const title = tidyTitle(field(raw.title));
-      if (!url || !title) continue;
+      const full = tidyTitle(field(raw.title));
+      if (!url || !full) continue;
       const domain = field(raw.domain) || new URL(url).hostname;
+      const title = withoutOutlet(full, domain);
       entries.push({
         url,
         title,
-        summary: field(raw.desc).slice(0, SUMMARY_LENGTH),
+        summary: tidySummary(field(raw.desc), full),
         image: httpUrl(raw.image),
         domain,
         language: languageName(field(raw.lang)),
         country: isPlaceless(url) ? "" : countryOf(domain, this.outlets ?? new Map()),
       });
     }
-    return entries;
+    return withoutRepeats(entries);
   }
 }
 

@@ -56,7 +56,7 @@ describe("GdeltClient", () => {
   it("sends the country filter to GDELT", async () => {
     const { client, calls } = setUp([ok()]);
     await client.search(query("flood", "South Korea"));
-    assert.equal(calls[0]?.url.searchParams.get("query"), '"flood" sourcecountry:KS');
+    assert.equal(calls[0]?.url.searchParams.get("query"), 'flood sourcecountry:KS');
   });
 
   it("answers repeats from the cache for 15 minutes", async () => {
@@ -97,7 +97,7 @@ describe("GdeltClient", () => {
     left.abort();
     await refused;
     assert.equal((await second).articles.length, 1);
-    assert.deepEqual(asked, ['"old"', '"new"']);
+    assert.deepEqual(asked, ["old", "new"]);
   });
 
   it("keeps a search going while anyone still waits for it", async () => {

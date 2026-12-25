@@ -292,16 +292,18 @@ export function parseArticleList(body: string, keyword: string): ParsedArticles 
     const url = httpUrl(item.url);
     if (!url || urls.has(url)) continue;
     urls.add(url);
-    const title = tidyTitle(str(item.title));
+    const domain = str(item.domain) || new URL(url).hostname;
+    const title = withoutOutlet(tidyTitle(str(item.title)), domain);
     if (title !== "" && titles.has(title.toLowerCase())) continue;
     titles.add(title.toLowerCase());
     const country = str(item.sourcecountry);
     list.push({
       url,
       title: title || "Untitled article",
+      summary: "",
       seenAt: parseSeenDate(item.seendate),
       image: httpUrl(item.socialimage),
-      domain: str(item.domain) || new URL(url).hostname,
+      domain,
       language: str(item.language),
       country: isPlaceless(url) ? "" : (findCountry(country)?.name ?? country),
       relevance: relevance(title, keyword),
@@ -351,4 +353,16 @@ export function tidyTitle(title: string): string {
     .replace(/([(\[¡¿]) /g, "$1")
     .replace(/(\p{L}) (['’]) (?=\p{L})/gu, "$1$2")
     .trim();
+}
+
+/** Cut the outlet's name from the end of a headline: "Floods kill 9 | Dunya News". */
+export function withoutOutlet(title: string, domain: string): string {
+  const parts = /^(.{15,}?)\s*([|｜]|\s[-–—]\s)\s*([^|｜]{2,40})$/u.exec(title);
+  if (!parts) return title;
+  const [, headline = title, sign = "", name = ""] = parts;
+  const squash = (text: string): string => text.toLowerCase().normalize("NFD").replace(/[^\p{L}\p{N}]/gu, "").replace(/^the/, "");
+  const [site, outlet] = [squash(domain.split(".").slice(0, -1).join("")), squash(name)];
+  // After a dash there can be more of the headline, unless it is the name in the address.
+  const named = outlet.length > 2 && (site.includes(outlet) || (site.length > 3 && outlet.includes(site)));
+  return named || sign === "|" || sign === "｜" ? headline.trimEnd() : title;
 }

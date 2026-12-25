@@ -1,14 +1,16 @@
+import { plainWords } from "../shared/query.ts";
+
 /**
  * Score a headline from 0 to 10. GDELT's article list has no body text, so the
- * headline is all there is: the whole phrase scores 10, otherwise the score is
- * the share of the searched words that appear.
+ * headline is all there is: the words together, as they were typed, score 10, and
+ * otherwise the score is the share of them that appear.
  */
 export function relevance(title: string, keyword: string): number {
   const haystack = fold(title);
-  const phrase = fold(keyword.replace(/["()]/g, " ").replace(/\b(OR|AND)\b/g, " "));
+  const phrase = fold(keyword.replace(/["()]/g, " ").replace(/\b(OR|AND)\b|(?<=^|\s)-\S+/g, " "));
   if (phrase === "") return 0;
   if (haystack.includes(phrase)) return 10;
-  const terms = [...new Set(phrase.split(" "))];
+  const terms = [...new Set(plainWords(phrase))];
   const hits = terms.filter((term) => haystack.includes(term)).length;
   return Math.round((hits / terms.length) * 8);
 }
