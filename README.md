@@ -74,7 +74,15 @@ docker build -t gdelt-tracker . && docker run -p 8000:8000 -v gdelt-data:/data g
 
 The `/data` volume keeps the news archive and the translation models when the container is replaced.
 
-Without Docker, run `npm ci && npm run build`, then `node --disable-warning=ExperimentalWarning dist/server.js`. The warning is about Node's built-in SQLite, which holds the archive. Only `dist/` and `package.json` are needed at run time. `/healthz` answers `ok`.
+On a Linux server with systemd, run this as root from a checkout of the repository, and again after pulling to update:
+
+```bash
+deploy/install.sh
+```
+
+It sets up a service that starts at boot, with its own Node, its own user, and limits of 3 GB of memory and 2 processor cores. The program goes in `/opt/gdelt-tracker` and the news in `/var/lib/gdelt-tracker`, which needs about 3 GB. Put further settings in `/etc/gdelt-tracker.env`. It listens only on the server itself, at port 8000 or the one given as `PORT=8001 deploy/install.sh`, so nobody else can open it until a web server or tunnel passes visitors on.
+
+To run it by hand, use `npm ci && npm run build`, then `node --disable-warning=ExperimentalWarning dist/server.js`. The warning is about Node's built-in SQLite, which holds the archive. Only `dist/` and `package.json` are needed at run time. `/healthz` answers `ok`.
 
 Run a single instance. The cache and the spacing between GDELT requests are kept in memory.
 
