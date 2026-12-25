@@ -64,7 +64,7 @@ User=$name
 WorkingDirectory=$home/app
 ExecStart=$home/node/bin/node --disable-warning=ExperimentalWarning dist/server.js
 Environment=NODE_ENV=production HOST=127.0.0.1 PORT=$port TRUST_PROXY=1
-Environment=ARCHIVE_DIR=/var/lib/$name/news TRANSLATE_DIR=/var/lib/$name/models
+Environment=ARCHIVE_DIR=/var/lib/$name/news TRANSLATE_DIR=/var/lib/$name/models REMOVED_FILE=/etc/$name.removed
 # Further settings, one NAME=value a line.
 EnvironmentFile=-/etc/$name.env
 StateDirectory=$name

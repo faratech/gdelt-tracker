@@ -3,9 +3,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { availableParallelism } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
+import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -22,6 +23,16 @@ const server = spawn(process.execPath, ["dist/server.js"], {
 });
 const [line] = await once(server.stdout, "data");
 const base = /http:\S+/.exec(String(line))[0];
+// A second copy, set up as a public site.
+const folder = await mkdtemp(join(tmpdir(), "gdelt-tracker-test-"));
+const removed = join(folder, "removed");
+await writeFile(removed, "");
+const publicServer = spawn(process.execPath, ["dist/server.js"], {
+  env: { ...process.env, PORT: "0", HOST: "127.0.0.1", GDELT_FIXTURE: "1", GDELT_RATE_LIMIT: "1000", PUBLIC_SITE: "1", CONTACT: "remove@example.com", REMOVED_FILE: removed },
+  stdio: ["ignore", "pipe", "inherit"],
+});
+const [publicLine] = await once(publicServer.stdout, "data");
+const publicBase = /http:\S+/.exec(String(publicLine))[0];
 const browser = await chromium.launch();
 let failed = 0;
 
@@ -29,7 +40,7 @@ async function check(name, options, run) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...options });
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
   // Publishers' images are not under test.
-  await context.route((url) => url.origin !== base, (route) => route.abort());
+  await context.route((url) => ![base, publicBase].includes(url.origin), (route) => route.abort());
   // Real translations need a download; the check that needs some supplies them.
   await context.route("**/api/translations*", (route) => route.fulfill({ body: "" }));
   const page = await context.newPage();
@@ -629,6 +640,50 @@ const checks = [
     assert.equal(await page.locator("#about-text").isVisible(), false);
   }],
 
+  ["without photos, the page draws maps and subjects", {}, async (page) => {
+    const outside = [];
+    page.on("request", (r) => {
+      if (new URL(r.url()).origin !== publicBase && r.url().startsWith("http")) outside.push(r.url());
+    });
+    await page.goto(`${publicBase}/?q=earthquake&timespan=7d`);
+    await cards(page).first().waitFor();
+    assert.equal(await page.locator(".picture img").count(), 0);
+    assert.ok((await page.locator(".picture").count()) >= 3);
+    await openStory(page);
+    const map = page.locator("#story .map canvas");
+    assert.match(await map.getAttribute("aria-label"), /^Map of the outlets reporting this, in \d+ countr.+First seen in \w/);
+    const colors = await map.evaluate((canvas) => {
+      const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+      const found = new Set();
+      for (let i = 0; i < data.length; i += 4) found.add(`${data[i]} ${data[i + 1]} ${data[i + 2]}`);
+      return found.size;
+    });
+    assert.ok(colors > 10, "something is drawn on it");
+    assert.deepEqual(outside, [], "nothing is loaded from outlets");
+  }],
+
+  ["a public site shortens texts, says whom to ask, and removes what is listed", {}, async (page) => {
+    await page.goto(`${publicBase}/?q=earthquake&timespan=7d`);
+    assert.equal(await page.locator("footer a[href^=mailto]").textContent(), "remove@example.com");
+    const get = async (path) => (await page.request.get(publicBase + path)).json();
+    const before = (await get("/api/news?q=earthquake&timespan=7d&wait=1")).articles;
+    assert.ok(before.every((a) => a.image === null && a.summary.length <= 150));
+    assert.match(await (await page.request.get(`${publicBase}/licenses.txt`)).text(), /SIL OPEN FONT LICENSE/i);
+    const [first] = before;
+    const other = before.find((a) => a.domain !== first.domain);
+    await writeFile(removed, `${first.domain}\n${other.url} # asked for by mail\n`);
+    const end = Date.now() + 12_000;
+    let after = before;
+    while (after.length === before.length && Date.now() < end) {
+      await page.waitForTimeout(500);
+      after = (await get("/api/news?q=earthquake&timespan=7d&wait=1")).articles;
+    }
+    assert.ok(after.length < before.length && after.length > 0);
+    assert.ok(after.every((a) => a.domain !== first.domain && a.url !== other.url));
+    const top = (await get("/api/top")).stories.flat();
+    assert.ok(top.every((a) => a.domain !== first.domain && a.url !== other.url));
+  }],
+
   ["old addresses still work, and bad requests are refused", {}, async (page) => {
     await open(page, "/index.php?q=earthquake&timespan=7d&country=France");
     assert.equal(new URL(page.url()).pathname, "/");
@@ -658,5 +713,7 @@ await Promise.all(
 
 await browser.close();
 server.kill();
+publicServer.kill();
+await rm(folder, { recursive: true });
 console.log(failed === 0 ? "All browser checks passed" : `${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

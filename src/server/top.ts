@@ -148,12 +148,14 @@ function onePerOutlet(articles: Article[]): Article[] {
 /** Keeps the top stories ready, working them out again when articles arrive. */
 export class TopStories {
   private readonly archive: Archive;
+  private readonly allowed: (article: Article) => boolean;
   private latest: { fetchedAt: number; stories: Awaited<ReturnType<typeof topStories>> } | null = null;
   private running: Promise<void> | null = null;
   private again = false;
 
-  constructor(archive: Archive) {
-    this.archive = archive;
+  /** @param allowed Leaves out articles that are not to be shown. */
+  constructor(archive: Archive, allowed: (article: Article) => boolean = () => true) {
+    [this.archive, this.allowed] = [archive, allowed];
     archive.onArticles = () => void this.refresh();
   }
 
@@ -184,14 +186,14 @@ export class TopStories {
 
   private async work(): Promise<void> {
     const articles: Article[] = [];
-    await inTurns(collect(this.archive.recent(TOP_HOURS * HOUR, "English"), articles));
+    await inTurns(collect(this.archive.recent(TOP_HOURS * HOUR, "English"), articles, this.allowed));
     this.latest = { stories: await topStories(articles), fetchedAt: Date.now() };
   }
 }
 
-function* collect(from: Generator<Article>, into: Article[]): Generator<void, void> {
+function* collect(from: Generator<Article>, into: Article[], allowed: (article: Article) => boolean): Generator<void, void> {
   for (const article of from) {
-    into.push(article);
+    if (allowed(article)) into.push(article);
     yield;
   }
 }

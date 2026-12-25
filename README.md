@@ -40,6 +40,7 @@ GDELT_FIXTURE=1 npm start
 - **Colour** is the age of the newest report: under 1 hour, under 6 hours, or older.
 - **New articles** are looked for every 2 minutes while the page is open. A button offers them, and nothing moves until you press it.
 - **Headlines are shown in English**, translated on the server, and so are the summaries of a story you open. Untick the box to see them all as written, or use **See original** for one. **Read in English** opens the whole article in Google Translate.
+- **Pictures:** where a story has no photo, or photos are turned off, the page draws one: a map of the outlets reporting it, or for smaller stories a drawing of the subject, if one of 46 fits. Stories about deaths or violence only get maps.
 - **Share or export** copies a link to the view, or downloads the articles shown as CSV or JSON.
 - **Keys:** `/` searches, `J` and `K` move between stories, and `Esc` goes back.
 
@@ -62,7 +63,26 @@ All settings are environment variables, and all are optional.
 | `ARCHIVE_DAYS` | `7` | Days of news to keep. Fewer take less disk |
 | `TRANSLATE` | on | Set to `0` to turn translation off |
 | `TRANSLATE_DIR` | a temporary folder | Where to keep downloaded translation models |
+| `PUBLIC_SITE` | off | Set to `1` for a copy open to the public: no photos, and at most 150 characters of each summary |
+| `PHOTOS` | on, or off with `PUBLIC_SITE` | `0` or `1` to choose whether outlets' photos are shown |
+| `CONTACT` | none | An email or web address, shown at the foot of the page, for asking that something be removed |
+| `REMOVED_FILE` | none | A file listing outlets and articles never to show. See below |
 | `NODE_USE_ENV_PROXY` | off | Node's own setting: `1` makes it use `HTTPS_PROXY` |
+
+### Opening it to the public
+
+GDELT allows any use of its data, if it is credited, and the foot of the page does that. Photos and texts belong to the outlets or their agencies, and photos bring the most claims. `PUBLIC_SITE=1` leaves photos out, so that browsers do not load them either, and shortens summaries. This lowers the risk, but it is not legal advice.
+
+To remove something for everyone, add a line to the file named by `REMOVED_FILE`. It takes effect within seconds, without a restart:
+
+```
+# An outlet, with all its subdomains
+example.com
+# One article
+https://news.example.org/2026/some-article
+```
+
+A story that someone saved in their browser stays there until they remove it.
 
 ## Deploy it
 
@@ -80,7 +100,7 @@ On a Linux server with systemd, run this as root from a checkout of the reposito
 deploy/install.sh
 ```
 
-It sets up a service that starts at boot, with its own Node, its own user, and limits of 3 GB of memory and 2 processor cores. The program goes in `/opt/gdelt-tracker` and the news in `/var/lib/gdelt-tracker`, which needs about 3 GB. Put further settings in `/etc/gdelt-tracker.env`. It listens only on the server itself, at port 8000 or the one given as `PORT=8001 deploy/install.sh`, so nobody else can open it until a web server or tunnel passes visitors on.
+It sets up a service that starts at boot, with its own Node, its own user, and limits of 3 GB of memory and 2 processor cores. The program goes in `/opt/gdelt-tracker` and the news in `/var/lib/gdelt-tracker`, which needs about 3 GB. Put further settings in `/etc/gdelt-tracker.env`, such as `PUBLIC_SITE=1`, and restart it with `systemctl restart gdelt-tracker`. The list of removals is `/etc/gdelt-tracker.removed`. It listens only on the server itself, at port 8000 or the one given as `PORT=8001 deploy/install.sh`, so nobody else can open it until a web server or tunnel passes visitors on.
 
 To run it by hand, use `npm ci && npm run build`, then `node --disable-warning=ExperimentalWarning dist/server.js`. The warning is about Node's built-in SQLite, which holds the archive. Only `dist/` and `package.json` are needed at run time. `/healthz` answers `ok`.
 

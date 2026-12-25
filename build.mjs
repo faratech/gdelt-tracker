@@ -74,6 +74,18 @@ const server = {
   logLevel: "warning",
 };
 
+// The licences of what the page and the server are made with ask for their text to go along.
+const notices = await Promise.all(
+  [
+    ["GDELT tracker", "LICENSE"],
+    ["Bricolage Grotesque", "node_modules/@fontsource-variable/bricolage-grotesque/LICENSE"],
+    ["Geist", "node_modules/@fontsource-variable/geist/LICENSE"],
+    ["world-atlas", "node_modules/world-atlas/LICENSE"],
+  ].map(async ([name, file]) => `${name}\n${"=".repeat(name.length)}\n\n${(await readFile(file, "utf8")).trim()}\n`),
+);
+notices.push("Translation\n===========\n\nBergamot Translator, unchanged, under the Mozilla Public License 2.0: https://mozilla.org/MPL/2.0/\nIts source is at https://github.com/browsermt/bergamot-translator\nThe language models are Mozilla's: https://github.com/mozilla/translations\n");
+await writeFile(`${out}/licenses.txt`, notices.join("\n\n"));
+
 await cp("test/fixture.json", "dist/fixture.json");
 for (const file of ["bergamot-translator-worker.js", "bergamot-translator-worker.wasm"]) {
   await cp(`node_modules/@browsermt/bergamot-translator/worker/${file}`, `dist/bergamot/${file}`);

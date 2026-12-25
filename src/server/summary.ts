@@ -13,11 +13,15 @@ export function tidySummary(text: string, title: string): string {
   let summary = text.replace(/^[\s|,.;:•–—-]+/, "");
   if (summary.startsWith(title) && summary.length > title.length) summary = summary.slice(title.length).replace(/^[\s|,.;:•–—-]+/, "");
   if (summary.length < MIN || EMPTY.test(summary) || plain(title).includes(plain(summary))) return "";
-  if (summary.length <= LENGTH) return summary;
-  const cut = summary.slice(0, LENGTH - 1);
+  return shorten(summary, LENGTH);
+}
+
+export function shorten(text: string, length: number): string {
+  if (text.length <= length) return text;
+  const cut = text.slice(0, length - 1);
   // Whole words only, where the script has spaces between them.
   const end = cut.lastIndexOf(" ");
-  return `${(end > LENGTH / 2 ? cut.slice(0, end) : cut).replace(/[\s,.;:–—-]+$/, "")}…`;
+  return `${(end > length / 2 ? cut.slice(0, end) : cut).replace(/[\s,.;:…–—-]+$/, "")}…`;
 }
 
 /** Drop what a site puts under every article, which is about the site. */

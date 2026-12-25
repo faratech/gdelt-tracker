@@ -131,7 +131,7 @@ export class StoryList {
       "li",
       { className: `story${large ? " is-large" : ""}${gained === 0 ? " is-read" : ""}` },
       h("div", { className: "story-text" }, h("h3", null, link), summary !== "" && h("p", { className: "story-summary", dir: "auto" }, ...marked(summary, words)), meta),
-      picture(story.articles, story.lead, large ? "large" : "small"),
+      picture(story, large ? "large" : "small"),
     );
     element.dataset.key = story.key;
     return element;

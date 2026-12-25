@@ -31,6 +31,8 @@ export class StoryPage {
   private all = false;
   private latest: (() => void) | null = null;
   private image: HTMLElement | null = null;
+  /** What the picture was made for. */
+  private pictured = "";
 
   constructor(root: HTMLElement, events: StoryEvents) {
     this.root = root;
@@ -57,7 +59,13 @@ export class StoryPage {
     if (focus.story.key !== this.subject) {
       [this.subject, this.all] = [focus.story.key, false];
       this.pages.reset();
-      this.image = picture(focus.story.articles, focus.story.lead, "wide");
+      this.pictured = "";
+    }
+    // A map changes with the reports. A photo stays.
+    const pictured = `${focus.story.key} ${this.image?.classList.contains("map") ? focus.story.articles.length : ""}`;
+    if (pictured !== this.pictured || !this.image) {
+      this.image = picture(focus.story, "wide");
+      this.pictured = `${focus.story.key} ${this.image?.classList.contains("map") ? focus.story.articles.length : ""}`;
     }
     draw(false);
   }

@@ -16,6 +16,7 @@ import { fixtureGet } from "./fixture.ts";
 import { newestStories, topStories, TopStories } from "./top.ts";
 import { Translator, WorkerBackend } from "./translate/translator.ts";
 import { loadAssets, serveAsset } from "./assets.ts";
+import { Removals, shown, siteFrom, watchRemovals } from "./site.ts";
 
 const env = process.env;
 const port = intFromEnv("PORT", 8000);
@@ -42,7 +43,9 @@ const archive =
   sample || env.ARCHIVE === "0"
     ? null
     : openArchive(join(env.ARCHIVE_DIR || join(tmpdir(), "gdelt-tracker-news"), "news.db"), Math.max(1, intFromEnv("ARCHIVE_DAYS", 7)));
-const top = archive && new TopStories(archive);
+const site = siteFrom(env);
+const removals = env.REMOVED_FILE ? watchRemovals(env.REMOVED_FILE, () => void top?.refresh()) : new Removals();
+const top = archive && new TopStories(archive, (a) => !removals.has(a));
 // The first start takes some seconds, and searches made meanwhile wait for it.
 const archiveReady = Promise.race([archive?.loaded, new Promise((r) => setTimeout(r, 15_000).unref())]);
 const quickLimiter = new RateLimiter(120, MINUTE);
@@ -50,7 +53,7 @@ const countLimiter = new RateLimiter(20, MINUTE);
 const MAX_COUNTS = 20;
 const MAX_SUMMARIES = 24;
 const limiter = new RateLimiter(intFromEnv("GDELT_RATE_LIMIT", 20), MINUTE);
-const assets = loadAssets(new URL("./public/", import.meta.url));
+const assets = loadAssets(new URL("./public/", import.meta.url), site);
 
 const STATUS = {
   bad_request: 400,
@@ -142,7 +145,8 @@ async function topNews(req: IncomingMessage, res: ServerResponse, params: URLSea
   const found = sample ? await sampleTop(section) : await top?.get(section);
   // Without an archive there is nothing to work them out from.
   const response: TopResponse = found ?? { hours: 0, fetchedAt: Date.now(), sample, stories: [] };
-  sendJson(req, res, 200, response);
+  const stories = response.stories.map((articles) => shown(articles, site, removals)).filter((articles) => articles.length > 0);
+  sendJson(req, res, 200, { ...response, stories });
 }
 
 /** The recording is of one search, so the bar is lower than for a day of all news. */
@@ -183,7 +187,8 @@ async function* savedSearches(req: IncomingMessage, params: URLSearchParams): As
   const asked = searches.map((s) => ({ query: parseQuery(s), since: Number(s.get("since")) }));
   await archiveReady;
   for (const { query, since } of asked) {
-    yield { found: archive?.search(query)?.articles ?? null, since };
+    const found = archive?.search(query)?.articles;
+    yield { found: found ? shown(found, site, removals) : null, since };
     // Let other requests in between.
     await new Promise((resolve) => setImmediate(resolve));
   }
@@ -194,8 +199,14 @@ function limit(rate: RateLimiter, req: IncomingMessage): void {
   if (wait > 0) throw new NewsError("rate_limited", "That is a lot of searches in a minute.", wait);
 }
 
-/** Join GDELT's results, if there are any yet, with the server's own headline matches. */
+/** What to answer a search with, if anything is known yet. */
 function combine(query: SearchQuery, full: NewsResponse | undefined): NewsResponse | undefined {
+  const all = joined(query, full);
+  return all && { ...all, articles: shown(all.articles, site, removals) };
+}
+
+/** Join GDELT's results, if there are any yet, with the server's own headline matches. */
+function joined(query: SearchQuery, full: NewsResponse | undefined): NewsResponse | undefined {
   const quick = archive?.search(query);
   if (!quick) return full;
   const base: NewsResponse = full ?? {

@@ -1,6 +1,8 @@
 // Pieces that the list and the open story have in common.
 import { ageBand, formatAge } from "../shared/time.ts";
+import type { Story } from "../shared/stories.ts";
 import type { Article } from "../shared/types.ts";
+import { art, type Size } from "./art.ts";
 import { h, plural } from "./dom.ts";
 import { icon } from "./icons.ts";
 
@@ -19,17 +21,24 @@ export function marked(text: string, words: string[]): (Node | string)[] {
   return [...parts, text.slice(from)].filter((part) => part !== "");
 }
 
-/** A story's picture. If one cannot be loaded, another report's is tried. */
-export function picture(articles: Article[], lead: Article, className: string): HTMLElement | null {
-  const sources = [...new Set([lead, ...articles].map((a) => a.image).filter((src) => src !== null))].slice(0, 4);
+/** The server may be set to show none. */
+const PHOTOS = document.documentElement.dataset.photos !== "off";
+
+/** A story's photo. If one cannot be loaded, another report's is tried, and then the page draws a picture itself. */
+export function picture(story: Story, size: Size): HTMLElement | null {
+  const sources = PHOTOS ? [...new Set([story.lead, ...story.articles].map((a) => a.image).filter((src) => src !== null))].slice(0, 4) : [];
   const [first] = sources;
-  if (!first) return null;
+  if (!first) return art(story, size);
   const image = h("img", { alt: "", loading: "lazy", decoding: "async", referrerPolicy: "no-referrer" });
-  const frame = h("div", { className: `picture ${className}` }, image);
+  const frame = h("div", { className: `picture ${size}` }, image);
   const next = (): void => {
     sources.shift();
     if (sources[0]) image.src = sources[0];
-    else frame.classList.add("is-empty");
+    else {
+      const drawn = art(story, size);
+      if (drawn) frame.replaceWith(drawn);
+      else frame.classList.add("is-empty");
+    }
   };
   image.addEventListener("error", next);
   image.addEventListener("load", () => {

@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
+import { fillPage, type Site } from "./site.ts";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -12,13 +13,14 @@ const TYPES: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8",
 };
-const COMPRESSIBLE = new Set([".html", ".js", ".css", ".json", ".svg"]);
+const COMPRESSIBLE = new Set([".html", ".js", ".css", ".json", ".svg", ".txt"]);
 
-const CSP = [
+const policy = (photos: boolean): string => [
   "default-src 'self'",
-  // Article images can come from any publisher.
-  "img-src 'self' data: https: http:",
+  // Outlets' photos can come from anywhere.
+  `img-src 'self' data:${photos ? " https: http:" : ""}`,
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'self'",
@@ -26,6 +28,7 @@ const CSP = [
 ].join("; ");
 
 interface Asset {
+  policy?: string;
   type: string;
   body: Buffer;
   gzip?: Buffer;
@@ -35,15 +38,16 @@ interface Asset {
 export type Assets = Map<string, Asset>;
 
 /** Read the built files once and compress them, so requests only copy memory. */
-export function loadAssets(directory: URL): Assets {
+export function loadAssets(directory: URL, site: Site): Assets {
   const root = fileURLToPath(directory);
   const assets: Assets = new Map();
   for (const file of readdirSync(root, { recursive: true, withFileTypes: true })) {
     if (!file.isFile()) continue;
     const path = join(file.parentPath, file.name);
     const extension = extname(file.name);
-    const body = readFileSync(path);
-    const asset: Asset = { type: TYPES[extension] ?? "application/octet-stream", body };
+    const page = file.name === "index.html";
+    const body = page ? Buffer.from(fillPage(readFileSync(path, "utf8"), site)) : readFileSync(path);
+    const asset: Asset = { type: TYPES[extension] ?? "application/octet-stream", body, ...(page && { policy: policy(site.photos) }) };
     if (COMPRESSIBLE.has(extension)) {
       asset.gzip = gzipSync(body);
       asset.brotli = brotliCompressSync(body, {
@@ -75,7 +79,7 @@ export function serveAsset(
     res.setHeader("Content-Encoding", "gzip");
   }
   if (asset.gzip) res.setHeader("Vary", "Accept-Encoding");
-  if (path === "/index.html") res.setHeader("Content-Security-Policy", CSP);
+  if (asset.policy) res.setHeader("Content-Security-Policy", asset.policy);
   res.writeHead(200, {
     "Content-Type": asset.type,
     "Content-Length": body.length,
