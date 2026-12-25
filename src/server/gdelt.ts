@@ -1,0 +1,274 @@
+import { findCountry } from "../shared/countries.ts";
+import { buildGdeltQuery, MAX_RECORDS, queryKey, type SearchQuery } from "../shared/query.ts";
+import { DAY, MINUTE, parseSeenDate } from "../shared/time.ts";
+import type { Article, ErrorCode, NewsResponse } from "../shared/types.ts";
+import { Cache } from "./cache.ts";
+import { httpGet, type Get, type Reply } from "./httpGet.ts";
+import { relevance } from "./relevance.ts";
+
+/** GDELT publishes every 15 minutes, so asking sooner returns the same thing. */
+const FRESH_MS = 15 * MINUTE;
+/** An explicit refresh may ask again once the answer is this old. */
+const REFRESH_MS = 2 * MINUTE;
+/** How old an answer may be and still stand in when GDELT is unreachable. */
+const STALE_MS = DAY;
+
+export class NewsError extends Error {
+  readonly code: ErrorCode;
+  readonly retryAfter: number | undefined;
+
+  constructor(code: ErrorCode, message: string, retryAfter?: number) {
+    super(message);
+    this.code = code;
+    this.retryAfter = retryAfter;
+  }
+}
+
+/** A failure worth another try: a 429, a 5xx, a timeout or a dropped connection. */
+class TransientError extends Error {
+  readonly throttled: boolean;
+  constructor(message: string, throttled = false) {
+    super(message);
+    this.throttled = throttled;
+  }
+}
+
+export interface GdeltOptions {
+  baseUrl: string;
+  /** Minimum gap between requests. GDELT allows one every 5 seconds. */
+  spacingMs?: number;
+  attemptTimeoutMs?: number;
+  /** Give up on a search after this long, counted from when it reaches the front. */
+  deadlineMs?: number;
+  maxQueued?: number;
+  cacheEntries?: number;
+  sample?: boolean;
+  get?: Get;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  log?: (message: string) => void;
+}
+
+export class GdeltClient {
+  private readonly options: Required<GdeltOptions>;
+  private readonly cache: Cache<NewsResponse>;
+  private readonly inFlight = new Map<string, Promise<NewsResponse>>();
+  private tail: Promise<unknown> = Promise.resolve();
+  private queued = 0;
+  private nextAllowedAt = 0;
+
+  constructor(options: GdeltOptions) {
+    this.options = {
+      spacingMs: 5_500,
+      attemptTimeoutMs: 25_000,
+      deadlineMs: 60_000,
+      maxQueued: 5,
+      cacheEntries: 200,
+      sample: false,
+      get: httpGet,
+      now: Date.now,
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      log: (message) => console.error(message),
+      ...options,
+    };
+    this.cache = new Cache(this.options.cacheEntries, this.options.now);
+  }
+
+  /** The cached answer, if it is recent enough to use without asking GDELT. */
+  cached(query: SearchQuery, refresh = false): NewsResponse | undefined {
+    return this.cache.get(queryKey(query), refresh ? REFRESH_MS : FRESH_MS);
+  }
+
+  async search(query: SearchQuery, refresh = false): Promise<NewsResponse> {
+    const hit = this.cached(query, refresh);
+    if (hit) return hit;
+
+    const key = queryKey(query);
+    const pending = this.inFlight.get(key);
+    if (pending) return pending;
+
+    const job = this.load(key, query).finally(() => this.inFlight.delete(key));
+    this.inFlight.set(key, job);
+    return job;
+  }
+
+  private async load(key: string, query: SearchQuery): Promise<NewsResponse> {
+    try {
+      const articles = await this.enqueue(() => this.fetchWithRetry(query));
+      const response: NewsResponse = {
+        query: { q: query.q, timespan: query.timespan, country: query.country?.name ?? null },
+        fetchedAt: this.options.now(),
+        stale: false,
+        sample: this.options.sample,
+        capped: articles.received >= MAX_RECORDS,
+        articles: articles.list,
+      };
+      this.cache.set(key, response);
+      return response;
+    } catch (error) {
+      // A rejected search is the person's to fix; an old answer would hide that.
+      if (error instanceof NewsError && error.code === "bad_request") throw error;
+      const old = this.cache.get(key, STALE_MS);
+      if (old) return { ...old, stale: true };
+      throw error;
+    }
+  }
+
+  /** Run jobs one at a time, refusing new ones once the queue is full. */
+  private enqueue<T>(job: () => Promise<T>): Promise<T> {
+    if (this.queued >= this.options.maxQueued) {
+      return Promise.reject(
+        new NewsError("upstream_busy", "Too many searches are waiting for GDELT.", 30),
+      );
+    }
+    this.queued++;
+    const run = this.tail.then(job).finally(() => this.queued--);
+    this.tail = run.catch(() => undefined);
+    return run;
+  }
+
+  private async fetchWithRetry(query: SearchQuery): Promise<ParsedArticles> {
+    const { now, sleep, spacingMs, deadlineMs, log } = this.options;
+    const giveUpAt = now() + deadlineMs;
+    let throttled = false;
+
+    for (let attempt = 1; ; attempt++) {
+      const wait = this.nextAllowedAt - now();
+      if (wait > 0) await sleep(wait);
+      try {
+        return await this.fetchOnce(query);
+      } catch (error) {
+        if (!(error instanceof TransientError)) throw error;
+        throttled = error.throttled;
+        log(`GDELT attempt ${attempt} failed: ${error.message}`);
+        if (throttled) this.nextAllowedAt = now() + spacingMs * Math.min(attempt, 3);
+        if (this.nextAllowedAt >= giveUpAt) break;
+      }
+    }
+    throw throttled
+      ? new NewsError("upstream_busy", "GDELT is limiting requests right now.", 30)
+      : new NewsError("upstream_failed", "GDELT did not answer.", 30);
+  }
+
+  private async fetchOnce(query: SearchQuery): Promise<ParsedArticles> {
+    const { baseUrl, now, spacingMs, attemptTimeoutMs } = this.options;
+    const url = new URL(baseUrl);
+    url.search = new URLSearchParams({
+      query: buildGdeltQuery(query),
+      mode: "artlist",
+      format: "json",
+      maxrecords: String(MAX_RECORDS),
+      timespan: query.timespan,
+    }).toString();
+
+    let reply: Reply;
+    try {
+      reply = await this.options.get(url, attemptTimeoutMs);
+    } catch (error) {
+      throw new TransientError(error instanceof Error ? error.message : String(error));
+    } finally {
+      this.nextAllowedAt = now() + spacingMs;
+    }
+
+    const { status, body } = reply;
+    if (status === 429) throw new TransientError("429 Too Many Requests", true);
+    if (status >= 500) throw new TransientError(`HTTP ${status}`);
+    if (status >= 400) throw new NewsError("upstream_failed", `GDELT answered with HTTP ${status}.`);
+    return parseArticleList(body, query.q);
+  }
+}
+
+interface ParsedArticles {
+  list: Article[];
+  /** How many GDELT sent, before duplicates were removed. */
+  received: number;
+}
+
+/** Turn GDELT's reply into articles, or into an error a person can act on. */
+export function parseArticleList(body: string, keyword: string): ParsedArticles {
+  const text = body.trim();
+  if (text === "") return { list: [], received: 0 };
+  if (!text.startsWith("{")) throw explainPlainText(text);
+
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    // GDELT sometimes leaves raw control characters and stray escapes in titles.
+    try {
+      data = JSON.parse(
+        text.replace(/[\u0000-\u001f]/g, " ").replace(/\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4})|\\/g, (m) =>
+          m === "\\" ? "\\\\" : m,
+        ),
+      );
+    } catch {
+      throw new TransientError("reply was not valid JSON");
+    }
+  }
+
+  const raw = (data as { articles?: unknown }).articles;
+  if (!Array.isArray(raw)) return { list: [], received: 0 };
+
+  const urls = new Set<string>();
+  const titles = new Set<string>();
+  const list: Article[] = [];
+  // Newest first, so that is the copy kept when outlets share a headline.
+  const newestFirst = (raw as Record<string, unknown>[]).toSorted(
+    (a, b) => (parseSeenDate(b.seendate) ?? 0) - (parseSeenDate(a.seendate) ?? 0),
+  );
+  for (const item of newestFirst) {
+    const url = httpUrl(item.url);
+    if (!url || urls.has(url)) continue;
+    urls.add(url);
+    const title = tidyTitle(str(item.title));
+    if (title !== "" && titles.has(title.toLowerCase())) continue;
+    titles.add(title.toLowerCase());
+    const country = str(item.sourcecountry);
+    list.push({
+      url,
+      title: title || "Untitled article",
+      seenAt: parseSeenDate(item.seendate),
+      image: httpUrl(item.socialimage),
+      domain: str(item.domain) || new URL(url).hostname,
+      language: str(item.language),
+      country: findCountry(country)?.name ?? country,
+      relevance: relevance(title, keyword),
+    });
+  }
+  return { list, received: raw.length };
+}
+
+/** GDELT reports problems with a search as a line of text and a 200 status. */
+function explainPlainText(text: string): Error {
+  if (/limit requests/i.test(text)) return new TransientError("rate limit message", true);
+  if (/too short|too common/i.test(text)) {
+    return new NewsError("bad_request", "GDELT needs a longer or less common search term.");
+  }
+  if (/too long/i.test(text)) return new NewsError("bad_request", "GDELT needs a shorter search term.");
+  if (text.startsWith("<")) return new TransientError("reply was an HTML page");
+  return new NewsError(
+    "bad_request",
+    "GDELT could not read that search. Try plain words without symbols.",
+  );
+}
+
+function str(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function httpUrl(value: unknown): string | null {
+  if (typeof value !== "string" || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+}
+
+/** GDELT puts spaces around punctuation ("2 . 7 - magnitude , says"). Undo that. */
+export function tidyTitle(title: string): string {
+  return title
+    .replace(/\s+/g, " ")
+    .replace(/(\d) ([.,:]) (?=\d)/g, "$1$2")
+    .replace(/ ([,.;:!?%)\]])(?= |$)/g, "$1")
+    .replace(/([(\[¡¿]) /g, "$1")
+    .replace(/(\p{L}) (['’]) (?=\p{L})/gu, "$1$2")
+    .trim();
+}

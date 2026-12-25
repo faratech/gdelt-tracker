@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GDELT tracker</title>
+  <meta name="description" content="See where in the world a story is being reported, and how recently, using live GDELT data.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <script src="{{theme}}"></script>
+  <link rel="preload" href="{{font}}" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="{{styles}}">
+  <script src="{{main}}" defer></script>
+</head>
+<body>
+  <header class="bar">
+    <h1>GDELT tracker</h1>
+    <form id="search" role="search">
+      <label class="visually-hidden" for="q">Search the news</label>
+      <input id="q" name="q" type="search" list="suggestions" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Search the news">
+      <datalist id="suggestions">
+        <option value="earthquake"><option value="climate change"><option value="election">
+        <option value="pandemic"><option value="technology"><option value="economy">
+        <option value="conflict"><option value="football">
+      </datalist>
+      <button id="submit" class="solid" type="submit">Search</button>
+    </form>
+    <fieldset id="timespan" class="segments">
+      <legend class="visually-hidden">Time range</legend>
+    </fieldset>
+    <div class="tools">
+      <button id="share" class="plain" type="button" data-icon="share" aria-label="Share or export"></button>
+      <button id="help" class="plain" type="button" data-icon="help" aria-label="How to use this page"></button>
+      <button id="theme" class="plain" type="button" aria-label="Switch theme"></button>
+      <button id="fullscreen" class="plain" type="button" aria-label="Fullscreen"></button>
+    </div>
+  </header>
+
+  <main id="layout">
+    <section class="map-area" aria-label="Map">
+      <div id="map"></div>
+      <fieldset id="mode" class="segments on-map">
+        <legend class="visually-hidden">Map style</legend>
+      </fieldset>
+      <button id="toggle-feed" class="plain on-map" type="button" data-icon="panel" aria-label="Hide the article list" aria-expanded="true" aria-controls="feed-area"></button>
+      <p id="map-note" class="on-map" hidden></p>
+    </section>
+
+    <section class="strip" aria-label="Articles over time">
+      <div class="strip-head">
+        <h2>Articles over time</h2>
+        <ul class="ages" aria-label="Colours">
+          <li data-age="new">Under 1 hour</li>
+          <li data-age="recent">Under 6 hours</li>
+          <li data-age="older">Older</li>
+        </ul>
+      </div>
+      <div id="timeline"></div>
+    </section>
+
+    <div id="resize" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Resize the article list" aria-valuemin="20" aria-valuemax="80" aria-valuenow="45"></div>
+
+    <section id="feed-area" aria-label="Articles">
+      <div class="feed-head">
+        <div class="summary">
+          <h2 id="summary" aria-live="polite">Loading</h2>
+          <button id="refresh" class="plain" type="button" data-icon="refresh" aria-label="Check for newer articles"></button>
+        </div>
+        <p id="status"></p>
+        <div class="filters">
+          <label>Country <select id="country"></select></label>
+          <label>Language <select id="language"></select></label>
+          <label>Sort by
+            <select id="sort">
+              <option value="newest">Newest</option>
+              <option value="relevance">Best match</option>
+              <option value="country">Country</option>
+            </select>
+          </label>
+        </div>
+        <div id="chips"></div>
+      </div>
+      <div id="notice"></div>
+      <ol id="feed" tabindex="-1"></ol>
+    </section>
+    <div id="progress" hidden></div>
+  </main>
+
+  <dialog id="share-dialog" aria-labelledby="share-title">
+    <div class="dialog-head">
+      <h2 id="share-title">Share or export</h2>
+      <button class="plain" type="button" data-icon="close" data-close aria-label="Close"></button>
+    </div>
+    <label for="share-link">Link to this view</label>
+    <div class="copy">
+      <input id="share-link" readonly>
+      <button id="copy" class="solid" type="button">Copy link</button>
+    </div>
+    <p class="links" id="share-links"></p>
+    <h3 id="export-title">Download</h3>
+    <div class="row">
+      <button id="export-csv" type="button">Download CSV</button>
+      <button id="export-json" type="button">Download JSON</button>
+    </div>
+  </dialog>
+
+  <dialog id="help-dialog" aria-labelledby="help-title">
+    <div class="dialog-head">
+      <h2 id="help-title">How to use this page</h2>
+      <button class="plain" type="button" data-icon="close" data-close aria-label="Close"></button>
+    </div>
+    <p>Search for a topic to see which countries' news outlets are covering it. Several words are searched as an exact phrase. To combine terms, use brackets: <kbd>("wild fire" OR bushfire)</kbd></p>
+    <dl>
+      <dt>Circles</dt>
+      <dd>Each circle is a country, placed at its capital. It shows where the outlet is based, which may not be where the story happened. Bigger means more articles.</dd>
+      <dt>Colours</dt>
+      <dd>Colour shows the age of the newest article, on the map, in the list and in the time strip.</dd>
+      <dt>Filters</dt>
+      <dd>Select a circle to see only that country. Drag across the time strip to see only that period.</dd>
+    </dl>
+    <p>Articles come from the <a href="https://www.gdeltproject.org/" target="_blank" rel="noopener">GDELT Project</a>, which updates every 15 minutes and returns up to 250 articles for each search.</p>
+  </dialog>
+
+  <div id="toast" role="status"></div>
+  <noscript>This page needs JavaScript to draw the map and load articles.</noscript>
+</body>
+</html>

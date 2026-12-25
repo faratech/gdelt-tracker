@@ -1,0 +1,167 @@
+import { readFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { gzip } from "node:zlib";
+import { findCountry } from "../shared/countries.ts";
+import { keywordProblem, type SearchQuery } from "../shared/query.ts";
+import { isTimespan, MINUTE } from "../shared/time.ts";
+import type { ErrorResponse } from "../shared/types.ts";
+import { GdeltClient, NewsError } from "./gdelt.ts";
+import { RateLimiter } from "./rateLimit.ts";
+import { fixtureGet } from "./fixture.ts";
+import { loadAssets, serveAsset } from "./assets.ts";
+
+const env = process.env;
+const port = intFromEnv("PORT", 8000);
+const host = env.HOST ?? "0.0.0.0";
+const sample = env.GDELT_FIXTURE === "1";
+const trustProxy = env.TRUST_PROXY === "1";
+const baseUrl = env.GDELT_API_BASE ?? "https://api.gdeltproject.org/api/v2/doc/doc";
+if (!URL.canParse(baseUrl)) throw new Error("GDELT_API_BASE is not a valid URL");
+
+const gdelt = new GdeltClient({
+  baseUrl,
+  sample,
+  ...(sample && {
+    get: fixtureGet(readFileSync(new URL("./fixture.json", import.meta.url), "utf8")),
+    spacingMs: 0,
+  }),
+});
+const limiter = new RateLimiter(intFromEnv("GDELT_RATE_LIMIT", 20), MINUTE);
+const assets = loadAssets(new URL("./public/", import.meta.url));
+
+const STATUS = {
+  bad_request: 400,
+  not_found: 404,
+  rate_limited: 429,
+  internal: 500,
+  upstream_failed: 502,
+  upstream_busy: 503,
+} as const;
+
+const server = createServer((req, res) => {
+  handle(req, res).catch((error: unknown) => {
+    if (error instanceof NewsError) return sendError(req, res, error);
+    console.error(error);
+    sendError(req, res, new NewsError("internal", "Something went wrong on the server."));
+  });
+});
+
+async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    res.writeHead(405, { Allow: "GET, HEAD" }).end();
+    return;
+  }
+  if (!URL.canParse(req.url ?? "/", "http://localhost")) {
+    throw new NewsError("bad_request", "That address is not valid.");
+  }
+  const url = new URL(req.url ?? "/", "http://localhost");
+
+  switch (url.pathname) {
+    case "/api/news":
+      return news(req, res, url.searchParams);
+    case "/healthz":
+      res.writeHead(200, { "Content-Type": "text/plain" }).end("ok");
+      return;
+    case "/index.php":
+      // Links shared from the PHP version.
+      res.writeHead(301, { Location: `/${url.search}` }).end();
+      return;
+  }
+  if (!serveAsset(assets, url.pathname, req, res)) {
+    throw new NewsError("not_found", "There is nothing at this address.");
+  }
+}
+
+async function news(req: IncomingMessage, res: ServerResponse, params: URLSearchParams) {
+  const query = parseQuery(params);
+  const refresh = params.get("refresh") === "1";
+
+  // Cached answers cost nothing, so only searches that reach GDELT are counted.
+  let response = gdelt.cached(query, refresh);
+  if (!response) {
+    const wait = limiter.hit(clientAddress(req));
+    if (wait > 0) {
+      throw new NewsError("rate_limited", "That is a lot of searches in a minute.", wait);
+    }
+    response = await gdelt.search(query, refresh);
+  }
+  sendJson(req, res, 200, response);
+}
+
+function parseQuery(params: URLSearchParams): SearchQuery {
+  const q = (params.get("q") ?? "").trim();
+  const problem = keywordProblem(q);
+  if (problem) throw new NewsError("bad_request", problem);
+
+  const timespan = params.get("timespan") ?? "24h";
+  if (!isTimespan(timespan)) throw new NewsError("bad_request", "Unknown time range.");
+
+  const name = params.get("country");
+  const country = name ? findCountry(name) : null;
+  if (country === undefined) throw new NewsError("bad_request", "Unknown country.");
+  return { q, timespan, country };
+}
+
+function clientAddress(req: IncomingMessage): string {
+  if (trustProxy) {
+    // The last entry is the one our own proxy added; earlier ones can be forged.
+    const forwarded = req.headers["x-forwarded-for"];
+    const last = (Array.isArray(forwarded) ? forwarded.join(",") : forwarded)?.split(",").at(-1)?.trim();
+    if (last) return last;
+  }
+  return req.socket.remoteAddress ?? "unknown";
+}
+
+function sendJson(req: IncomingMessage, res: ServerResponse, status: number, body: unknown): void {
+  if (res.headersSent || res.destroyed) return;
+  const json = Buffer.from(JSON.stringify(body));
+  const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
+  if (json.length > 1024 && /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""))) {
+    gzip(json, (error, zipped) => {
+      if (res.destroyed) return;
+      res.writeHead(status, {
+        ...headers,
+        Vary: "Accept-Encoding",
+        ...(!error && { "Content-Encoding": "gzip" }),
+      });
+      res.end(error ? json : zipped);
+    });
+    return;
+  }
+  res.writeHead(status, headers).end(json);
+}
+
+function sendError(req: IncomingMessage, res: ServerResponse, error: NewsError): void {
+  if (error.retryAfter !== undefined && !res.headersSent) res.setHeader("Retry-After", error.retryAfter);
+  const body: ErrorResponse = {
+    error: {
+      code: error.code,
+      message: error.message,
+      ...(error.retryAfter !== undefined && { retryAfter: error.retryAfter }),
+    },
+  };
+  sendJson(req, res, STATUS[error.code], body);
+}
+
+function intFromEnv(name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0) throw new Error(`${name} must be a whole number`);
+  return value;
+}
+
+server.listen(port, host, () => {
+  const address = server.address();
+  const actual = typeof address === "object" && address ? address.port : port;
+  console.log(`GDELT tracker on http://localhost:${actual}${sample ? " (sample data)" : ""}`);
+});
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => {
+    server.close(() => process.exit(0));
+    server.closeAllConnections();
+  });
+}

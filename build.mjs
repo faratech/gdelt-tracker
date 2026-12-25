@@ -1,0 +1,98 @@
+import { spawn } from "node:child_process";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import * as esbuild from "esbuild";
+
+const watch = process.argv.includes("--watch");
+const out = "dist/public";
+
+await rm("dist", { recursive: true, force: true });
+await mkdir(out, { recursive: true });
+
+/** Write index.html with the hashed names of the files it needs. */
+const page = {
+  name: "page",
+  setup(build) {
+    build.onEnd(async ({ metafile, errors }) => {
+      if (errors.length > 0) return;
+      const built = Object.entries(metafile.outputs);
+      const entry = (source) => {
+        const found = built.find(([, output]) => output.entryPoint === source);
+        return found[0].slice(out.length);
+      };
+      const font = built.find(([path]) => /archivo-latin-wght-normal.*\.woff2$/.test(path));
+      const html = (await readFile("src/client/index.html", "utf8"))
+        .replace("{{styles}}", entry("src/client/styles.css"))
+        .replace("{{theme}}", entry("src/client/theme.ts"))
+        .replace("{{font}}", font[0].slice(out.length))
+        .replace("{{main}}", entry("src/client/main.ts"));
+      await writeFile(`${out}/index.html`, html);
+      await cp("src/client/favicon.svg", `${out}/favicon.svg`);
+    });
+  },
+};
+
+const client = {
+  entryPoints: ["src/client/main.ts", "src/client/theme.ts", "src/client/styles.css"],
+  bundle: true,
+  minify: !watch,
+  sourcemap: watch,
+  format: "iife",
+  target: ["es2022", "safari16"],
+  outdir: `${out}/assets`,
+  entryNames: "[name]-[hash]",
+  assetNames: "[name]-[hash]",
+  loader: { ".woff2": "file", ".png": "file", ".json": "file" },
+  publicPath: "/assets",
+  metafile: true,
+  logLevel: "warning",
+  plugins: [page],
+};
+
+const server = {
+  entryPoints: { server: "src/server/index.ts" },
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  target: "node22",
+  outdir: "dist",
+  sourcemap: true,
+  logLevel: "warning",
+};
+
+await cp("test/fixture.json", "dist/fixture.json");
+
+if (watch) {
+  // The server reads the built files when it starts, so restart it after either
+  // build changes, once both have finished at least once.
+  let child;
+  let timer;
+  const done = new Set();
+  const restart = (name) => ({
+    name: "restart",
+    setup(build) {
+      build.onEnd(({ errors }) => {
+        if (errors.length > 0) return;
+        done.add(name);
+        if (done.size < 2) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          child?.kill();
+          child = spawn(process.execPath, ["dist/server.js"], { stdio: "inherit" });
+        }, 150);
+      });
+    },
+  });
+  const contexts = await Promise.all([
+    esbuild.context({ ...client, plugins: [page, restart("client")] }),
+    esbuild.context({ ...server, plugins: [restart("server")] }),
+  ]);
+  await Promise.all(contexts.map((context) => context.watch()));
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.on(signal, () => {
+      child?.kill();
+      process.exit(0);
+    });
+  }
+} else {
+  await Promise.all([esbuild.build(client), esbuild.build(server)]);
+}
