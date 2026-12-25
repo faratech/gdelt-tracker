@@ -1,5 +1,5 @@
-import { headlineWords, type Story } from "../shared/stories.ts";
-import type { Article } from "../shared/types.ts";
+import { headlineWords, type Story } from "./stories.ts";
+import type { Article } from "./types.ts";
 
 /** What one outlet says about a story, and the reports that say the same. */
 export interface Account {

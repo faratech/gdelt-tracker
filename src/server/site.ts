@@ -10,6 +10,10 @@ export interface Site {
   excerpt: number | null;
   /** Where to ask for a removal: an email or web address. */
   contact: string | null;
+  /** Search engines may list its stories. */
+  open: boolean;
+  /** Where it is on the web, such as https://example.com. Null to go by what each visitor asked for. */
+  address: string | null;
 }
 
 const EXCERPT = 150;
@@ -18,7 +22,9 @@ export function siteFrom(env: Record<string, string | undefined>): Site {
   const open = env.PUBLIC_SITE === "1";
   const contact = env.CONTACT?.trim() || null;
   if (contact && !contactLink(contact)) throw new Error("CONTACT must be an email address or a web address");
-  return { photos: env.PHOTOS ? env.PHOTOS !== "0" : !open, excerpt: open ? EXCERPT : null, contact };
+  const address = env.SITE_URL?.trim().replace(/\/+$/, "") || null;
+  if (address && !(/^https?:\/\/[^/]+$/.test(address) && URL.canParse(address))) throw new Error("SITE_URL must be a web address without a path, such as https://example.com");
+  return { open, address, photos: env.PHOTOS ? env.PHOTOS !== "0" : !open, excerpt: open ? EXCERPT : null, contact };
 }
 
 function contactLink(contact: string): string | null {
@@ -26,10 +32,10 @@ function contactLink(contact: string): string | null {
   return /^[^\s@<>"]+@[^\s@<>"]+$/.test(contact) ? `mailto:${contact}` : null;
 }
 
-const escaped = (text: string): string => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+export const escaped = (text: string): string => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** The page as built, with this site's settings filled in. */
-export function fillPage(html: string, { photos, contact }: Site): string {
+export function fillPage(html: string, { photos, contact }: Pick<Site, "photos" | "contact">): string {
   const link = contact && contactLink(contact);
   const removal = link ? `To have something removed, use <a href="${escaped(link)}">${escaped(contact ?? "")}</a>.` : "";
   return html.replace('<html lang="en">', `<html lang="en"${photos ? "" : ' data-photos="off"'}>`).replace("<!-- removal -->", () => removal);

@@ -2,7 +2,7 @@ import shapes from "globe-shapes";
 import { findCountry } from "../shared/countries.ts";
 import { ageBand, HOUR, type AgeBand } from "../shared/time.ts";
 import { h, plural } from "./dom.ts";
-import { middleOf, middles, positionOf, RAD, sunAt, vector, type Place, type Vector } from "./places.ts";
+import { middleOf, middles, positionOf, RAD, sunAt, vector, type Place, type Vector } from "../shared/places.ts";
 
 export interface GlobeView {
   places: Place[];

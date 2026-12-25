@@ -9,10 +9,12 @@ import type { Period, State } from "./state.ts";
 export const STEPS = 48;
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const date = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 const day = new Intl.DateTimeFormat(undefined, { weekday: "short" });
 
-/** A time of day, with the weekday if that would be unclear. */
+/** A time of day, with the weekday or date if that would be unclear. */
 export function formatMoment(time: number, now = Date.now()): string {
+  if (Date.now() - time > 6 * DAY) return `${date.format(time)}, ${clock.format(time)}`;
   const sameDay = new Date(time).toDateString() === new Date(now).toDateString();
   return sameDay || now - time < DAY / 2 ? clock.format(time) : `${day.format(time)} ${clock.format(time)}`;
 }

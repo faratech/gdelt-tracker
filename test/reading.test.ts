@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
-import { accounts, bestAccount } from "../src/client/accounts.ts";
+import { accounts, bestAccount } from "../src/shared/accounts.ts";
 import { addressOf, readAddress } from "../src/client/address.ts";
-import { idOf, Outlets, ReadStories, storyWith } from "../src/client/prefs.ts";
+import { Outlets, ReadStories, storyWith } from "../src/client/prefs.ts";
 import { tidySummary, withoutRepeats } from "../src/server/summary.ts";
 import { newestStories, topStories } from "../src/server/top.ts";
+import { idOf } from "../src/shared/links.ts";
 import { sought } from "../src/shared/query.ts";
 import { sectionsOf } from "../src/shared/sections.ts";
 import { toStory } from "../src/shared/stories.ts";
@@ -83,10 +84,10 @@ it("remembers outlets, including the sites below them", () => {
 });
 
 describe("addresses", () => {
-  const read = (address: string) => readAddress(new URL(address, "https://x.test").search);
+  const read = (address: string) => readAddress(new URL(address, "https://x.test"));
 
   it("lead back to what was shown", () => {
-    for (const address of ["/", "/?section=business", "/?section=saved&story=abc", "/?country=Peru", "/?q=dam+burst&timespan=3d&country=Peru&story=abc"]) {
+    for (const address of ["/", "/?section=business", "/?section=saved&story=abc", "/story/abc", "/story/abc?country=Peru", "/?country=Peru", "/?q=dam+burst&timespan=3d&country=Peru&story=abc"]) {
       const { story, ...place } = read(address);
       assert.equal(addressOf(place, { story }), address);
     }

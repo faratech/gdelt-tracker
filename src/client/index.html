@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GDELT tracker</title>
   <meta name="description" content="See which stories the world's news outlets are covering, where, and how they spread, using live GDELT data.">
+  <!-- head -->
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <script src="{{theme}}"></script>
@@ -53,15 +54,16 @@
           <select id="country" aria-label="Country"></select>
           <select id="language" aria-label="Language"></select>
           <label id="english-row" hidden><input id="english" type="checkbox"> In English <span id="translating" aria-live="polite"></span></label>
+          <label id="pictures-row"><input id="pictures" type="checkbox"> Pictures</label>
           <label id="hide-read-row"><input id="hide-read" type="checkbox"> Hide read</label>
           <button id="clear" class="link" type="button" hidden>Clear filters</button>
         </div>
         <button id="new-articles" class="solid" type="button" hidden></button>
-        <p id="missing" hidden>The story in this link is no longer in the list.</p>
+        <p id="missing" hidden>The story in this link is no longer available.</p>
         <div id="notice" hidden></div>
         <ol id="list"></ol>
       </div>
-      <article id="story" aria-labelledby="story-title" hidden></article>
+      <!-- story --><article id="story" aria-labelledby="story-title" hidden></article><!-- /story -->
     </main>
 
     <aside id="side" aria-label="Where and when">
@@ -133,7 +135,7 @@
       <dt>Your topics</dt>
       <dd>Save a search, and its newest stories appear on the home page. The star beside a story keeps it under <b>Saved</b>, also after it has left the news.</dd>
       <dt>Pictures</dt>
-      <dd>Maps show the countries of the outlets reporting a story, in white, and the one where it was first seen, in yellow. That may not be where it happened. Drawings only show the subject.</dd>
+      <dd>Maps show the countries of the outlets reporting a story, in white, and the one where it was first seen, in yellow. That may not be where it happened. Drawings only show the subject. The maps of stories that crossed several countries show how they spread. Turn all pictures off or on above the list.</dd>
       <dt>Globe</dt>
       <dd>Lit countries have outlets reporting the story you point at, which may not be where it happened. Taller beams mean more outlets. Select a country to see only its outlets. The shading is daylight at the time shown.</dd>
       <dt>Time</dt>

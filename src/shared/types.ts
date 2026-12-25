@@ -45,6 +45,14 @@ export interface TopResponse {
   stories: Article[][];
 }
 
+/** A story that has a page of its own. */
+export interface StoryResponse {
+  /** The address of its page. */
+  path: string;
+  /** Its reports, newest first. */
+  articles: Article[];
+}
+
 /** The newest stories of a search, in brief. */
 export interface Topic {
   /** Articles gained since the time that was asked about. */

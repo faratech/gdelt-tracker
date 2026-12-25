@@ -6,14 +6,18 @@ import { join } from "node:path";
 import { gzip } from "node:zlib";
 import { findCountry } from "../shared/countries.ts";
 import { keywordProblem, type SearchQuery } from "../shared/query.ts";
+import { storyIn } from "../shared/links.ts";
 import { isSection, type Section } from "../shared/sections.ts";
 import { DAY, HOUR, isTimespan, MINUTE, TIMESPANS } from "../shared/time.ts";
-import type { Article, CountsResponse, ErrorResponse, NewsResponse, TopicsResponse, TopResponse } from "../shared/types.ts";
+import type { Article, CountsResponse, ErrorResponse, NewsResponse, StoryResponse, TopicsResponse, TopResponse } from "../shared/types.ts";
 import { GdeltClient, NewsError } from "./gdelt.ts";
 import { RateLimiter } from "./rateLimit.ts";
 import { openArchive } from "./archive.ts";
 import { fixtureGet } from "./fixture.ts";
-import { newestStories, topStories, TopStories } from "./top.ts";
+import { PageKeeper, Pages } from "./pages.ts";
+import { Previews } from "./preview.ts";
+import { originOf, pathOf, robots, sitemap, storyPage } from "./storyPage.ts";
+import { allStories, inTurns, newestStories, topStories, TopStories } from "./top.ts";
 import { Translator, WorkerBackend } from "./translate/translator.ts";
 import { loadAssets, serveAsset } from "./assets.ts";
 import { Removals, shown, siteFrom, watchRemovals } from "./site.ts";
@@ -39,19 +43,25 @@ const gdelt = new GdeltClient({
     spacingMs: 0,
   }),
 });
+const newsFolder = env.ARCHIVE_DIR || join(tmpdir(), "gdelt-tracker-news");
 const archive =
   sample || env.ARCHIVE === "0"
     ? null
-    : openArchive(join(env.ARCHIVE_DIR || join(tmpdir(), "gdelt-tracker-news"), "news.db"), Math.max(1, intFromEnv("ARCHIVE_DAYS", 7)));
+    : openArchive(join(newsFolder, "news.db"), Math.max(1, intFromEnv("ARCHIVE_DAYS", 7)));
 const site = siteFrom(env);
 const removals = env.REMOVED_FILE ? watchRemovals(env.REMOVED_FILE, () => void top?.refresh()) : new Removals();
-const top = archive && new TopStories(archive, (a) => !removals.has(a));
+// Without an archive no stories are worked out, so none needs a page.
+const pages = archive || sample ? new Pages(sample ? ":memory:" : join(newsFolder, "stories.db")) : null;
+const keeper = pages && new PageKeeper(pages, intFromEnv("STORY_DAYS", 365));
+const previews = new Previews();
+const top = archive && keeper && new TopStories(archive, (a) => !removals.has(a), (stories, since) => keeper.keep(stories, since));
 // The first start takes some seconds, and searches made meanwhile wait for it.
 const archiveReady = Promise.race([archive?.loaded, new Promise((r) => setTimeout(r, 15_000).unref())]);
 const quickLimiter = new RateLimiter(120, MINUTE);
 const countLimiter = new RateLimiter(20, MINUTE);
 const MAX_COUNTS = 20;
 const MAX_SUMMARIES = 24;
+const MAX_IN_SITEMAP = 10_000;
 const limiter = new RateLimiter(intFromEnv("GDELT_RATE_LIMIT", 20), MINUTE);
 const assets = loadAssets(new URL("./public/", import.meta.url), site);
 
@@ -89,6 +99,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       return news(req, res, url.searchParams);
     case "/api/top":
       return topNews(req, res, url.searchParams);
+    case "/api/story":
+      return story(req, res, url.searchParams);
     case "/api/topics":
       return topics(req, res, url.searchParams);
     case "/api/counts":
@@ -98,11 +110,21 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     case "/healthz":
       res.writeHead(200, { "Content-Type": "text/plain" }).end("ok");
       return;
+    case "/robots.txt":
+      return sendText(req, res, 200, "text/plain; charset=utf-8", robots(site, originOf(req, site, trustProxy)));
+    case "/sitemap.xml":
+      if (!site.open || !pages) break;
+      limit(quickLimiter, req);
+      return sendText(req, res, 200, "application/xml; charset=utf-8", sitemap(pages.latest(MAX_IN_SITEMAP), removals, originOf(req, site, trustProxy)));
     case "/index.php":
       // Links shared from the PHP version.
       res.writeHead(301, { Location: `/${url.search}` }).end();
       return;
   }
+  const name = storyIn(url.pathname);
+  if (name) return storyHtml(req, res, name);
+  const pictured = /^\/preview\/([0-9a-z]{1,12})\.png$/.exec(url.pathname)?.[1];
+  if (pictured) return preview(req, res, pictured);
   if (!serveAsset(assets, url.pathname, req, res)) {
     throw new NewsError("not_found", "There is nothing at this address.");
   }
@@ -149,10 +171,47 @@ async function topNews(req: IncomingMessage, res: ServerResponse, params: URLSea
   sendJson(req, res, 200, { ...response, stories });
 }
 
+/** A story with a page of its own, less what is not to be shown. */
+async function pageOf(name: string) {
+  // The first start may still be working out the stories.
+  if (sample) await sampleTop(null);
+  const page = pages?.find(name);
+  const articles = page ? shown(page.articles, site, removals) : [];
+  return page && articles.length > 0 ? { ...page, articles, path: pathOf(page, removals) } : null;
+}
+
+async function story(req: IncomingMessage, res: ServerResponse, params: URLSearchParams) {
+  limit(quickLimiter, req);
+  const page = await pageOf(params.get("id") ?? "");
+  if (!page) throw new NewsError("not_found", "This story is not available.");
+  const response: StoryResponse = { path: page.path, articles: page.articles };
+  sendJson(req, res, 200, response);
+}
+
+/** The page of one story, which can be read before any script has run, or without one. */
+async function storyHtml(req: IncomingMessage, res: ServerResponse, name: string) {
+  limit(quickLimiter, req);
+  const page = await pageOf(name);
+  const { html = "", policy = "" } = assets.get("/index.html") ?? {};
+  res.setHeader("Content-Security-Policy", policy);
+  sendText(req, res, page ? 200 : 404, "text/html; charset=utf-8", page ? storyPage(html, page, site, originOf(req, site, trustProxy)) : html);
+}
+
+async function preview(req: IncomingMessage, res: ServerResponse, name: string) {
+  limit(quickLimiter, req);
+  const page = await pageOf(name);
+  if (!page) throw new NewsError("not_found", "This story is not available.");
+  const png = await previews.get(`${page.id} ${page.changedAt} ${page.articles.length}`, page.articles);
+  if (res.destroyed) return;
+  res.writeHead(200, { "Content-Type": "image/png", "Content-Length": png.length, "Cache-Control": "public, max-age=3600" });
+  res.end(req.method === "HEAD" ? undefined : png);
+}
+
 /** The recording is of one search, so the bar is lower than for a day of all news. */
 async function sampleTop(section: Section | null): Promise<TopResponse> {
   const news = await gdelt.search({ q: "earthquake", timespan: "7d", country: null });
   const stories = await topStories(news.articles, { outlets: 2, countries: 1 });
+  if (keeper) await inTurns(keeper.keep(allStories(stories), Date.now() - 8 * DAY));
   return {
     hours: (7 * DAY) / HOUR,
     fetchedAt: news.fetchedAt,
@@ -297,22 +356,29 @@ function clientAddress(req: IncomingMessage): string {
 }
 
 function sendJson(req: IncomingMessage, res: ServerResponse, status: number, body: unknown): void {
+  send(req, res, status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }, JSON.stringify(body));
+}
+
+function sendText(req: IncomingMessage, res: ServerResponse, status: number, type: string, text: string): void {
+  send(req, res, status, { "Content-Type": type, "Cache-Control": "no-cache" }, text);
+}
+
+function send(req: IncomingMessage, res: ServerResponse, status: number, headers: Record<string, string>, text: string): void {
   if (res.headersSent || res.destroyed) return;
-  const json = Buffer.from(JSON.stringify(body));
-  const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
-  if (json.length > 1024 && /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""))) {
-    gzip(json, (error, zipped) => {
+  const body = Buffer.from(text);
+  if (body.length > 1024 && /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""))) {
+    gzip(body, (error, zipped) => {
       if (res.destroyed) return;
       res.writeHead(status, {
         ...headers,
         Vary: "Accept-Encoding",
         ...(!error && { "Content-Encoding": "gzip" }),
       });
-      res.end(error ? json : zipped);
+      res.end(error ? body : zipped);
     });
     return;
   }
-  res.writeHead(status, headers).end(json);
+  res.writeHead(status, headers).end(body);
 }
 
 function sendError(req: IncomingMessage, res: ServerResponse, error: NewsError): void {

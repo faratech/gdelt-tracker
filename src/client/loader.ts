@@ -1,9 +1,10 @@
 import type { Section } from "../shared/sections.ts";
 import { groupStories, toStory, type Story } from "../shared/stories.ts";
-import type { Article, NewsResponse, TopResponse } from "../shared/types.ts";
-import { ApiError, fetchNews, fetchQuick, fetchTop, fetchTranslations } from "./api.ts";
+import type { Article, NewsResponse, StoryResponse, TopResponse } from "../shared/types.ts";
+import { ApiError, fetchNews, fetchQuick, fetchStory, fetchTop, fetchTranslations } from "./api.ts";
+import { idOf } from "../shared/links.ts";
 import type { Outlets } from "./prefs.ts";
-import { isForeign, sameStory, type State } from "./state.ts";
+import { candidates, isForeign, sameStory, type State } from "./state.ts";
 
 const AUTO_RETRIES = 3;
 const LIVE_MS = 2 * 60_000;
@@ -17,6 +18,8 @@ export interface LoaderEvents {
   headlines: () => void;
   /** Newer articles are waiting to be shown. Empty when there are none. */
   waiting: (label: string) => void;
+  /** The page of a story has come. This is its proper address. */
+  opened: (path: string) => void;
   /** New results are on screen. */
   shown: () => void;
 }
@@ -32,6 +35,8 @@ export class Loader {
   private showWaiting: (() => void) | null = null;
   private readonly outlets: Outlets;
   /** Everything received, with the outlets that are hidden. */
+  private page: StoryResponse | null = null;
+  private paging: AbortController | null = null;
   private received: { top: TopResponse } | { news: NewsResponse } | null = null;
 
   constructor(state: State, outlets: Outlets, events: LoaderEvents) {
@@ -55,11 +60,13 @@ export class Loader {
     const { signal } = controller;
     this.current = controller;
     this.setWaiting("", null);
+    if (!keep) this.received = null;
     state.loading = true;
     state.adding = false;
     state.translating = false;
     state.failure = null;
-    if (!keep) Object.assign(state, { focus: null, reading: false, hover: null });
+    // A story with a page of its own does not need the list.
+    if (!keep && !(state.page && state.reading)) Object.assign(state, { focus: null, reading: false, hover: null });
     this.events.render(keep);
 
     try {
@@ -85,6 +92,41 @@ export class Loader {
       state.loading = false;
       this.events.render(keep);
     }
+  }
+
+  /** Show a story that came with the page. */
+  embed(page: StoryResponse): void {
+    this.page = page;
+    this.regroup();
+  }
+
+  /** Fetch a story by the name in its address, with every report since it began. */
+  async open(id: string): Promise<void> {
+    const { state } = this;
+    if (this.page?.articles.some((a) => idOf(a.url) === id)) return;
+    this.close();
+    const { signal } = (this.paging = new AbortController());
+    state.paging = true;
+    try {
+      const page = await fetchStory(id, signal);
+      if (signal.aborted || !page) return;
+      state.paging = false;
+      this.embed(page);
+      this.events.opened(page.path);
+      this.events.render(true);
+    } catch (error) {
+      if (signal.aborted) return;
+      state.paging = false;
+      if (!(error instanceof ApiError)) console.error(error);
+      this.events.render(true);
+    }
+  }
+
+  /** Leave the page of a story. */
+  close(): void {
+    this.paging?.abort();
+    this.page = null;
+    Object.assign(this.state, { page: null, paging: false });
   }
 
   /** Wait for GDELT's own search, which can take a minute, and add what it finds. */
@@ -141,7 +183,9 @@ export class Loader {
   /** Work out the stories from what was received, without the outlets that are hidden. */
   regroup(): void {
     const { state, received } = this;
-    const chosen = state.stories.find((s) => s.key === state.focus);
+    const chosen = candidates(state).find((s) => s.key === state.focus);
+    const own = this.visible(this.page?.articles ?? []);
+    state.page = own.length > 0 ? toStory(own, this.prefers) : null;
     if (received && "top" in received) {
       const { fetchedAt, sample } = received.top;
       const stories = received.top.stories.map(this.visible).filter((articles) => articles.length > 0);
@@ -168,7 +212,7 @@ export class Loader {
   private keepChosen(chosen: Story | undefined): void {
     const { state } = this;
     if (!chosen) return;
-    state.focus = sameStory(state.stories, chosen)?.key ?? null;
+    state.focus = sameStory(candidates(state), chosen)?.key ?? null;
     if (state.focus === null) state.reading = false;
   }
 

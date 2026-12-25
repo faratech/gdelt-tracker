@@ -662,6 +662,51 @@ const checks = [
     assert.deepEqual(outside, [], "nothing is loaded from outlets");
   }],
 
+  ["a story has a lasting page, which works without scripts and has a picture to share", {}, async (page) => {
+    await page.goto(`${publicBase}/`);
+    await openStory(page);
+    await page.waitForURL(/\/story\/\w+/);
+    const [address, title] = [page.url(), await storyTitle(page)];
+    // Leaving and coming back.
+    await page.click("#back");
+    await cards(page).first().waitFor();
+    assert.equal(new URL(page.url()).pathname, "/");
+    // Opened from the link, the story is there at once, and the list after it.
+    await page.goto(address);
+    await page.locator("#story-title").waitFor();
+    assert.equal(await storyTitle(page), title);
+    await page.click("#next-story");
+    await page.waitForFunction((old) => document.querySelector("#story-title")?.textContent !== old, title);
+    await page.goBack();
+
+    const html = await (await page.request.get(address)).text();
+    assert.ok(html.includes(`<link rel="canonical" href="${address}">`));
+    const image = /property="og:image" content="([^"]+)"/.exec(html)[1];
+    const png = await page.request.get(image);
+    assert.equal(png.headers()["content-type"], "image/png");
+    const body = await png.body();
+    assert.deepEqual([body.readUInt32BE(16), body.readUInt32BE(20)], [1200, 630]);
+    assert.match(await (await page.request.get(`${publicBase}/sitemap.xml`)).text(), /<loc>[^<]+\/story\//);
+    assert.equal((await page.request.get(`${publicBase}/story/gone`)).status(), 404);
+    const plain = await browser.newContext({ javaScriptEnabled: false });
+    const still = await plain.newPage();
+    await still.goto(address);
+    assert.equal(await still.locator("#story-title").textContent(), title);
+    assert.ok((await still.locator("#story .report").count()) > 0);
+    await plain.close();
+  }],
+
+  ["pictures can be turned off", {}, async (page) => {
+    await page.goto(`${publicBase}/`);
+    await cards(page).first().waitFor();
+    assert.ok((await page.locator(".picture:visible").count()) > 0);
+    await page.uncheck("#pictures");
+    assert.equal(await page.locator(".picture:visible").count(), 0);
+    await page.reload();
+    await openStory(page);
+    assert.equal(await page.locator(".picture:visible").count(), 0);
+  }],
+
   ["a public site shortens texts, says whom to ask, and removes what is listed", {}, async (page) => {
     await page.goto(`${publicBase}/?q=earthquake&timespan=7d`);
     assert.equal(await page.locator("footer a[href^=mailto]").textContent(), "remove@example.com");

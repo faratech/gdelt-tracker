@@ -1,6 +1,6 @@
 import { sought } from "../shared/query.ts";
 import type { Article } from "../shared/types.ts";
-import { accounts, bestAccount, type Account } from "./accounts.ts";
+import { accounts, bestAccount, type Account } from "../shared/accounts.ts";
 import { formatMoment } from "./dock.ts";
 import { h, plural } from "./dom.ts";
 import { icon } from "./icons.ts";

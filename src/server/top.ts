@@ -26,7 +26,7 @@ const MAX_IN_SECTION = 25;
 const pause = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 /** Run a generator a little at a time, so that searches are not held up. */
-async function inTurns<T>(steps: Generator<unknown, T>): Promise<T> {
+export async function inTurns<T>(steps: Generator<unknown, T>): Promise<T> {
   let started = performance.now();
   for (;;) {
     const { done, value } = steps.next();
@@ -139,23 +139,34 @@ function* merge(stories: Story[]): Generator<void, Story[]> {
 }
 
 /** Keep the first report from each outlet. */
-function onePerOutlet(articles: Article[]): Article[] {
+export function onePerOutlet(articles: Article[]): Article[] {
   const first = new Map<string, Article>();
   for (const article of articles) first.set(article.domain, article);
   return [...first.values()].sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0));
 }
 
+type Keep = (stories: Article[][], since: number) => Generator<void, void>;
+
+/** Every story shown anywhere, once each, widest first. */
+export const allStories = ({ top, sections }: Awaited<ReturnType<typeof topStories>>): Article[][] => [
+  ...new Map([...top, ...Object.values(sections).flat()].map((articles) => [articles[0]?.url, articles])).values(),
+];
+
 /** Keeps the top stories ready, working them out again when articles arrive. */
 export class TopStories {
   private readonly archive: Archive;
   private readonly allowed: (article: Article) => boolean;
+  private readonly keep: Keep;
   private latest: { fetchedAt: number; stories: Awaited<ReturnType<typeof topStories>> } | null = null;
   private running: Promise<void> | null = null;
   private again = false;
 
-  /** @param allowed Leaves out articles that are not to be shown. */
-  constructor(archive: Archive, allowed: (article: Article) => boolean = () => true) {
-    [this.archive, this.allowed] = [archive, allowed];
+  /**
+   * @param allowed Leaves out articles that are not to be shown.
+   * @param keep Gives the stories a page of their own. It is told how far back they go.
+   */
+  constructor(archive: Archive, allowed: (article: Article) => boolean = () => true, keep: Keep = function* () {}) {
+    [this.archive, this.allowed, this.keep] = [archive, allowed, keep];
     archive.onArticles = () => void this.refresh();
   }
 
@@ -185,9 +196,13 @@ export class TopStories {
   }
 
   private async work(): Promise<void> {
+    const started = Date.now();
     const articles: Article[] = [];
     await inTurns(collect(this.archive.recent(TOP_HOURS * HOUR, "English"), articles, this.allowed));
-    this.latest = { stories: await topStories(articles), fetchedAt: Date.now() };
+    const stories = await topStories(articles);
+    // Their pages come first, so that every link on the home page leads somewhere.
+    await inTurns(this.keep(allStories(stories), started - TOP_HOURS * HOUR)).catch((error: unknown) => console.error("The pages of stories could not be saved.", error));
+    this.latest = { stories, fetchedAt: Date.now() };
   }
 }
 

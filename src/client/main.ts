@@ -1,15 +1,17 @@
 import { findCountry } from "../shared/countries.ts";
+import { idOf } from "../shared/links.ts";
 import { keywordProblem, type SearchQuery } from "../shared/query.ts";
 import type { Story } from "../shared/stories.ts";
 import { isTimespan, MINUTE, TIMESPANS } from "../shared/time.ts";
-import { addressOf, readAddress } from "./address.ts";
+import type { StoryResponse } from "../shared/types.ts";
+import { addressOf, hasPage, readAddress, type Place } from "./address.ts";
 import { setUpDialogs, toast } from "./dialogs.ts";
 import { STEPS } from "./dock.ts";
 import { byId, h, storage } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
 import { Loader, newestSeen } from "./loader.ts";
 import { setUpOutlets } from "./outlets.ts";
-import { idOf, Outlets, ReadStories, storyWith } from "./prefs.ts";
+import { Outlets, ReadStories, storyWith } from "./prefs.ts";
 import { MAX_SAVED, MAX_STORIES, readStories, SavedSearches, writeStories } from "./saved.ts";
 import { asked, candidates, look, period, sameStory, type State } from "./state.ts";
 import { el, PageView, prefersEnglish, setIcon } from "./view.ts";
@@ -19,13 +21,23 @@ const STEP_MS = 240;
 /** During a replay, a story must be this much wider than the leader to take its place. */
 const CLEARLY = 1.15;
 
-const { story: wanted, ...start } = readAddress(location.search);
+/** What each entry of the browser's history notes. */
+interface Entry {
+  fromList?: boolean;
+  tab?: State["tab"];
+}
+const entry = (): Entry => (history.state as Entry | null) ?? {};
+const here = (): Place => readAddress(location, entry().tab);
+
+const { story: wanted, ...start } = here();
 const outlets = new Outlets();
 const state: State = {
   ...start,
   wanted,
   data: null,
   stories: [],
+  page: null,
+  paging: false,
   kept: readStories(),
   hours: 12,
   loading: false,
@@ -41,6 +53,7 @@ const state: State = {
   globe: false,
   rank: "covered",
   read: new ReadStories(),
+  pictures: storage.get("pictures") !== "0",
   hideRead: storage.get("hide-read") === "1",
   translations: new Map(),
   translating: false,
@@ -58,17 +71,17 @@ let listPlace = 0;
 function go(href: string, { replace = false } = {}): void {
   if (!state.reading) listPlace = scrollY;
   // The list is one step back when a story was opened from it, but not when it was opened from "Your topics".
-  const next = new URL(href, location.href);
-  next.searchParams.delete("story");
-  const list = new URL(location.href);
-  const fromList = replace ? (history.state as { fromList?: boolean } | null)?.fromList : !list.searchParams.has("story") && next.search === list.search;
-  history[replace ? "replaceState" : "pushState"]({ fromList }, "", href);
+  const next = readAddress(new URL(href, location.href), state.tab);
+  const now = here();
+  const fromList = replace ? entry().fromList : now.story === null && addressOf(next, { story: null }) === addressOf(now);
+  const note: Entry = { fromList, tab: next.tab };
+  history[replace ? "replaceState" : "pushState"](note, "", href);
   follow();
 }
 
 /** Show what the address says, loading only what is not there yet. */
 function follow(): void {
-  const { story, ...next } = readAddress(location.search);
+  const { story, ...next } = here();
   const { query } = state;
   const same =
     state.data !== null && next.view === state.view && next.tab === state.tab &&
@@ -77,6 +90,8 @@ function follow(): void {
   state.globe = false;
   state.hover = null;
   state.wanted = story;
+  if (story !== null && hasPage(next)) void loader.open(story);
+  else loader.close();
   if (same) {
     const wasReading = state.reading;
     state.country = next.country;
@@ -94,6 +109,13 @@ function follow(): void {
   scrollTo(0, 0);
   void loader.load();
   void refreshSaved();
+}
+
+/** Put a story's proper address in place of another that led to it, so that everyone shares the same one. */
+function useAddress(path: string): void {
+  if (here().story === null || location.pathname === path) return;
+  const { country } = here();
+  history.replaceState(history.state, "", path + (country ? `?${new URLSearchParams({ country })}` : ""));
 }
 
 /** Tell those who cannot see it that another page is shown, and let the keyboard go on from there. */
@@ -128,13 +150,13 @@ function search(query: Partial<SearchQuery>): void {
 }
 
 function openStory(story: Story, replace: boolean): void {
-  go(addressOf(state, { story: idOf(story.key) }), { replace });
+  go(addressOf(state, { story: idOf(story.key), title: story.lead.title }), { replace });
 }
 
 function backToList(): void {
   if (state.globe) return closeGlobe();
   if (!state.reading) return;
-  if ((history.state as { fromList?: boolean } | null)?.fromList) history.back();
+  if (entry().fromList) history.back();
   else go(addressOf(state));
 }
 
@@ -158,8 +180,9 @@ function step(by: 1 | -1): void {
 function selectCountry(country: string | null): void {
   if (country === null && state.country === null) return;
   state.country = country === state.country ? null : country;
-  const story = state.reading && state.focus ? idOf(state.focus) : null;
-  history.replaceState(history.state, "", addressOf(state, { story }));
+  const { focus } = view.moment;
+  const open = state.reading && focus ? { story: idOf(focus.story.key), title: focus.story.lead.title } : {};
+  history.replaceState(history.state, "", addressOf(state, open));
   view.globe.follow();
   if (state.query.country && state.country !== state.query.country.name) {
     // Leaving a country-only search: go back to the worldwide one.
@@ -293,10 +316,11 @@ const saved = new SavedSearches();
 const loader = new Loader(state, outlets, {
   render: () => {
     if (state.playing && state.at === null) stop();
-    if (state.wanted && !state.reading && state.data) openWanted();
+    if (state.wanted && !state.reading && (state.data || state.page)) openWanted();
     view.render();
   },
   headlines: () => view.render(),
+  opened: useAddress,
   waiting: (label) => {
     el.newArticles.hidden = label === "";
     el.newArticles.textContent = label;
@@ -458,6 +482,11 @@ el.openGlobe.addEventListener("click", openGlobe);
 el.follow.addEventListener("click", () => view.globe.follow());
 el.previous.addEventListener("click", () => step(-1));
 el.next.addEventListener("click", () => step(1));
+el.pictures.addEventListener("change", () => {
+  state.pictures = el.pictures.checked;
+  storage.set("pictures", state.pictures ? "1" : "0");
+  view.render();
+});
 el.hideRead.addEventListener("change", () => setHideRead(el.hideRead.checked));
 el.clear.addEventListener("click", clearFilters);
 el.refresh.addEventListener("click", () => {
@@ -530,5 +559,12 @@ setInterval(() => {
 }, 2 * MINUTE);
 
 showTheme();
+// A story's page comes with the story in it.
+const given = document.getElementById("story-data")?.textContent;
+if (given) {
+  const page = JSON.parse(given) as StoryResponse;
+  useAddress(page.path);
+  loader.embed(page);
+} else if (wanted !== null && hasPage(state)) void loader.open(wanted);
 void loader.load();
 void refreshSaved();

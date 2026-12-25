@@ -768,6 +768,10 @@ figure.map .picture {
   margin-bottom: 0.5rem;
 }
 
+.no-pictures :is(.picture, figure.map) {
+  display: none;
+}
+
 figcaption {
   color: var(--muted);
   font-size: 0.875rem;
@@ -835,6 +839,7 @@ figcaption {
   padding: 1rem 0 1.75rem;
 }
 
+.no-pictures .story.is-large,
 .story.is-large:not(:has(.picture:not(.is-empty))) {
   grid-template-columns: 1fr;
 }

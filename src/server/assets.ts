@@ -28,6 +28,8 @@ const policy = (photos: boolean): string => [
 ].join("; ");
 
 interface Asset {
+  /** The page as text, to be filled in for a story. */
+  html?: string;
   policy?: string;
   type: string;
   body: Buffer;
@@ -47,7 +49,7 @@ export function loadAssets(directory: URL, site: Site): Assets {
     const extension = extname(file.name);
     const page = file.name === "index.html";
     const body = page ? Buffer.from(fillPage(readFileSync(path, "utf8"), site)) : readFileSync(path);
-    const asset: Asset = { type: TYPES[extension] ?? "application/octet-stream", body, ...(page && { policy: policy(site.photos) }) };
+    const asset: Asset = { type: TYPES[extension] ?? "application/octet-stream", body, ...(page && { html: body.toString(), policy: policy(site.photos) }) };
     if (COMPRESSIBLE.has(extension)) {
       asset.gzip = gzipSync(body);
       asset.brotli = brotliCompressSync(body, {

@@ -1,24 +1,7 @@
+import { idOf } from "../shared/links.ts";
 import type { Story } from "../shared/stories.ts";
 import type { Article } from "../shared/types.ts";
 import { storage } from "./dom.ts";
-
-const ids = new Map<string, string>();
-
-/** A short name for an address, for links to a story and for remembering what was read. */
-export function idOf(url: string): string {
-  let id = ids.get(url);
-  if (id === undefined) {
-    let [a, b] = [0x811c9dc5, 0x1b873593];
-    for (let i = 0; i < url.length; i++) {
-      const code = url.charCodeAt(i);
-      a = Math.imul(a ^ code, 0x01000193);
-      b = Math.imul(b ^ code, 0x5bd1e995);
-    }
-    id = ((a >>> 0) * 2 ** 20 + ((b >>> 0) % 2 ** 20)).toString(36);
-    ids.set(url, id);
-  }
-  return id;
-}
 
 /** The story with a report of this name. Any report will do, as a story can gain an earlier first one. */
 export const storyWith = (stories: Story[], id: string): Story | undefined => stories.find((s) => s.articles.some((a) => idOf(a.url) === id));

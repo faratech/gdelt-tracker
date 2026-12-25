@@ -1,6 +1,6 @@
 import type { Section } from "../shared/sections.ts";
 import { paramsFromQuery, type SearchQuery } from "../shared/query.ts";
-import type { ErrorResponse, NewsResponse, TopicsResponse, TopResponse, Translation } from "../shared/types.ts";
+import type { ErrorResponse, NewsResponse, StoryResponse, TopicsResponse, TopResponse, Translation } from "../shared/types.ts";
 
 export type Failure = ErrorResponse["error"] | { code: "offline"; message: string };
 
@@ -41,6 +41,9 @@ export async function fetchTop(section: Section | null, signal: AbortSignal): Pr
   if (!top) throw new ApiError({ code: "internal", message: "The server sent an empty answer." });
   return top;
 }
+
+/** Get a story with a page of its own, by the name in its address. */
+export const fetchStory = (id: string, signal: AbortSignal): Promise<StoryResponse | null> => get(`/api/story?${new URLSearchParams({ id })}`, signal);
 
 async function get<T>(address: string, signal: AbortSignal): Promise<T | null> {
   let response: Response;

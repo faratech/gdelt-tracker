@@ -40,11 +40,12 @@ GDELT_FIXTURE=1 npm start
 - **Colour** is the age of the newest report: under 1 hour, under 6 hours, or older.
 - **New articles** are looked for every 2 minutes while the page is open. A button offers them, and nothing moves until you press it.
 - **Headlines are shown in English**, translated on the server, and so are the summaries of a story you open. Untick the box to see them all as written, or use **See original** for one. **Read in English** opens the whole article in Google Translate.
-- **Pictures:** where a story has no photo, or photos are turned off, the page draws one: a map of the outlets reporting it, or for smaller stories a drawing of the subject, if one of 46 fits. Stories about deaths or violence only get maps.
+- **Pictures:** where a story has no photo, or photos are turned off, the page draws one: a map of the outlets reporting it, or for smaller stories a drawing of the subject, if one of 46 fits. Stories about deaths or violence only get maps. If a story went to at least 4 countries over an hour or more, its map shows it spreading, once, and again when you point at it. **Pictures** above the list turns them all off or on.
+- **Links to stories last.** Each story from the home page or a section has a page of its own, with every report since it began. Shared links show its headline and a map. Results of a search have no such page, so links to them stop working once the articles are older than the search.
 - **Share or export** copies a link to the view, or downloads the articles shown as CSV or JSON.
 - **Keys:** `/` searches, `J` and `K` move between stories, and `Esc` goes back.
 
-Saved items, read stories and outlet choices are kept in your browser only.
+Saved items, read stories, the pictures setting and outlet choices are kept in your browser only.
 
 ## Settings
 
@@ -60,11 +61,13 @@ All settings are environment variables, and all are optional.
 | `GDELT_FIXTURE` | off | Set to `1` to use recorded sample data |
 | `ARCHIVE` | on | Set to `0` to keep no articles. Searches then wait for GDELT, and there are no top stories, live updates or counts |
 | `ARCHIVE_DIR` | a temporary folder | Where to keep the news archive, about 2.5 GB. A lasting folder saves loading it again after a restart |
+| `STORY_DAYS` | `365` | Days to keep the page of a story after its last report. `0` keeps them for good |
 | `ARCHIVE_DAYS` | `7` | Days of news to keep. Fewer take less disk |
 | `TRANSLATE` | on | Set to `0` to turn translation off |
 | `TRANSLATE_DIR` | a temporary folder | Where to keep downloaded translation models |
 | `PUBLIC_SITE` | off | Set to `1` for a copy open to the public: no photos, and at most 150 characters of each summary |
 | `PHOTOS` | on, or off with `PUBLIC_SITE` | `0` or `1` to choose whether outlets' photos are shown |
+| `SITE_URL` | what the visitor asked for | The site's address on the web, such as `https://example.com`. Shared links and search engines need it |
 | `CONTACT` | none | An email or web address, shown at the foot of the page, for asking that something be removed |
 | `REMOVED_FILE` | none | A file listing outlets and articles never to show. See below |
 | `NODE_USE_ENV_PROXY` | off | Node's own setting: `1` makes it use `HTTPS_PROXY` |
@@ -72,6 +75,8 @@ All settings are environment variables, and all are optional.
 ### Opening it to the public
 
 GDELT allows any use of its data, if it is credited, and the foot of the page does that. Photos and texts belong to the outlets or their agencies, and photos bring the most claims. `PUBLIC_SITE=1` leaves photos out, so that browsers do not load them either, and shortens summaries. This lowers the risk, but it is not legal advice.
+
+Set `SITE_URL` too. Search engines may then list the pages of stories, which are in `/sitemap.xml`. Without `PUBLIC_SITE`, the pages ask not to be listed.
 
 To remove something for everyone, add a line to the file named by `REMOVED_FILE`. It takes effect within seconds, without a restart:
 
@@ -100,7 +105,7 @@ On a Linux server with systemd, run this as root from a checkout of the reposito
 deploy/install.sh
 ```
 
-It sets up a service that starts at boot, with its own Node, its own user, and limits of 3 GB of memory and 2 processor cores. The program goes in `/opt/gdelt-tracker` and the news in `/var/lib/gdelt-tracker`, which needs about 3 GB. Put further settings in `/etc/gdelt-tracker.env`, such as `PUBLIC_SITE=1`, and restart it with `systemctl restart gdelt-tracker`. The list of removals is `/etc/gdelt-tracker.removed`. It listens only on the server itself, at port 8000 or the one given as `PORT=8001 deploy/install.sh`, so nobody else can open it until a web server or tunnel passes visitors on.
+It sets up a service that starts at boot, with its own Node, its own user, and limits of 3 GB of memory and 2 processor cores. The program goes in `/opt/gdelt-tracker` and the news in `/var/lib/gdelt-tracker`, which needs about 3 GB. Put further settings in `/etc/gdelt-tracker.env`, such as `PUBLIC_SITE=1` and `SITE_URL`, and restart it with `systemctl restart gdelt-tracker`. The list of removals is `/etc/gdelt-tracker.removed`. It listens only on the server itself, at port 8000 or the one given as `PORT=8001 deploy/install.sh`, so nobody else can open it until a web server or tunnel passes visitors on.
 
 To run it by hand, use `npm ci && npm run build`, then `node --disable-warning=ExperimentalWarning dist/server.js`. The warning is about Node's built-in SQLite, which holds the archive. Only `dist/` and `package.json` are needed at run time. `/healthz` answers `ok`.
 
@@ -116,6 +121,8 @@ If GDELT is busy, the first results stay and the page says what is missing. Sear
 ### The news archive
 
 It looks after itself. At the first start it loads the newest 12 hours in a few seconds, then the rest of the week in the background, which took 2 minutes in a test on a fast connection (about 800 MB). The page says how far back it reaches meanwhile. After that it looks for new articles every 2 minutes, drops those over 7 days old, and fetches again whatever it missed, for example while the server was off. If the file is damaged, or was made by an older version, it is loaded again. Everything in it is a copy of public files, so it needs no backup.
+
+The pages of stories are in a file of their own beside it, `stories.db`, which cannot be loaded again. Back it up if links should outlast the disk.
 
 A week is about 2.8 million articles.
 
@@ -159,7 +166,7 @@ Headlines and summaries are translated by the server itself, using the open mode
 
 The reply is a `NewsResponse`, and errors are an `ErrorResponse`; both are defined in [`src/shared/types.ts`](src/shared/types.ts). `GET /api/translations` takes the same parameters, for a search already made. It sends the headlines in English as they are ready: each line is a JSON list of `Translation`. Repeat `url` for up to 24 articles to get their summaries instead.
 
-`GET /api/top` gives the home page's stories, as a `TopResponse`. `section` picks one of `world`, `politics`, `business`, `technology`, `science`, `health`, `sport` and `culture`. `GET /api/counts` counts new articles for up to 20 searches: repeat `s`, each an encoded search with a `since` time in milliseconds. `GET /api/topics` takes the same, and adds the 3 newest stories of each, as a `TopicsResponse`.
+`GET /api/top` gives the home page's stories, as a `TopResponse`. `section` picks one of `world`, `politics`, `business`, `technology`, `science`, `health`, `sport` and `culture`. `GET /api/story` gives one story that has a page, by the `id` in its address, as a `StoryResponse`. `GET /api/counts` counts new articles for up to 20 searches: repeat `s`, each an encoded search with a `since` time in milliseconds. `GET /api/topics` takes the same, and adds the 3 newest stories of each, as a `TopicsResponse`.
 
 Error statuses are `400` (bad search), `429` (too many searches), `502` (GDELT failed) and `503` (GDELT is busy).
 
@@ -178,8 +185,8 @@ npm run typecheck && npm test
 `npm run test:browser` drives the built page in Chromium and needs [Playwright](https://playwright.dev/), which Claude Code cloud sessions already have. Those sessions also install the dependencies by themselves, through `.claude/settings.json`.
 
 ```
-src/shared/   types, countries, story grouping, sections, time and query rules used by both sides
-src/server/   HTTP server, GDELT client, article archive, top stories, cache, rate limit, translation
+src/shared/   types, countries, story grouping, addresses, map layout, time and query rules used by both sides
+src/server/   HTTP server, GDELT client, article archive, top stories, story pages, preview pictures, cache, rate limit, translation
 src/client/   page, story list, reading view, globe, time chart, saved items, outlet choices, dialogs
 scripts/      the globe's dots and borders, made at each build, and the translation model updater
 test/         unit tests, browser checks and the recorded sample
@@ -187,6 +194,6 @@ test/         unit tests, browser checks and the recorded sample
 
 ## Credits
 
-News data from the [GDELT Project](https://www.gdeltproject.org/). Land shapes from [Natural Earth](https://www.naturalearthdata.com/). Translated with [Bergamot](https://browser.mt/) and [Mozilla's models](https://github.com/mozilla/translations), under the MPL 2.0. Type is [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) and [Geist](https://github.com/vercel/geist-font).
+News data from the [GDELT Project](https://www.gdeltproject.org/). Land shapes from [Natural Earth](https://www.naturalearthdata.com/). Translated with [Bergamot](https://browser.mt/) and [Mozilla's models](https://github.com/mozilla/translations), under the MPL 2.0. Pictures for shared links are made with [resvg](https://github.com/thx/resvg-js), under the MPL 2.0. Type is [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) and [Geist](https://github.com/vercel/geist-font).
 
 [MIT License](LICENSE)

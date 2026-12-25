@@ -1,6 +1,6 @@
-import { findCountry } from "../shared/countries.ts";
-import { HOUR } from "../shared/time.ts";
-import type { Article } from "../shared/types.ts";
+import { findCountry } from "./countries.ts";
+import { HOUR } from "./time.ts";
+import type { Article } from "./types.ts";
 
 export interface Place {
   name: string;

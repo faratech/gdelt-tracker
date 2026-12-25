@@ -33,12 +33,13 @@ const page = {
   },
 };
 
+let shapes;
 /** Supply the dots and lines that draw the land. */
 const land = {
   name: "land",
   setup(build) {
     build.onResolve({ filter: /^globe-shapes$/ }, ({ path }) => ({ path, namespace: "land" }));
-    build.onLoad({ filter: /.*/, namespace: "land" }, async () => ({ contents: JSON.stringify(await globeShapes()), loader: "json" }));
+    build.onLoad({ filter: /.*/, namespace: "land" }, async () => ({ contents: JSON.stringify(await (shapes ??= globeShapes())), loader: "json" }));
   },
 };
 
@@ -63,6 +64,7 @@ const server = {
   entryPoints: {
     server: "src/server/index.ts",
     "archive-worker": "src/server/archiveWorker.ts",
+    "preview-worker": "src/server/previewWorker.ts",
     "translate-worker": "src/server/translate/worker.ts",
   },
   bundle: true,
@@ -72,6 +74,7 @@ const server = {
   outdir: "dist",
   sourcemap: true,
   logLevel: "warning",
+  plugins: [land],
 };
 
 // The licences of what the page and the server are made with ask for their text to go along.
@@ -84,9 +87,18 @@ const notices = await Promise.all(
   ].map(async ([name, file]) => `${name}\n${"=".repeat(name.length)}\n\n${(await readFile(file, "utf8")).trim()}\n`),
 );
 notices.push("Translation\n===========\n\nBergamot Translator, unchanged, under the Mozilla Public License 2.0: https://mozilla.org/MPL/2.0/\nIts source is at https://github.com/browsermt/bergamot-translator\nThe language models are Mozilla's: https://github.com/mozilla/translations\n");
+notices.push("Pictures for shared links\n=========================\n\nresvg-js, unchanged, under the Mozilla Public License 2.0: https://mozilla.org/MPL/2.0/\nIts source is at https://github.com/thx/resvg-js\n");
 await writeFile(`${out}/licenses.txt`, notices.join("\n\n"));
 
 await cp("test/fixture.json", "dist/fixture.json");
+// What draws the pictures for shared links.
+for (const [from, to] of [
+  ["@resvg/resvg-wasm/index_bg.wasm", "resvg.wasm"],
+  ["@fontsource/bricolage-grotesque/files/bricolage-grotesque-latin-800-normal.woff2", "title.woff2"],
+  ["@fontsource/geist/files/geist-latin-600-normal.woff2", "text.woff2"],
+]) {
+  await cp(`node_modules/${from}`, `dist/preview/${to}`);
+}
 for (const file of ["bergamot-translator-worker.js", "bergamot-translator-worker.wasm"]) {
   await cp(`node_modules/@browsermt/bergamot-translator/worker/${file}`, `dist/bergamot/${file}`);
 }
@@ -114,7 +126,7 @@ if (watch) {
   });
   const contexts = await Promise.all([
     esbuild.context({ ...client, plugins: [page, restart("client")] }),
-    esbuild.context({ ...server, plugins: [restart("server")] }),
+    esbuild.context({ ...server, plugins: [land, restart("server")] }),
   ]);
   await Promise.all(contexts.map((context) => context.watch()));
   for (const signal of ["SIGINT", "SIGTERM"]) {

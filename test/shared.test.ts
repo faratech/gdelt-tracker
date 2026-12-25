@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import { csvField, fileName, toCsv } from "../src/client/export.ts";
 import { newArticles } from "../src/client/loader.ts";
 import { toBins } from "../src/client/marks.ts";
-import { middleOf, middles, sunAt, toPlaces } from "../src/client/places.ts";
+import { middleOf, middles, sunAt, toPlaces } from "../src/shared/places.ts";
 import { look, passes, sameStory, type State } from "../src/client/state.ts";
 import { globeShapes } from "../scripts/land.ts";
 import { isPlaceless } from "../src/server/gdelt.ts";

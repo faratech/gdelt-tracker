@@ -1,3 +1,4 @@
+import { idOf } from "../shared/links.ts";
 import type { Story } from "../shared/stories.ts";
 import { isSection, SECTIONS } from "../shared/sections.ts";
 import { ageBand, formatAge, TIMESPANS } from "../shared/time.ts";
@@ -11,8 +12,7 @@ import { icon, type IconName } from "./icons.ts";
 import { StoryList } from "./list.ts";
 import { hasForeign } from "./loader.ts";
 import { age, siteName } from "./parts.ts";
-import { toPlaces } from "./places.ts";
-import { idOf } from "./prefs.ts";
+import { toPlaces } from "../shared/places.ts";
 import type { Saved, SavedSearches } from "./saved.ts";
 import { asked, candidates, countBy, everywhere, extent, headline, isSaved, look, passes, type Moment, type Rank, type Standing, type State, type Tab } from "./state.ts";
 import { StoryPage } from "./story.ts";
@@ -31,6 +31,7 @@ export const el = {
   side: byId("side", HTMLElement),
   title: byId("title", HTMLHeadingElement),
   notice: byId("notice", HTMLDivElement),
+  pictures: byId("pictures", HTMLInputElement),
   missing: byId("missing", HTMLParagraphElement),
   statusLine: byId("status-line", HTMLParagraphElement),
   status: byId("status", HTMLSpanElement),
@@ -129,6 +130,7 @@ export class PageView {
     document.title = `${reading && moment.focus ? `${headline(state, moment.focus.story.lead).title} | ` : place}GDELT tracker`;
     if (document.activeElement !== el.q) el.q.value = home ? "" : state.query.q;
     document.body.classList.toggle("globe-full", state.globe);
+    document.body.classList.toggle("no-pictures", !state.pictures);
     document.body.setAttribute("aria-busy", String(state.loading));
     el.progress.hidden = !state.loading && !state.adding;
     el.refresh.disabled = state.loading;
@@ -227,7 +229,7 @@ export class PageView {
     const label = known ? "Saved to your topics" : "Save to your topics";
     if (el.save.textContent !== label) el.save.replaceChildren(icon("star"), label);
     el.save.setAttribute("aria-pressed", String(known));
-    el.missing.hidden = state.wanted === null || state.loading || state.adding || state.data === null;
+    el.missing.hidden = state.wanted === null || state.loading || state.adding || state.paging || state.data === null;
   }
 
   private renderNotice(): void {
@@ -309,6 +311,7 @@ export class PageView {
     el.clear.hidden = !state.country && !state.language;
 
     el.hideRead.checked = state.hideRead;
+    el.pictures.checked = state.pictures;
     el.rank.hidden = isSaved(state);
   }
 

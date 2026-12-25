@@ -1,39 +1,13 @@
 // Pictures the page draws itself, where a story has no photo: a map of who is
 // reporting it, or for small rows a drawing of the subject.
 import shapes from "globe-shapes";
-import { findCountry } from "../shared/countries.ts";
-import { sectionsOf, type Section } from "../shared/sections.ts";
+import { groundOf, layoutOf, PALE, spotsOf, spread, YELLOW, type Layout, type Spot } from "../shared/map.ts";
 import type { Story } from "../shared/stories.ts";
 import { h, plural } from "./dom.ts";
 import { DRAWINGS } from "./drawings.ts";
-import { positionOf, RAD, toPlaces } from "./places.ts";
 import { drawingFor } from "./topics.ts";
 
 export type Size = "large" | "small" | "wide";
-
-/** One dark colour for each section, the same in both themes. */
-const GROUNDS: Record<Section | "none", string> = {
-  none: "#39406b",
-  world: "#2b3bb3",
-  politics: "#7a2e6e",
-  business: "#0f6b5c",
-  technology: "#0d6a86",
-  science: "#5b3bb0",
-  health: "#a82f55",
-  sport: "#ab4a0d",
-  culture: "#8a6206",
-};
-const PALE = "#ffffff";
-const YELLOW = "#ffd166";
-
-/** Enough reports to tell a story's section. */
-const ASKED = 40;
-
-function groundOf(story: Story): string {
-  const sections = sectionsOf(story.articles.slice(0, ASKED));
-  // Almost anything abroad counts as world, so another subject says more.
-  return GROUNDS[sections.find((s) => s !== "world") ?? sections[0] ?? "none"];
-}
 
 export function art(story: Story, size: Size): HTMLElement | null {
   const spots = spotsOf(story);
@@ -55,8 +29,21 @@ export function art(story: Story, size: Size): HTMLElement | null {
     canvas.setAttribute("role", "img");
     canvas.setAttribute("aria-label", `Map of the outlets reporting this, in ${plural(spots.length, "country", "countries")}. First seen in ${first?.name ?? ""}.`);
   }
-  maps.set(canvas, () => drawMap(canvas, spots, ground, size));
+  const draw = (now?: number): void => drawMap(canvas, spots, ground, size, now);
+  maps.set(canvas, draw);
   sized.observe(canvas);
+  if (spread(spots)) {
+    const start = (): void => play(canvas, draw);
+    frame.addEventListener("pointerenter", start);
+    const name = `${size} ${story.key}`;
+    if (size !== "small" && !played.has(name)) {
+      starts.set(canvas, () => {
+        played.add(name);
+        start();
+      });
+      seen.observe(canvas);
+    }
+  }
   frame.append(canvas);
   if (size !== "wide") return frame;
   return h("figure", { className: "map" }, frame, h("figcaption", null, "Where the outlets reporting this are, which may not be where it happened"));
@@ -65,104 +52,38 @@ export function art(story: Story, size: Size): HTMLElement | null {
 /** What to draw on each map once it has a size, and when that changes. */
 const maps = new WeakMap<Element, () => void>();
 const sized = new ResizeObserver((entries) => {
-  for (const { target } of entries) maps.get(target)?.();
+  for (const { target } of entries) if (!running.has(target)) maps.get(target)?.();
 });
 
-interface Spot {
-  name: string;
-  outlets: number;
-  lng: number;
-  lat: number;
-}
+/** Milliseconds for a line to arrive, and for the story to reach every country. */
+const LINE_MS = 650;
+const SPREAD_MS = 2600;
 
-/** The countries reporting a story: where it was first seen, then those with the most outlets. */
-export function spotsOf({ articles }: Story): Spot[] {
-  const { places } = toPlaces(articles);
-  const earliest = new Map<string, number>();
-  for (const { country, seenAt } of articles) {
-    const name = findCountry(country)?.name;
-    if (name && seenAt !== null) earliest.set(name, Math.min(seenAt, earliest.get(name) ?? Infinity));
-  }
-  const start = (name: string): number => earliest.get(name) ?? Infinity;
-  // GDELT rounds times to a quarter of an hour, so several can be first. The one with the most outlets is taken.
-  const first = places.reduce<(typeof places)[number] | undefined>((a, b) => (a && start(a.name) <= start(b.name) ? a : b), undefined);
-  return (first ? [first, ...places.filter((p) => p !== first)] : []).map(({ name, outlets }) => {
-    const [x, y, z] = positionOf(name);
-    return { name, outlets, lng: Math.atan2(x, z) / RAD, lat: Math.asin(y) / RAD };
-  });
-}
-
-/** Degrees from north to south that a map shows, at least and at most. */
-const NEAREST = 34;
-const FARTHEST = 100;
-/** The map closes in on the countries that together have this share of the outlets. Lines lead to the rest. */
-const SHARE = 0.75;
-const MAX_LINES = 18;
-/** Land beyond these is not drawn, or is empty. */
-const [SOUTH, NORTH] = [-57, 80];
-
-export interface Frame {
-  lng: number;
-  lat: number;
-  /** Degrees shown from top to bottom. */
-  tall: number;
-}
-
-const apart = (a: number, b: number): number => ((a - b + 540) % 360) - 180;
-
-/** The part of the world to show, for a picture this many times as wide as high. */
-export function frameOf(spots: Spot[], shape: number): Frame {
-  const all = spots.reduce((sum, s) => sum + s.outlets, 0);
-  const [first] = spots;
-  if (!first) return { lng: 0, lat: 20, tall: FARTHEST };
-  const near = [first];
-  let held = first.outlets;
-  for (const spot of spots.slice(1)) {
-    if (held >= all * SHARE) break;
-    near.push(spot);
-    held += spot.outlets;
-  }
-  const from = near.map((s) => apart(s.lng, first.lng));
-  const [west, east] = [Math.min(...from), Math.max(...from)];
-  const [south, north] = [Math.min(...near.map((s) => s.lat)), Math.max(...near.map((s) => s.lat))];
-  const lat = (south + north) / 2;
-  // Room around the outermost countries, which are more than a point.
-  const wide = ((east - west) * Math.cos(lat * RAD) * 1.35) / shape;
-  const wanted = Math.max(NEAREST, wide, (north - south) * 1.5);
-  const tall = Math.min(FARTHEST, wanted);
-  if (wanted > FARTHEST) {
-    // They do not all fit, so face where most of the outlets are, and keep the first country in sight.
-    const middle = (of: (s: Spot) => number): number => near.reduce((sum, s) => sum + of(s) * s.outlets, 0) / held;
-    const edge = (tall * shape) / 2 / Math.cos(20 * RAD) - 25;
-    const turn = Math.max(-edge, Math.min(edge, (middle((s) => apart(s.lng, first.lng)) + (west + east) / 2) / 2));
-    return { lng: first.lng + turn, lat: Math.max(SOUTH + tall / 2, Math.min(NORTH - tall / 2, middle((s) => s.lat))), tall };
-  }
-  return { lng: first.lng + (west + east) / 2, lat: Math.max(SOUTH + tall / 2, Math.min(NORTH - tall / 2, lat)), tall };
-}
-
-function drawMap(canvas: HTMLCanvasElement, spots: Spot[], ground: string, size: Size): void {
+/** @param now Milliseconds since the story set off. Without it, all is drawn. */
+function drawMap(canvas: HTMLCanvasElement, spots: Spot[], ground: string, size: Size, now = Infinity): void {
   const scale = Math.min(2, devicePixelRatio || 1);
   const [w, high] = [canvas.clientWidth, canvas.clientHeight];
   const g = canvas.getContext("2d");
-  const [first, ...others] = spots;
-  if (!g || !first || w === 0 || high === 0) return;
-  canvas.width = Math.round(w * scale);
-  canvas.height = Math.round(high * scale);
+  const [head, ...rest] = spots;
+  if (!g || !head || w === 0 || high === 0) return;
+  const [width, height] = [Math.round(w * scale), Math.round(high * scale)];
+  if (canvas.width !== width || canvas.height !== height) [canvas.width, canvas.height] = [width, height];
   g.setTransform(scale, 0, 0, scale, 0, 0);
   g.fillStyle = ground;
   g.fillRect(0, 0, w, high);
 
-  const { lng, lat, tall } = frameOf(spots, w / high);
-  const unit = high / tall;
-  const across = unit * Math.cos(lat * RAD);
-  const place = (x: number, y: number): [number, number] => [w / 2 + apart(x, lng) * across, high / 2 - (y - lat) * unit];
+  const small = size === "small";
+  const { unit, place, first, ends } = layoutOf([head, ...rest], w, high, small);
+  // Countries that were reached at the same time light up together.
+  const times = [...new Set(spots.map((s) => s.start))].sort((a, b) => a - b);
+  const leaves = (spot: Spot): number => (times.indexOf(spot.start) / Math.max(1, times.length - 1)) * SPREAD_MS;
+  const done = (spot: Spot): number => (spot.name === first.name ? 1 : Math.max(0, Math.min(1, (now - leaves(spot)) / LINE_MS)));
 
-  const reporting = new Set(spots.map((s) => s.name));
+  const lit = new Map(spots.map((s) => [s.name, done(s) === 1]));
   const dot = Math.max(0.55, unit * 0.4);
   for (const [name, , dots] of shapes.countries) {
-    const lit = reporting.has(name);
     g.fillStyle = name === first.name ? YELLOW : PALE;
-    g.globalAlpha = lit ? 0.92 : 0.2;
+    g.globalAlpha = lit.get(name) ? 0.92 : 0.2;
     g.beginPath();
     for (let i = 0; i < dots.length; i += 2) {
       const [x, y] = place((dots[i] ?? 0) / 10, (dots[i + 1] ?? 0) / 10);
@@ -174,24 +95,25 @@ function drawMap(canvas: HTMLCanvasElement, spots: Spot[], ground: string, size:
   }
   g.globalAlpha = 1;
 
-  const [fx, fy] = place(first.lng, first.lat);
-  const small = size === "small";
   const thick = small ? 1.5 : 2;
   g.lineCap = "round";
-  const ends = others.slice(0, MAX_LINES).map((spot) => ({ ...spot, at: place(spot.lng, spot.lat) }));
-  for (const { at: [x, y] } of ends) {
-    // Each line rises on its way, as a flight path does on a map.
-    const bend = Math.min(high * 0.45, Math.hypot(x - fx, y - fy) * 0.28);
+  for (const end of ends) {
+    const part = done(end);
+    if (part === 0) continue;
+    // The first part of a bent line is a bent line too.
+    const between = (a: number, b: number): number => a + (b - a) * part;
+    const bend = [between(first.x, end.bend[0]), between(first.y, end.bend[1])] as const;
+    const tip = [between(bend[0], between(end.bend[0], end.x)), between(bend[1], between(end.bend[1], end.y))] as const;
     for (const [color, width] of [[ground, thick + 2.5], [YELLOW, thick]] as const) {
       g.strokeStyle = color;
       g.lineWidth = width;
       g.beginPath();
-      g.moveTo(fx, fy);
-      g.quadraticCurveTo((fx + x) / 2, (fy + y) / 2 - bend, x, y);
+      g.moveTo(first.x, first.y);
+      g.quadraticCurveTo(...bend, ...tip);
       g.stroke();
     }
   }
-  const spotAt = (x: number, y: number, r: number, color: string): void => {
+  const spotAt = ({ x, y, r }: { x: number; y: number; r: number }, color: string): void => {
     g.fillStyle = color;
     g.strokeStyle = ground;
     g.lineWidth = small ? 1.5 : 2.5;
@@ -200,33 +122,65 @@ function drawMap(canvas: HTMLCanvasElement, spots: Spot[], ground: string, size:
     g.stroke();
     g.fill();
   };
-  const most = Math.max(...spots.map((s) => s.outlets));
-  const radius = (outlets: number): number => (small ? 2.5 : 4) + (small ? 2.5 : 6) * Math.sqrt(outlets / most);
-  for (const { at: [x, y], outlets } of ends) spotAt(x, y, radius(outlets), PALE);
-  const r = radius(first.outlets);
-  spotAt(fx, fy, r, YELLOW);
+  const reached = ends.filter((end) => done(end) === 1);
+  for (const end of reached) spotAt(end, PALE);
+  spotAt(first, YELLOW);
   g.strokeStyle = YELLOW;
   g.lineWidth = thick;
   g.beginPath();
-  g.arc(fx, fy, r + (small ? 3.5 : 6), 0, 7);
+  g.arc(first.x, first.y, first.r + (small ? 3.5 : 6), 0, 7);
   g.stroke();
-  if (!small) drawNames(g, [{ ...first, at: [fx, fy] }, ...ends], ground, w, high, radius);
+  if (!small) drawNames(g, [first, ...ends], new Set([first, ...reached]), ground, w, high);
 }
+
+const stillness = matchMedia("(prefers-reduced-motion: reduce)");
+/** Pictures that have played by themselves. A list is redrawn often, and must not start them again. */
+const played = new Set<string>();
+const running = new WeakSet<Element>();
+
+/** Show the story going from country to country. */
+function play(canvas: HTMLCanvasElement, draw: (now?: number) => void): void {
+  if (running.has(canvas) || stillness.matches) return;
+  running.add(canvas);
+  const from = performance.now();
+  const step = (): void => {
+    const now = performance.now() - from;
+    const over = now > SPREAD_MS + LINE_MS || !canvas.isConnected;
+    draw(over ? Infinity : now);
+    if (over) running.delete(canvas);
+    else requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+/** What to do when a picture is first seen. */
+const starts = new WeakMap<Element, () => void>();
+const seen = new IntersectionObserver(
+  (entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+      seen.unobserve(target);
+      starts.get(target)?.();
+    }
+  },
+  { threshold: 0.5 },
+);
 
 const NAMED = 5;
 
-/** Name the first country and the largest that have room. */
-function drawNames(g: CanvasRenderingContext2D, spots: (Spot & { at: [number, number] })[], ground: string, w: number, high: number, radius: (outlets: number) => number): void {
+/** Name the first country and the largest that have room. Those not reached yet keep their room. */
+function drawNames(g: CanvasRenderingContext2D, spots: Layout["first"][], reached: Set<Layout["first"]>, ground: string, w: number, high: number): void {
   g.font = `600 14px ${getComputedStyle(document.body).fontFamily}`;
   g.textBaseline = "middle";
   g.lineJoin = "round";
-  const taken = spots.map(({ at: [x, y], outlets }) => ({ x: x - radius(outlets), y: y - 8, right: x + radius(outlets), below: y + 8 }));
+  const taken = spots.map(({ x, y, r }) => ({ x: x - r, y: y - 8, right: x + r, below: y + 8 }));
   let named = 0;
-  for (const [i, { name, at: [x, y], outlets }] of spots.entries()) {
+  for (const [i, spot] of spots.entries()) {
     if (named >= NAMED) break;
+    const { name, x, y, r } = spot;
     const text = i === 0 ? `First seen: ${name}` : name;
     const wide = g.measureText(text).width;
-    const gap = radius(outlets) + (i === 0 ? 12 : 6);
+    const gap = r + (i === 0 ? 12 : 6);
     // To the right, or else to the left, below or above.
     const free = [[x + gap, y], [x - gap - wide, y], [x - wide / 2, y + gap + 9], [x - wide / 2, y - gap - 9]].find(([left = 0, middle = 0]) => {
       if (left < 8 || left + wide > w - 8 || middle < 14 || middle > high - 14) return false;
@@ -236,6 +190,7 @@ function drawNames(g: CanvasRenderingContext2D, spots: (Spot & { at: [number, nu
     const [left = 0, middle = 0] = free;
     taken.push({ x: left, y: middle - 10, right: left + wide, below: middle + 10 });
     named++;
+    if (!reached.has(spot)) continue;
     g.strokeStyle = ground;
     g.lineWidth = 5;
     g.strokeText(text, left, middle);

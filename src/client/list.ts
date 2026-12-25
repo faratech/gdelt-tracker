@@ -1,10 +1,10 @@
+import { idOf } from "../shared/links.ts";
 import { sought } from "../shared/query.ts";
 import type { Article } from "../shared/types.ts";
-import { bestAccount } from "./accounts.ts";
+import { bestAccount } from "../shared/accounts.ts";
 import { addressOf } from "./address.ts";
 import { h, plural } from "./dom.ts";
 import { age, marked, namesOf, Pages, picture, starButton } from "./parts.ts";
-import { idOf } from "./prefs.ts";
 import { headline, isForeign, sameStory, summaryOf, type Moment, type Standing, type State } from "./state.ts";
 
 export interface ListEvents {
@@ -111,7 +111,7 @@ export class StoryList {
     const { story, seen, outlets, countries, gained } = standing;
     const { prefers } = this.events;
     const { title, translated } = headline(state, story.lead);
-    const link = h("a", { className: "story-link", href: addressOf(state, { story: idOf(story.key) }), dir: "auto" }, ...marked(title, words));
+    const link = h("a", { className: "story-link", href: addressOf(state, { story: idOf(story.key), title: story.lead.title }), dir: "auto" }, ...marked(title, words));
     link.dataset.go = "";
 
     const account = bestAccount(story, prefers);

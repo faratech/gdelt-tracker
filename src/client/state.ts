@@ -2,7 +2,7 @@ import { findCountry } from "../shared/countries.ts";
 import type { SearchQuery } from "../shared/query.ts";
 import type { Section } from "../shared/sections.ts";
 import { reach, type Story } from "../shared/stories.ts";
-import { HOUR, TIMESPANS } from "../shared/time.ts";
+import { DAY, HOUR, TIMESPANS } from "../shared/time.ts";
 import type { Article, NewsResponse } from "../shared/types.ts";
 import type { Failure } from "./api.ts";
 import type { ReadStories } from "./prefs.ts";
@@ -26,6 +26,10 @@ export interface State {
   data: NewsResponse | null;
   /** Everything loaded, grouped. Filters are applied to this. */
   stories: Story[];
+  /** The story whose page is open. It can be older than the list, and has every report since it began. */
+  page: Story | null;
+  /** That page is being fetched. */
+  paging: boolean;
   /** Stories kept in this browser, as they were when last seen. */
   kept: Story[];
   /** How far back the home page goes. */
@@ -57,6 +61,8 @@ export interface State {
   read: ReadStories;
   /** Leave stories that were read out of the list, until they gain reports. */
   hideRead: boolean;
+  /** Show photos, maps and drawings. */
+  pictures: boolean;
   /** Headlines in English, by article address. */
   translations: Map<string, string>;
   translating: boolean;
@@ -99,6 +105,12 @@ const LATELY = 1 / 6;
 
 export function period(state: State): Period {
   const to = state.data?.fetchedAt ?? Date.now();
+  if (state.page && state.view === "home" && !isSaved(state)) {
+    // Its own time, which may be long ago.
+    const times = state.page.articles.flatMap((a) => a.seenAt ?? []);
+    const end = Math.max(...times) < to - DAY ? Math.max(...times) + HOUR : to;
+    return { from: Math.min(end - state.hours * HOUR, ...times), to: end };
+  }
   if (isSaved(state) && state.kept.length > 0) {
     // A saved story can be older than anything else on the page.
     const times = state.kept.flatMap((s) => s.articles.flatMap((a) => a.seenAt ?? []));
@@ -133,7 +145,12 @@ export function sameStory(stories: Story[], story: Story): Story | undefined {
 export const isSaved = (state: State): boolean => state.view === "home" && state.tab === "saved";
 
 /** The stories to choose from, before any filter. */
-export const candidates = (state: State): Story[] => (isSaved(state) ? keptStories(state) : state.stories);
+export const candidates = (state: State): Story[] => (isSaved(state) ? keptStories(state) : state.page ? withPage(state.stories, state.page) : state.stories);
+
+function withPage(stories: Story[], page: Story): Story[] {
+  const listed = sameStory(stories, page);
+  return listed ? stories.map((s) => (s === listed ? page : s)) : [...stories, page];
+}
 
 function stand(story: Story, pass: (a: Article) => boolean, lately: number, read: ReadStories): Standing {
   const seen = story.articles.filter(pass);
