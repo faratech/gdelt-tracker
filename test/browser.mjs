@@ -640,7 +640,7 @@ const checks = [
     assert.equal(await page.locator("#about-text").isVisible(), false);
   }],
 
-  ["without photos, the page draws maps and subjects", {}, async (page) => {
+  ["without photos, the page draws subjects, and a map only for a story around the world", {}, async (page) => {
     const outside = [];
     page.on("request", (r) => {
       if (new URL(r.url()).origin !== publicBase && r.url().startsWith("http")) outside.push(r.url());
@@ -648,10 +648,19 @@ const checks = [
     await page.goto(`${publicBase}/?q=earthquake&timespan=7d`);
     await cards(page).first().waitFor();
     assert.equal(await page.locator(".picture img").count(), 0);
-    assert.ok((await page.locator(".picture").count()) >= 3);
+    assert.ok((await page.locator(".picture.drawing").count()) >= 3);
+    await openStory(page);
+    assert.equal(await page.locator(".map").count(), 0, "most stories have no map");
+    // One that was taken up around the world.
+    const countries = ["Peru", "Chile", "France", "Japan", "India", "Kenya", "Canada", "Ghana"];
+    const articles = countries.map((country, i) => ({ url: `https://o${i}.test/a`, domain: `o${i}.test`, title: "Pact signed by leaders", summary: "", seenAt: Date.now() - (i + 1) * HOUR, image: null, language: "English", country, relevance: 0 }));
+    await page.route("**/api/top", (route) => route.fulfill({ json: { hours: 12, fetchedAt: Date.now(), sample: false, stories: [articles] } }));
+    await page.goto(publicBase);
+    await cards(page).first().waitFor();
+    assert.equal(await page.locator(".map").count(), 0, "and lists have none");
     await openStory(page);
     const map = page.locator("#story .map canvas");
-    assert.match(await map.getAttribute("aria-label"), /^Map of the outlets reporting this, in \d+ countr.+First seen in \w/);
+    assert.match(await map.getAttribute("aria-label"), /^Map of the outlets reporting this, in 8 countries. First seen in Ghana/);
     const colors = await map.evaluate((canvas) => {
       const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
       const found = new Set();
@@ -697,7 +706,7 @@ const checks = [
   }],
 
   ["pictures can be turned off", {}, async (page) => {
-    await page.goto(`${publicBase}/`);
+    await page.goto(`${publicBase}/?q=earthquake&timespan=7d`);
     await cards(page).first().waitFor();
     assert.ok((await page.locator(".picture:visible").count()) > 0);
     await page.uncheck("#pictures");

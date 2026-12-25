@@ -40,8 +40,8 @@ GDELT_FIXTURE=1 npm start
 - **Colour** is the age of the newest report: under 1 hour, under 6 hours, or older.
 - **New articles** are looked for every 2 minutes while the page is open. A button offers them, and nothing moves until you press it.
 - **Headlines are shown in English**, translated on the server, and so are the summaries of a story you open. Untick the box to see them all as written, or use **See original** for one. **Read in English** opens the whole article in Google Translate.
-- **Pictures:** where a story has no photo, or photos are turned off, the page draws one: a map of the outlets reporting it, or for smaller stories a drawing of the subject, if one of 46 fits. Stories about deaths or violence only get maps. If a story went to at least 4 countries over an hour or more, its map shows it spreading, once, and again when you point at it. **Pictures** above the list turns them all off or on.
-- **Links to stories last.** Each story from the home page or a section has a page of its own, with every report since it began. Shared links show its headline and a map. Results of a search have no such page, so links to them stop working once the articles are older than the search.
+- **Pictures:** where a story has no photo, or photos are turned off, the list shows a drawing of the subject if one of 46 fits, and otherwise only text. Stories about deaths or violence get no drawing. An open story has a map only if it was taken up around the world: in at least 8 countries, with no more than half of the outlets in any one. The map shows it spreading, once, and again when you point at it. **Pictures** above the list turns them all off or on.
+- **Links to stories last.** Each story from the home page or a section has a page of its own, with every report since it began. Shared links show its headline, and the map if it has one. Results of a search have no such page, so links to them stop working once the articles are older than the search.
 - **Share or export** copies a link to the view, or downloads the articles shown as CSV or JSON.
 - **Keys:** `/` searches, `J` and `K` move between stories, and `Esc` goes back.
 

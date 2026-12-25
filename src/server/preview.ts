@@ -1,7 +1,7 @@
-// The picture that goes with a shared link: a map of who reports the story,
-// with its headline.
+// The picture that goes with a shared link: the headline, and a map if the
+// story was taken up around the world.
 import { Worker } from "node:worker_threads";
-import { layoutOf, groundOf, PALE, spotsOf, YELLOW } from "../shared/map.ts";
+import { layoutOf, groundOf, PALE, spotsOf, spread, YELLOW } from "../shared/map.ts";
 import { toStory } from "../shared/stories.ts";
 import { MINUTE } from "../shared/time.ts";
 import type { Article } from "../shared/types.ts";
@@ -15,8 +15,8 @@ const TITLE = 54;
 /** What the font file calls itself. */
 const TITLE_FONT = "Bricolage Grotesque 96pt ExtraBold";
 /** How many letters fit in a line, on average, and at most how many lines. */
-const LETTERS = 40;
-const LINES = 3;
+const LETTERS = 34;
+const LINES = 4;
 
 /** Break a headline into lines, ending it early if it is very long. */
 export function linesOf(title: string): string[] {
@@ -35,12 +35,15 @@ export function previewOf(articles: Article[], shapes: Globe): string {
   const ground = groundOf(story);
   const lines = linesOf(story.lead.title);
   const below = 130 + lines.length * TITLE * 1.12;
-  const high = HIGH - below;
+  const spots = spotsOf(story);
+  const mapped = spread(spots);
+  // Without a map, the headline stands in the middle.
+  const high = mapped ? HIGH - below : (HIGH - below) / 2;
   const round = (n: number): string => n.toFixed(1);
   const map: string[] = [];
-  const [head, ...rest] = spotsOf(story);
-  if (head) {
-    const { unit, place, first, ends } = layoutOf([head, ...rest], WIDE, high, false);
+  const [head, ...rest] = spots;
+  if (mapped && head) {
+    const { unit, place, first, ends } = layoutOf([head, ...rest], WIDE, high);
     const lit = new Set([head, ...rest].map((s) => s.name));
     const r = Math.max(1, unit * 0.4);
     for (const [name, , dots] of shapes.countries) {
@@ -62,7 +65,7 @@ export function previewOf(articles: Article[], shapes: Globe): string {
   const { outlets, countries } = story;
   const extent = `Reported by ${outlets} ${outlets === 1 ? "outlet" : "outlets"}${countries > 1 ? ` in ${countries} countries` : ""}`;
   const text = lines.map((line, i) => `<text x="${MARGIN}" y="${round(high + 62 + i * TITLE * 1.12)}" font-family="${TITLE_FONT}" font-weight="800" font-size="${TITLE}" fill="${PALE}">${escaped(line)}</text>`);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDE}" height="${HIGH}"><rect width="${WIDE}" height="${HIGH}" fill="${ground}"/><svg width="${WIDE}" height="${round(high)}">${map.join("")}</svg><rect y="${round(high)}" width="${WIDE}" height="${round(below)}" fill="#12143a"/>${text.join("")}<g font-family="Geist" font-weight="600" font-size="26"><text x="${MARGIN}" y="${HIGH - 40}" fill="${YELLOW}">${extent}</text><text x="${WIDE - MARGIN}" y="${HIGH - 40}" text-anchor="end" fill="${PALE}">GDELT tracker</text></g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDE}" height="${HIGH}"><rect width="${WIDE}" height="${HIGH}" fill="${ground}"/>${mapped ? `<svg width="${WIDE}" height="${round(high)}">${map.join("")}</svg><rect y="${round(high)}" width="${WIDE}" height="${round(below)}" fill="#12143a"/>` : ""}${text.join("")}<g font-family="Geist" font-weight="600" font-size="26"><text x="${MARGIN}" y="${HIGH - 40}" fill="${YELLOW}">${extent}</text><text x="${WIDE - MARGIN}" y="${HIGH - 40}" text-anchor="end" fill="${PALE}">GDELT tracker</text></g></svg>`;
 }
 
 const IDLE_MS = 5 * MINUTE;

@@ -47,7 +47,7 @@ export function storyPage(html: string, page: { path: string; id: string; articl
     meta("og:image", escaped(`${origin}/preview/${id}.png`)),
     meta("og:image:width", "1200"),
     meta("og:image:height", "630"),
-    meta("og:image:alt", `Map of the ${extent} reporting: ${title}`),
+    meta("og:image:alt", `${title}. Reported by ${extent}.`),
     meta("twitter:card", "summary_large_image"),
   ];
 

@@ -104,25 +104,28 @@ describe("a story's page", () => {
 describe("maps", () => {
   const over = (countries: string[], hours: number) => spotsOf(toStory(countries.map((country, i) => report(`o${i}`, hours * (1 - i / countries.length), { country }))));
 
-  it("move only for stories that went from country to country", () => {
-    assert.ok(spread(over(["Peru", "Chile", "France", "Japan"], 8)));
-    assert.ok(!spread(over(["Peru", "Chile"], 8)));
-    assert.ok(!spread(over(["Peru", "Chile", "France", "Japan"], 0.5)));
+  it("are only for stories taken up around the world", () => {
+    const many = ["Peru", "Chile", "France", "Japan", "India", "Kenya", "Canada", "Ghana"];
+    assert.ok(spread(over(many, 8)));
+    assert.ok(!spread(over(many.slice(0, 5), 8)));
+    assert.ok(!spread(over(many, 0.5)));
+    assert.ok(!spread(over([...many, ...Array<string>(10).fill("United States")], 8)), "mostly one country");
   });
 
   it("begin where the story was first seen", () => {
     const [head, ...rest] = over(["Peru", "Chile", "France"], 8);
     assert.ok(head);
-    const { first, ends } = layoutOf([head, ...rest], 600, 300, false);
+    const { first, ends } = layoutOf([head, ...rest], 600, 300);
     assert.equal(first.name, "Peru");
     assert.equal(ends.length, 2);
   });
 
-  it("go into the picture of a link, with the headline as text", () => {
+  it("go into the picture of a link only for such stories, with the headline as text", () => {
     const svg = previewOf([report("a", 1, { title: "Fish & chips <now>" })], { countries: [["Peru", [-750, -100], [-750, -100]]], coasts: [], borders: [] });
     assert.match(svg, /Fish &#38; chips &#60;now&#62;/);
     assert.match(svg, /Reported by 1 outlet</);
-    assert.equal(linesOf("word ".repeat(60).trim()).length, 3);
+    assert.ok(!svg.includes("<circle"));
+    assert.equal(linesOf("word ".repeat(60).trim()).length, 4);
     assert.ok(linesOf("word ".repeat(60).trim()).at(-1)?.endsWith("…"));
   });
 });

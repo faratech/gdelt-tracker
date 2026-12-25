@@ -1,5 +1,4 @@
-// Pictures the page draws itself, where a story has no photo: a map of who is
-// reporting it, or for small rows a drawing of the subject.
+// Pictures the page draws itself, where a story has no photo.
 import shapes from "globe-shapes";
 import { groundOf, layoutOf, PALE, spotsOf, spread, YELLOW, type Layout, type Spot } from "../shared/map.ts";
 import type { Story } from "../shared/stories.ts";
@@ -9,43 +8,42 @@ import { drawingFor } from "./topics.ts";
 
 export type Size = "large" | "small" | "wide";
 
+/** A drawing of the subject for a list, or for an open story a map, if it went around the world. Most stories get neither. */
 export function art(story: Story, size: Size): HTMLElement | null {
+  return size === "wide" ? mapOf(story) : drawingOf(story, size);
+}
+
+function drawingOf(story: Story, size: Size): HTMLElement | null {
+  const drawing = drawingFor(story.articles, story.lead);
+  if (!drawing) return null;
+  const frame = h("div", { className: `picture ${size} drawing` });
+  frame.style.setProperty("--ground", groundOf(story));
+  // The markup is our own, from drawings.ts, never from an article.
+  frame.innerHTML = `<svg viewBox="0 -4 120 88" aria-hidden="true">${DRAWINGS[drawing]}</svg>`;
+  return frame;
+}
+
+function mapOf(story: Story): HTMLElement | null {
   const spots = spotsOf(story);
-  const drawing = size === "small" ? drawingFor(story.articles, story.lead) : null;
-  // A map of one country says little beside a headline.
-  if (!drawing && spots.length < (size === "small" ? 2 : 1)) return null;
-  const frame = h("div", { className: `picture ${size} ${drawing ? "drawing" : "map"}` });
+  if (!spread(spots)) return null;
   const ground = groundOf(story);
-  frame.style.setProperty("--ground", ground);
-  if (drawing) {
-    // The markup is our own, from drawings.ts, never from an article.
-    frame.innerHTML = `<svg viewBox="0 -4 120 88" aria-hidden="true">${DRAWINGS[drawing]}</svg>`;
-    return frame;
-  }
   const canvas = h("canvas", null);
-  const [first] = spots;
-  if (size === "small") canvas.setAttribute("aria-hidden", "true");
-  else {
-    canvas.setAttribute("role", "img");
-    canvas.setAttribute("aria-label", `Map of the outlets reporting this, in ${plural(spots.length, "country", "countries")}. First seen in ${first?.name ?? ""}.`);
-  }
-  const draw = (now?: number): void => drawMap(canvas, spots, ground, size, now);
+  canvas.setAttribute("role", "img");
+  canvas.setAttribute("aria-label", `Map of the outlets reporting this, in ${plural(spots.length, "country", "countries")}. First seen in ${spots[0]?.name ?? ""}.`);
+  const frame = h("div", { className: "picture wide map" }, canvas);
+  frame.style.setProperty("--ground", ground);
+  const draw = (now?: number): void => drawMap(canvas, spots, ground, now);
   maps.set(canvas, draw);
   sized.observe(canvas);
-  if (spread(spots)) {
-    const start = (): void => play(canvas, draw);
-    frame.addEventListener("pointerenter", start);
-    const name = `${size} ${story.key}`;
-    if (size !== "small" && !played.has(name)) {
-      starts.set(canvas, () => {
-        played.add(name);
-        start();
-      });
-      seen.observe(canvas);
-    }
+  const start = (): void => play(canvas, draw);
+  frame.addEventListener("pointerenter", start);
+  if (!played.has(story.key)) {
+    starts.set(canvas, () => {
+      played.add(story.key);
+      start();
+    });
+    seen.observe(canvas);
   }
-  frame.append(canvas);
-  if (size !== "wide") return frame;
   return h("figure", { className: "map" }, frame, h("figcaption", null, "Where the outlets reporting this are, which may not be where it happened"));
 }
 
@@ -60,7 +58,7 @@ const LINE_MS = 650;
 const SPREAD_MS = 2600;
 
 /** @param now Milliseconds since the story set off. Without it, all is drawn. */
-function drawMap(canvas: HTMLCanvasElement, spots: Spot[], ground: string, size: Size, now = Infinity): void {
+function drawMap(canvas: HTMLCanvasElement, spots: Spot[], ground: string, now = Infinity): void {
   const scale = Math.min(2, devicePixelRatio || 1);
   const [w, high] = [canvas.clientWidth, canvas.clientHeight];
   const g = canvas.getContext("2d");
@@ -72,8 +70,7 @@ function drawMap(canvas: HTMLCanvasElement, spots: Spot[], ground: string, size:
   g.fillStyle = ground;
   g.fillRect(0, 0, w, high);
 
-  const small = size === "small";
-  const { unit, place, first, ends } = layoutOf([head, ...rest], w, high, small);
+  const { unit, place, first, ends } = layoutOf([head, ...rest], w, high);
   // Countries that were reached at the same time light up together.
   const times = [...new Set(spots.map((s) => s.start))].sort((a, b) => a - b);
   const leaves = (spot: Spot): number => (times.indexOf(spot.start) / Math.max(1, times.length - 1)) * SPREAD_MS;
@@ -95,7 +92,6 @@ function drawMap(canvas: HTMLCanvasElement, spots: Spot[], ground: string, size:
   }
   g.globalAlpha = 1;
 
-  const thick = small ? 1.5 : 2;
   g.lineCap = "round";
   for (const end of ends) {
     const part = done(end);
@@ -104,7 +100,7 @@ function drawMap(canvas: HTMLCanvasElement, spots: Spot[], ground: string, size:
     const between = (a: number, b: number): number => a + (b - a) * part;
     const bend = [between(first.x, end.bend[0]), between(first.y, end.bend[1])] as const;
     const tip = [between(bend[0], between(end.bend[0], end.x)), between(bend[1], between(end.bend[1], end.y))] as const;
-    for (const [color, width] of [[ground, thick + 2.5], [YELLOW, thick]] as const) {
+    for (const [color, width] of [[ground, 4.5], [YELLOW, 2]] as const) {
       g.strokeStyle = color;
       g.lineWidth = width;
       g.beginPath();
@@ -116,7 +112,7 @@ function drawMap(canvas: HTMLCanvasElement, spots: Spot[], ground: string, size:
   const spotAt = ({ x, y, r }: { x: number; y: number; r: number }, color: string): void => {
     g.fillStyle = color;
     g.strokeStyle = ground;
-    g.lineWidth = small ? 1.5 : 2.5;
+    g.lineWidth = 2.5;
     g.beginPath();
     g.arc(x, y, r, 0, 7);
     g.stroke();
@@ -126,15 +122,15 @@ function drawMap(canvas: HTMLCanvasElement, spots: Spot[], ground: string, size:
   for (const end of reached) spotAt(end, PALE);
   spotAt(first, YELLOW);
   g.strokeStyle = YELLOW;
-  g.lineWidth = thick;
+  g.lineWidth = 2;
   g.beginPath();
-  g.arc(first.x, first.y, first.r + (small ? 3.5 : 6), 0, 7);
+  g.arc(first.x, first.y, first.r + 6, 0, 7);
   g.stroke();
-  if (!small) drawNames(g, [first, ...ends], new Set([first, ...reached]), ground, w, high);
+  drawNames(g, [first, ...ends], new Set([first, ...reached]), ground, w, high);
 }
 
 const stillness = matchMedia("(prefers-reduced-motion: reduce)");
-/** Pictures that have played by themselves. A list is redrawn often, and must not start them again. */
+/** Pictures that have played by themselves, by story. Opening it again does not start them. */
 const played = new Set<string>();
 const running = new WeakSet<Element>();
 

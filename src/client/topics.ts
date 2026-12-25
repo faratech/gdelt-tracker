@@ -51,7 +51,7 @@ const SUBJECTS: [Drawing, RegExp][] = [
   ["car", /\b(cars?|electric vehicles?|evs?|tesla|toyota|automakers?|byd|ford|traffic)\b/i],
 ];
 
-/** Where people were hurt, a drawing would look flippant. Such a story gets a map. */
+/** Where people were hurt, a drawing would look flippant. Such a story gets none. */
 const GRAVE = /\b(dead|dies?|died|deaths?|deadly|kill(s|ed|ing|er)?|murder\w*|fatal\w*|shooting|shot|stabb\w+|attack(s|ed)?|bomb\w*|missiles?|airstrikes?|strikes? (on|hit|kill)|war|troops|terror\w*|rape\w*|sexual\w*|abuse\w*|assault\w*|suicide|victims?|injur\w+|wounded|hostages?|genocide|massacre|crash(es|ed)?|funeral|mourn\w*|cancer|missing|kidnap\w*|refugees?|famine)\b/i;
 
 /** A drawing must suit this share of the headlines. */

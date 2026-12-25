@@ -125,7 +125,7 @@ export interface Layout {
 }
 
 /** Where everything goes on a picture of this size. */
-export function layoutOf(spots: [Spot, ...Spot[]], wide: number, high: number, small: boolean): Layout {
+export function layoutOf(spots: [Spot, ...Spot[]], wide: number, high: number): Layout {
   const { lng, lat, tall } = frameOf(spots, wide / high);
   const unit = high / tall;
   const across = unit * Math.cos(lat * RAD);
@@ -133,7 +133,7 @@ export function layoutOf(spots: [Spot, ...Spot[]], wide: number, high: number, s
   const most = Math.max(...spots.map((s) => s.outlets));
   const at = (spot: Spot): Layout["first"] => {
     const [x, y] = place(spot.lng, spot.lat);
-    return { ...spot, x, y, r: (small ? 2.5 : 4) + (small ? 2.5 : 6) * Math.sqrt(spot.outlets / most) };
+    return { ...spot, x, y, r: 4 + 6 * Math.sqrt(spot.outlets / most) };
   };
   const [first, ...others] = [at(spots[0]), ...spots.slice(1, MAX_LINES + 1).map(at)] as const;
   const ends = others.map((end): End => {
@@ -144,11 +144,13 @@ export function layoutOf(spots: [Spot, ...Spot[]], wide: number, high: number, s
   return { unit, place, first, ends };
 }
 
-/** Fewer countries, or all within an hour, is not a story spreading. */
-const SPREAD = { countries: 4, times: 3, ms: HOUR };
+/** Most stories stay in one country and are picked up by a few outlets elsewhere. A map of that says nothing. */
+const SPREAD = { countries: 8, times: 3, ms: HOUR, share: 0.5 };
 
-/** Whether a story went from country to country, so that showing it do so tells something. */
+/** Whether a story was taken up around the world, with no country having most of the outlets. */
 export function spread(spots: Spot[]): boolean {
   const times = spots.map((s) => s.start).filter(Number.isFinite);
+  const all = spots.reduce((sum, s) => sum + s.outlets, 0);
+  if (Math.max(...spots.map((s) => s.outlets)) > all * SPREAD.share) return false;
   return spots.length >= SPREAD.countries && new Set(times).size >= SPREAD.times && Math.max(...times) - Math.min(...times) >= SPREAD.ms;
 }
