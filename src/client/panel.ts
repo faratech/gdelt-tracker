@@ -3,7 +3,7 @@ import type { Article } from "../shared/types.ts";
 import { formatMoment } from "./dock.ts";
 import { h, plural } from "./dom.ts";
 import { icon } from "./icons.ts";
-import { toPlaces } from "./places.ts";
+import { toPlaces, type Place } from "./places.ts";
 import { countBy, headline, isForeign, outlets, type Moment, type PanelTab, type Standing, type State } from "./state.ts";
 
 export interface PanelEvents {
@@ -117,7 +117,7 @@ export class Panel {
     } else {
       // Every country stays listed, so that another can be picked.
       const { places, unplaced } = toPlaces(focus ? everywhere(focus, state) : articles);
-      const most = places[0]?.count ?? 1;
+      const most = places[0]?.outlets ?? 1;
       this.show(places.length, (i) => this.place(places[i] as (typeof places)[number], most, state, now), drawn);
       if (unplaced > 0) this.body.append(h("p", { className: "quiet-note" }, `${plural(unplaced, "report")} with no known country`));
     }
@@ -188,10 +188,11 @@ export class Panel {
     return h("li", { className: "row" }, link, meta);
   }
 
-  private place({ name, count, newest }: { name: string; count: number; newest: number }, most: number, state: State, now: number): HTMLElement {
+  private place({ name, outlets, reports, newest }: Place, most: number, state: State, now: number): HTMLElement {
     const fill = h("span", { className: `fill age-${ageBand(newest, now)}` });
-    fill.style.width = `${(100 * count) / most}%`;
-    const button = h("button", { type: "button", className: "place" }, h("span", { className: "place-name" }, name), h("span", null, fill), h("b", null, count.toLocaleString()));
+    fill.style.width = `${(100 * outlets) / most}%`;
+    const button = h("button", { type: "button", className: "place" }, h("span", { className: "place-name" }, name), h("span", null, fill), h("b", null, outlets.toLocaleString()));
+    button.title = `${plural(outlets, "outlet")}, ${plural(reports, "report")}`;
     button.setAttribute("aria-pressed", String(state.country === name));
     button.addEventListener("click", () => this.events.country(name));
     return h("li", null, button);

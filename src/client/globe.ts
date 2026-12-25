@@ -255,13 +255,13 @@ export class Globe {
   private drawBeams(g: CanvasRenderingContext2D, time: number, cx: number, cy: number, r: number, w: number): void {
     const { paint } = this;
     const { places, now, country, playing } = this.view;
-    const most = Math.max(1, ...places.map((p) => p.count));
+    const most = Math.max(1, ...places.map((p) => p.outlets));
     const width = Math.max(4, Math.min(9, r * 0.02));
     const beams = places
       .map((p) => {
         const [x, y, z] = this.turn(positionOf(p.name));
         const [bx, by] = [cx + x * r, cy - y * r];
-        return { ...p, z, x: bx, y: by, top: by - r * (0.03 + 0.42 * (p.count / most)) };
+        return { ...p, z, x: bx, y: by, top: by - r * (0.03 + 0.42 * (p.outlets / most)) };
       })
       .filter((p) => p.z > 0.04)
       .sort((a, b) => a.z - b.z);
@@ -306,9 +306,9 @@ export class Globe {
     g.font = `600 14px ${getComputedStyle(document.body).fontFamily}`;
     g.textBaseline = "middle";
     g.lineJoin = "round";
-    for (const p of beams.filter((b) => b.z > 0.25).sort((a, b) => b.count - a.count)) {
+    for (const p of beams.filter((b) => b.z > 0.25).sort((a, b) => b.outlets - a.outlets)) {
       if (taken.length >= (w <= NARROW ? 3 : 6)) break;
-      const text = `${p.name}  ${p.count.toLocaleString()}`;
+      const text = `${p.name}  ${p.outlets.toLocaleString()}`;
       const wide = g.measureText(text).width;
       const [x, y] = [p.x + 12, p.top];
       const hit = taken.some((t) => x < t.x + t.wide + 8 && x + wide + 8 > t.x && Math.abs(y - t.y) < 22);
@@ -407,7 +407,7 @@ export class Globe {
     const place = this.view.places.find((p) => p.name === name);
     this.tip.replaceChildren(
       h("strong", null, name),
-      place ? `${plural(place.count, "report")}, latest at ${this.view.when(place.newest)}` : "No reports",
+      place ? `${plural(place.outlets, "outlet")}, ${plural(place.reports, "report")}, latest at ${this.view.when(place.newest)}` : "No reports",
     );
     const box = this.canvas.getBoundingClientRect();
     const x = Math.min(event.clientX - box.left + 16, box.width - this.tip.offsetWidth - 8);
@@ -417,6 +417,6 @@ export class Globe {
 
 function describe(places: Place[]): string {
   if (places.length === 0) return "Globe, with no reports";
-  const top = places.slice(0, 5).map((p) => `${p.name} ${p.count}`);
-  return `Globe showing reports from ${plural(places.length, "country", "countries")}: ${top.join(", ")}${places.length > 5 ? " and others" : ""}`;
+  const top = places.slice(0, 5).map((p) => `${p.name} ${p.outlets}`);
+  return `Globe showing outlets from ${plural(places.length, "country", "countries")}: ${top.join(", ")}${places.length > 5 ? " and others" : ""}`;
 }

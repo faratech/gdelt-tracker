@@ -4,7 +4,8 @@ import type { Article } from "../shared/types.ts";
 
 export interface Place {
   name: string;
-  count: number;
+  outlets: number;
+  reports: number;
   /** When its newest report was seen. */
   newest: number;
 }
@@ -31,22 +32,29 @@ export function sunAt(time: number): { lng: number; lat: number } {
   return { lng: 180 - hours * 15, lat: -23.44 * Math.cos(((day + 10) / 365) * 2 * Math.PI) };
 }
 
-/** Group reports by the countries that can be drawn, largest first. */
+/**
+ * Group reports by the countries that can be drawn, those with the most outlets
+ * first. A single site can post hundreds of times, which is not wide coverage.
+ */
 export function toPlaces(articles: Article[]): { places: Place[]; unplaced: number } {
   const places = new Map<string, Place>();
+  const known = new Set<string>();
   let unplaced = 0;
-  for (const { country, seenAt } of articles) {
+  for (const { country, domain, seenAt } of articles) {
     const name = findCountry(country)?.name;
     if (!name) {
       unplaced++;
       continue;
     }
-    const place = places.get(name) ?? { name, count: 0, newest: 0 };
-    place.count++;
+    const place = places.get(name) ?? { name, outlets: 0, reports: 0, newest: 0 };
+    place.reports++;
+    const outlet = `${name} ${domain}`;
+    if (!known.has(outlet)) place.outlets++;
+    known.add(outlet);
     place.newest = Math.max(place.newest, seenAt ?? 0);
     places.set(name, place);
   }
-  return { places: [...places.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)), unplaced };
+  return { places: [...places.values()].sort((a, b) => b.outlets - a.outlets || b.reports - a.reports || a.name.localeCompare(b.name)), unplaced };
 }
 
 export function positionOf(name: string): Vector {
@@ -59,11 +67,11 @@ export function positionOf(name: string): Vector {
 /** The middle of some places, as the point to face. */
 export function middleOf(places: Place[]): { lng: number; lat: number } | null {
   const sum = [0, 0, 0] as [number, number, number];
-  for (const { name, count } of places) {
+  for (const { name, outlets } of places) {
     const [x, y, z] = positionOf(name);
-    sum[0] += x * count;
-    sum[1] += y * count;
-    sum[2] += z * count;
+    sum[0] += x * outlets;
+    sum[1] += y * outlets;
+    sum[2] += z * outlets;
   }
   const [x, y, z] = sum;
   if (Math.hypot(x, y, z) < 1e-6) return null;

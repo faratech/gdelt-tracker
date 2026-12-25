@@ -166,9 +166,10 @@ export class PageView {
     el.timespan.value = state.query.timespan;
 
     const everything = candidates(state).flatMap((s) => s.articles);
-    const names = (field: "country" | "language"): [string, number][] => countBy(everything.filter(passes(state, field)), field);
-    options(el.country, "Everywhere", names("country"), state.country);
-    options(el.language, "Any language", names("language"), state.language);
+    // Outlets, as on the globe.
+    const { places } = toPlaces(everything.filter(passes(state, "country")));
+    options(el.country, "Everywhere", places.map((p) => [p.name, p.outlets]), state.country);
+    options(el.language, "Any language", countBy(everything.filter(passes(state, "language")), "language"), state.language);
     el.language.hidden = !state.language && el.language.options.length < 3;
     el.englishRow.hidden = !state.data?.translates || !hasForeign(state.data.articles);
     el.english.checked = state.english;

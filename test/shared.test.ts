@@ -164,14 +164,14 @@ it("does not trust the place names of a syndicated network", () => {
 });
 
 describe("the globe", () => {
-  it("counts reports by country, and those without one", () => {
-    const { places, unplaced } = toPlaces([article(), article({ country: "Peru" }), article({ seenAt: NOW }), article({ country: "" })]);
-    assert.deepEqual(places.map((p) => [p.name, p.count, p.newest]), [["France", 2, NOW], ["Peru", 1, NOW - HOUR]]);
+  it("counts outlets and reports by country, and those without one", () => {
+    const { places, unplaced } = toPlaces([article(), article({ country: "Peru" }), article({ country: "Peru", domain: "other.pe" }), article({ seenAt: NOW }), article(), article({ country: "" })]);
+    assert.deepEqual(places.map((p) => [p.name, p.outlets, p.reports, p.newest]), [["Peru", 2, 2, NOW - HOUR], ["France", 1, 3, NOW]]);
     assert.equal(unplaced, 1);
   });
 
   it("faces where most reports are", () => {
-    const place = (name: string, count: number) => ({ name, count, newest: NOW });
+    const place = (name: string, outlets: number) => ({ name, outlets, reports: outlets, newest: NOW });
     middles.set("United States", [-98, 39.5]);
     const facing = middleOf([place("United States", 120), place("Japan", 1)]);
     assert.ok(facing && Math.abs(facing.lng + 98) < 5, String(facing?.lng));
