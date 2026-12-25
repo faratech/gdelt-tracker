@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{name}}</title>
+  <meta name="description" content="">
+  <!-- head -->
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <script src="{{theme}}"></script>
+  <link rel="preload" href="{{title-font}}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{{text-font}}" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="{{styles}}">
+</head>
+<body class="day">
+  <a class="skip" href="#main">Skip to the news</a>
+  <header>
+    <h1><a id="home" href="/">{{name}}</a></h1>
+    <form id="search" role="search" action="/">
+      <label class="visually-hidden" for="q">Search the news</label>
+      <input id="q" name="q" type="search" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Search the news">
+    </form>
+    <a class="back" href="/">Latest news</a>
+  </header>
+  <main id="main" tabindex="-1"><!-- day --></main>
+  <footer>
+    <p>News data from <a href="https://www.gdeltproject.org/" target="_blank" rel="noopener">the GDELT Project</a>. Headlines and summaries belong to the outlets they link to. <!-- removal --></p>
+    <p><!-- feeds -->Feeds: <a href="/feed.xml">big stories</a>, <a href="/daily.xml">each day</a>. <!-- /feeds --><a href="/licenses.txt">Licences</a></p>
+  </footer>
+</body>
+</html>

@@ -97,7 +97,8 @@ describe("a story's page", () => {
   it("drops a removed report's headline from its address", () => {
     const listed = { id: "abc", named: nasty, changedAt: NOW };
     assert.equal(pathOf(listed, new Removals("a.test")), "/story/abc");
-    assert.match(sitemap([listed], new Removals(), "https://x.test"), /<loc>https:\/\/x\.test\/story\/abc\/dam-bursts/);
+    assert.match(sitemap([listed], ["2026-12-25"], new Removals(), "https://x.test"), /<loc>https:\/\/x\.test\/story\/abc\/dam-bursts/);
+    assert.match(sitemap([], ["2026-12-25"], new Removals(), "https://x.test"), /<loc>https:\/\/x\.test\/day\/2026-12-25</);
   });
 });
 
@@ -121,7 +122,7 @@ describe("maps", () => {
   });
 
   it("go into the picture of a link only for such stories, with the headline as text", () => {
-    const svg = previewOf([report("a", 1, { title: "Fish & chips <now>" })], { countries: [["Peru", [-750, -100], [-750, -100]]], coasts: [], borders: [] });
+    const svg = previewOf([report("a", 1, { title: "Fish & chips <now>" })], { countries: [["Peru", [-750, -100], [-750, -100]]], coasts: [], borders: [] }, "My news");
     assert.match(svg, /Fish &#38; chips &#60;now&#62;/);
     assert.match(svg, /Reported by 1 outlet</);
     assert.ok(!svg.includes("<circle"));

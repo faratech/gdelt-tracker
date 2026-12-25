@@ -6,9 +6,10 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { idOf } from "../shared/links.ts";
 import { DAY } from "../shared/time.ts";
-import { toStory } from "../shared/stories.ts";
+import { reach, toStory } from "../shared/stories.ts";
 import type { Article } from "../shared/types.ts";
-import { onePerOutlet } from "./top.ts";
+import { dayOf, endOf } from "./days.ts";
+import { onePerOutlet, type Bar } from "./top.ts";
 
 /** A story as it is kept. */
 export interface Page {
@@ -22,8 +23,10 @@ export interface Page {
 
 export type Listed = Omit<Page, "articles">;
 
-/** Reports kept of one story. */
-const MAX_REPORTS = 400;
+/** Reports kept of one story, at most one from each outlet a day. */
+const MAX_REPORTS = 600;
+/** What makes a story big enough for the feed. */
+const BIG: Bar = { outlets: 20, countries: 3 };
 const TABLES = `
   CREATE TABLE IF NOT EXISTS stories (
     id TEXT PRIMARY KEY, named TEXT NOT NULL, changed INTEGER NOT NULL, print TEXT NOT NULL, articles BLOB NOT NULL
@@ -31,13 +34,19 @@ const TABLES = `
   CREATE INDEX IF NOT EXISTS by_change ON stories (changed);
   CREATE TABLE IF NOT EXISTS reports (name TEXT PRIMARY KEY, story TEXT NOT NULL) STRICT, WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS by_story ON reports (story);
+  CREATE TABLE IF NOT EXISTS days (day TEXT NOT NULL, story TEXT NOT NULL, reach REAL NOT NULL, PRIMARY KEY (day, story)) STRICT, WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS by_story_day ON days (story);
+  CREATE TABLE IF NOT EXISTS noted (story TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT, WITHOUT ROWID;
 `;
 
 export class Pages {
   private readonly db: DatabaseSync;
   private readonly statements = new Map<string, StatementSync>();
 
-  constructor(path: string) {
+  private readonly big: Bar;
+
+  constructor(path: string, big = BIG) {
+    this.big = big;
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     // Unlike the news archive, this cannot be fetched again, so a damaged file is left as it is and reported.
     this.db = new DatabaseSync(path);
@@ -71,9 +80,30 @@ export class Pages {
   /** The story that a report belongs to, by the report's name or the story's own. */
   find(name: string): Page | null {
     const id = this.has(name) ? name : this.sql("SELECT story FROM reports WHERE name = ?").get(name)?.story;
-    const row = typeof id === "string" ? this.sql("SELECT * FROM stories WHERE id = ?").get(id) : undefined;
-    if (!row) return null;
-    return { ...listed(row), articles: JSON.parse(gunzipSync(row.articles as Uint8Array).toString()) as Article[] };
+    const page = typeof id === "string" ? this.read(id) : null;
+    return page && { ...page, articles: onePerOutlet(page.articles) };
+  }
+
+  /** The stories with the widest coverage on a day, widest first, with only its reports. */
+  day(day: string, count: number): Page[] {
+    return this.sql("SELECT story FROM days WHERE day = ? ORDER BY reach DESC, story LIMIT ?").all(day, count).flatMap(({ story }) => {
+      const page = this.read(String(story));
+      const articles = page?.articles.filter((a) => a.seenAt !== null && dayOf(a.seenAt) === day) ?? [];
+      return page && articles.length > 0 ? [{ ...page, articles }] : [];
+    });
+  }
+
+  /** The days that have stories, oldest first. */
+  days(): string[] {
+    return this.sql("SELECT DISTINCT day FROM days ORDER BY day").all().map(({ day }) => String(day));
+  }
+
+  /** The stories that became big last, newest first, and when they did. */
+  noted(count: number): (Page & { notedAt: number })[] {
+    return this.sql("SELECT story, at FROM noted ORDER BY at DESC, story LIMIT ?").all(count).flatMap(({ story, at }) => {
+      const page = this.find(String(story));
+      return page ? [{ ...page, notedAt: Number(at) }] : [];
+    });
   }
 
   /** The stories that changed last, newest first. */
@@ -83,6 +113,7 @@ export class Pages {
 
   dropBefore(time: number): void {
     this.together(() => {
+      for (const table of ["days", "noted"]) this.sql(`DELETE FROM ${table} WHERE story IN (SELECT id FROM stories WHERE changed < ?)`).run(time);
       this.sql("DELETE FROM reports WHERE story IN (SELECT id FROM stories WHERE changed < ?)").run(time);
       this.sql("DELETE FROM stories WHERE changed < ?").run(time);
     });
@@ -90,6 +121,12 @@ export class Pages {
 
   close(): void {
     this.db.close();
+  }
+
+  /** A story with all that is kept of it, which can be several reports from one outlet. */
+  private read(id: string): Page | null {
+    const row = this.sql("SELECT * FROM stories WHERE id = ?").get(id);
+    return row ? { ...listed(row), articles: JSON.parse(gunzipSync(row.articles as Uint8Array).toString()) as Article[] } : null;
   }
 
   private has(id: string): boolean {
@@ -109,10 +146,10 @@ export class Pages {
   }
 
   private write(id: string, articles: Article[], names: string[], print: string, since: number, now: number): void {
-    const before = this.find(id);
+    const before = this.read(id);
     const urls = new Set(articles.map((a) => a.url));
     const past = before?.articles.filter((a) => (a.seenAt ?? 0) < since && !urls.has(a.url)) ?? [];
-    const all = onePerOutlet([...articles, ...past].sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0)));
+    const all = onePerOutletADay([...articles, ...past].sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0)));
     // Keep the first report, which marks where the story began.
     const kept = all.length <= MAX_REPORTS ? all : [...all.slice(0, MAX_REPORTS - 1), ...all.slice(-1)];
     const had = new Set(before?.articles.map((a) => a.url));
@@ -124,7 +161,20 @@ export class Pages {
       this.sql("INSERT OR REPLACE INTO stories VALUES (?, ?, ?, ?, ?)").run(id, JSON.stringify(named), gained ? now : (before?.changedAt ?? now), print, packed);
       const note = this.sql("INSERT OR REPLACE INTO reports VALUES (?, ?)");
       for (const name of names) note.run(name, id);
+      this.count(id, kept, since);
+      const at = bigSince(kept, this.big);
+      if (at !== null) this.sql("INSERT OR IGNORE INTO noted VALUES (?, ?)").run(id, Math.min(at, now));
     });
+  }
+
+  /** Note how widely a story was reported on each day. Days that were over before `since` stay as they are. */
+  private count(id: string, articles: Article[], since: number): void {
+    const byDay = Map.groupBy(articles.filter((a) => a.seenAt !== null), (a) => dayOf(a.seenAt ?? 0));
+    this.sql("DELETE FROM days WHERE story = ? AND day >= ?").run(id, dayOf(since));
+    for (const [day, reports] of byDay) {
+      if (endOf(day) <= since) continue;
+      this.sql("INSERT OR REPLACE INTO days VALUES (?, ?, ?)").run(day, id, reach(reports, new Set(reports.map((a) => a.country).filter(Boolean)).size));
+    }
   }
 
   private sql(text: string): StatementSync {
@@ -143,6 +193,21 @@ export class Pages {
       throw error;
     }
   }
+}
+
+/** An outlet that reports a story again on another day counts for that day too. */
+const onePerOutletADay = (articles: Article[]): Article[] =>
+  [...Map.groupBy(articles, (a) => dayOf(a.seenAt ?? 0)).values()].flatMap(onePerOutlet).sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0));
+
+/** When enough outlets in enough countries had reported a story, or null if they have not. */
+function bigSince(articles: Article[], { outlets, countries }: Bar): number | null {
+  const [from, places] = [new Set<string>(), new Set<string>()];
+  for (const { domain, country, seenAt } of articles.toReversed()) {
+    from.add(domain);
+    if (country) places.add(country);
+    if (from.size >= outlets && places.size >= countries) return seenAt;
+  }
+  return null;
 }
 
 const listed = (row: Record<string, unknown>): Listed => ({ id: String(row.id), named: JSON.parse(String(row.named)) as Listed["named"], changedAt: Number(row.changed) });

@@ -412,6 +412,9 @@ header {
 }
 
 h1 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 1.375rem;
   font-weight: 800;
   letter-spacing: -0.03em;
@@ -547,6 +550,46 @@ h1 a {
   color: var(--ink);
 }
 
+/* The page of one day */
+
+.day header {
+  padding-bottom: 0.9rem;
+}
+
+.day #search {
+  padding-left: 1.1rem;
+}
+
+.day .back {
+  margin-left: 1rem;
+  white-space: nowrap;
+  justify-self: end;
+  color: inherit;
+  font-weight: 550;
+}
+
+.day main {
+  max-width: calc(48rem + 2 * var(--edge));
+  margin: 0 auto;
+  padding: 1.75rem var(--edge) 3rem;
+}
+
+.day-note {
+  margin-top: 0.2rem;
+  color: var(--muted);
+}
+
+.days {
+  display: flex;
+  justify-content: space-between;
+  padding-top: 1.5rem;
+}
+
+.days a {
+  color: inherit;
+  font-weight: 550;
+}
+
 /* The news, with the globe beside it */
 
 #page {
@@ -599,6 +642,10 @@ footer a {
 #status.is-warning {
   color: var(--ink);
   font-weight: 550;
+}
+
+#days {
+  color: inherit;
 }
 
 .together {
@@ -1629,7 +1676,7 @@ kbd {
 
   header {
     position: static;
-    grid-template: "name tools" auto "search search" auto "tabs tabs" auto / 1fr auto;
+    grid-template: "name tools" auto "search search" auto "tabs tabs" auto / minmax(0, 1fr) auto;
     gap: 0.4rem 0;
     padding-top: 0.4rem;
   }

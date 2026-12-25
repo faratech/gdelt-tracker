@@ -30,7 +30,10 @@ export function linesOf(title: string): string[] {
   return [...lines.slice(0, LINES - 1), `${lines[LINES - 1]?.replace(/[\s.,;:…-]+$/, "")}…`];
 }
 
-export function previewOf(articles: Article[], shapes: Globe): string {
+/** Letters that fit on the lowest line, which the extent and the name share. */
+const LOWEST = 72;
+
+export function previewOf(articles: Article[], shapes: Globe, name: string): string {
   const story = toStory(articles);
   const ground = groundOf(story);
   const lines = linesOf(story.lead.title);
@@ -64,8 +67,10 @@ export function previewOf(articles: Article[], shapes: Globe): string {
   }
   const { outlets, countries } = story;
   const extent = `Reported by ${outlets} ${outlets === 1 ? "outlet" : "outlets"}${countries > 1 ? ` in ${countries} countries` : ""}`;
+  const room = LOWEST - extent.length;
+  const signed = name.length <= room ? name : `${name.slice(0, room - 1).trimEnd()}…`;
   const text = lines.map((line, i) => `<text x="${MARGIN}" y="${round(high + 62 + i * TITLE * 1.12)}" font-family="${TITLE_FONT}" font-weight="800" font-size="${TITLE}" fill="${PALE}">${escaped(line)}</text>`);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDE}" height="${HIGH}"><rect width="${WIDE}" height="${HIGH}" fill="${ground}"/>${mapped ? `<svg width="${WIDE}" height="${round(high)}">${map.join("")}</svg><rect y="${round(high)}" width="${WIDE}" height="${round(below)}" fill="#12143a"/>` : ""}${text.join("")}<g font-family="Geist" font-weight="600" font-size="26"><text x="${MARGIN}" y="${HIGH - 40}" fill="${YELLOW}">${extent}</text><text x="${WIDE - MARGIN}" y="${HIGH - 40}" text-anchor="end" fill="${PALE}">GDELT tracker</text></g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDE}" height="${HIGH}"><rect width="${WIDE}" height="${HIGH}" fill="${ground}"/>${mapped ? `<svg width="${WIDE}" height="${round(high)}">${map.join("")}</svg><rect y="${round(high)}" width="${WIDE}" height="${round(below)}" fill="#12143a"/>` : ""}${text.join("")}<g font-family="Geist" font-weight="600" font-size="26"><text x="${MARGIN}" y="${HIGH - 40}" fill="${YELLOW}">${extent}</text><text x="${WIDE - MARGIN}" y="${HIGH - 40}" text-anchor="end" fill="${PALE}">${escaped(signed)}</text></g></svg>`;
 }
 
 const IDLE_MS = 5 * MINUTE;
@@ -77,6 +82,12 @@ export class Previews {
   private worker: Worker | null = null;
   private idle: ReturnType<typeof setTimeout> | undefined;
   private asked = 0;
+  private readonly name: string;
+
+  /** @param name What the site calls itself, which goes in each picture. */
+  constructor(name: string) {
+    this.name = name;
+  }
 
   /** @param key Tells this state of the story from others. */
   get(key: string, articles: Article[]): Promise<Uint8Array> {
@@ -95,7 +106,7 @@ export class Previews {
     this.idle = setTimeout(() => void this.worker?.terminate(), IDLE_MS).unref();
     return new Promise((resolve, reject) => {
       this.waiting.set(number, { resolve, reject });
-      worker.postMessage({ number, articles });
+      worker.postMessage({ number, articles, name: this.name });
     });
   }
 

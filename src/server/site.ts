@@ -4,6 +4,8 @@ import type { Article } from "../shared/types.ts";
 import { shorten } from "./summary.ts";
 
 export interface Site {
+  /** What it calls itself. */
+  name: string;
   /** Show outlets' photos. They often belong to agencies that charge for their use. */
   photos: boolean;
   /** The most of a summary to pass on, in characters. Null for all of it. */
@@ -17,14 +19,21 @@ export interface Site {
 }
 
 const EXCERPT = 150;
+const NAME = "GDELT tracker";
+const LONGEST_NAME = 40;
+
+/** Tells browsers and news readers where the feeds are. */
+export const FEEDS = [["Big stories", "/feed.xml"], ["Each day", "/daily.xml"]].map(([title, path]) => `<link rel="alternate" type="application/rss+xml" title="${title}" href="${path}">`).join("\n  ");
 
 export function siteFrom(env: Record<string, string | undefined>): Site {
   const open = env.PUBLIC_SITE === "1";
   const contact = env.CONTACT?.trim() || null;
   if (contact && !contactLink(contact)) throw new Error("CONTACT must be an email address or a web address");
+  const name = env.SITE_NAME?.trim() || NAME;
+  if (name.length > LONGEST_NAME || /\p{Cc}/u.test(name)) throw new Error(`SITE_NAME must be one line of at most ${LONGEST_NAME} characters`);
   const address = env.SITE_URL?.trim().replace(/\/+$/, "") || null;
   if (address && !(/^https?:\/\/[^/]+$/.test(address) && URL.canParse(address))) throw new Error("SITE_URL must be a web address without a path, such as https://example.com");
-  return { open, address, photos: env.PHOTOS ? env.PHOTOS !== "0" : !open, excerpt: open ? EXCERPT : null, contact };
+  return { name, open, address, photos: env.PHOTOS ? env.PHOTOS !== "0" : !open, excerpt: open ? EXCERPT : null, contact };
 }
 
 function contactLink(contact: string): string | null {
@@ -34,11 +43,15 @@ function contactLink(contact: string): string | null {
 
 export const escaped = (text: string): string => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** The page as built, with this site's settings filled in. */
-export function fillPage(html: string, { photos, contact }: Pick<Site, "photos" | "contact">): string {
+/**
+ * The page as built, with this site's settings filled in.
+ * @param feeds Whether there are stories to make feeds of.
+ */
+export function fillPage(html: string, { name, photos, contact }: Pick<Site, "name" | "photos" | "contact">, feeds: boolean): string {
   const link = contact && contactLink(contact);
   const removal = link ? `To have something removed, use <a href="${escaped(link)}">${escaped(contact ?? "")}</a>.` : "";
-  return html.replace('<html lang="en">', `<html lang="en"${photos ? "" : ' data-photos="off"'}>`).replace("<!-- removal -->", () => removal);
+  const page = feeds ? html : html.replaceAll(/<!-- feeds -->.*?<!-- \/feeds -->/gs, "");
+  return page.replaceAll("{{name}}", () => escaped(name)).replace('<html lang="en">', `<html lang="en"${photos ? "" : ' data-photos="off"'}>`).replace("<!-- removal -->", () => removal);
 }
 
 /** An address without what differs between links to one page. */
@@ -49,6 +62,8 @@ function plainAddress(url: string): string {
 
 /** Outlets and articles that are not to be shown, from a file with one on each line. */
 export class Removals {
+  /** Goes up with each change. */
+  version = 0;
   private outlets = new Set<string>();
   private addresses = new Set<string>();
 
@@ -57,6 +72,7 @@ export class Removals {
   }
 
   read(text: string): void {
+    this.version++;
     this.outlets = new Set();
     this.addresses = new Set();
     for (const line of text.split("\n")) {

@@ -13,6 +13,9 @@ import type { Article, CountsResponse, ErrorResponse, NewsResponse, StoryRespons
 import { GdeltClient, NewsError } from "./gdelt.ts";
 import { RateLimiter } from "./rateLimit.ts";
 import { openArchive } from "./archive.ts";
+import { Days, dayPage, inBrief, isDay } from "./dayPage.ts";
+import { dayOf, endOf } from "./days.ts";
+import { dailyFeed, storyFeed } from "./feed.ts";
 import { fixtureGet } from "./fixture.ts";
 import { PageKeeper, Pages } from "./pages.ts";
 import { Previews } from "./preview.ts";
@@ -48,12 +51,15 @@ const archive =
   sample || env.ARCHIVE === "0"
     ? null
     : openArchive(join(newsFolder, "news.db"), Math.max(1, intFromEnv("ARCHIVE_DAYS", 7)));
+/** The recording is of one search, so the bar is lower than for a day of all news. */
+const SAMPLE_BAR = { outlets: 2, countries: 1 };
 const site = siteFrom(env);
 const removals = env.REMOVED_FILE ? watchRemovals(env.REMOVED_FILE, () => void top?.refresh()) : new Removals();
 // Without an archive no stories are worked out, so none needs a page.
-const pages = archive || sample ? new Pages(sample ? ":memory:" : join(newsFolder, "stories.db")) : null;
+const pages = archive || sample ? new Pages(sample ? ":memory:" : join(newsFolder, "stories.db"), sample ? SAMPLE_BAR : undefined) : null;
 const keeper = pages && new PageKeeper(pages, intFromEnv("STORY_DAYS", 365));
-const previews = new Previews();
+const previews = new Previews(site.name);
+const days = pages && new Days(pages, site, removals);
 const top = archive && keeper && new TopStories(archive, (a) => !removals.has(a), (stories, since) => keeper.keep(stories, since));
 // The first start takes some seconds, and searches made meanwhile wait for it.
 const archiveReady = Promise.race([archive?.loaded, new Promise((r) => setTimeout(r, 15_000).unref())]);
@@ -62,8 +68,10 @@ const countLimiter = new RateLimiter(20, MINUTE);
 const MAX_COUNTS = 20;
 const MAX_SUMMARIES = 24;
 const MAX_IN_SITEMAP = 10_000;
+const MAX_IN_FEED = 50;
+const DAYS_IN_FEED = 14;
 const limiter = new RateLimiter(intFromEnv("GDELT_RATE_LIMIT", 20), MINUTE);
-const assets = loadAssets(new URL("./public/", import.meta.url), site);
+const assets = loadAssets(new URL("./public/", import.meta.url), site, pages !== null);
 
 const STATUS = {
   bad_request: 400,
@@ -115,7 +123,18 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     case "/sitemap.xml":
       if (!site.open || !pages) break;
       limit(quickLimiter, req);
-      return sendText(req, res, 200, "application/xml; charset=utf-8", sitemap(pages.latest(MAX_IN_SITEMAP), removals, originOf(req, site, trustProxy)));
+      return sendText(req, res, 200, "application/xml; charset=utf-8", sitemap(pages.latest(MAX_IN_SITEMAP), pages.days(), removals, originOf(req, site, trustProxy)));
+    case "/day":
+      if (!pages) break;
+      if (sample) await sampleTop(null);
+      res.writeHead(302, { Location: `/day/${pages.days().at(-1) ?? dayOf(Date.now())}`, "Cache-Control": "no-store" }).end();
+      return;
+    case "/feed.xml":
+    case "/daily.xml":
+      if (!pages) break;
+      limit(quickLimiter, req);
+      if (sample) await sampleTop(null);
+      return sendText(req, res, 200, "application/rss+xml; charset=utf-8", url.pathname === "/feed.xml" ? bigStories(pages, originOf(req, site, trustProxy)) : eachDay(pages, originOf(req, site, trustProxy)));
     case "/index.php":
       // Links shared from the PHP version.
       res.writeHead(301, { Location: `/${url.search}` }).end();
@@ -123,6 +142,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
   const name = storyIn(url.pathname);
   if (name) return storyHtml(req, res, name);
+  const day = /^\/day\/([\d-]{10})$/.exec(url.pathname)?.[1];
+  if (day && isDay(day) && pages && days) return dayHtml(req, res, day, pages, days);
   const pictured = /^\/preview\/([0-9a-z]{1,12})\.png$/.exec(url.pathname)?.[1];
   if (pictured) return preview(req, res, pictured);
   if (!serveAsset(assets, url.pathname, req, res)) {
@@ -197,6 +218,28 @@ async function storyHtml(req: IncomingMessage, res: ServerResponse, name: string
   sendText(req, res, page ? 200 : 404, "text/html; charset=utf-8", page ? storyPage(html, page, site, originOf(req, site, trustProxy)) : html);
 }
 
+async function dayHtml(req: IncomingMessage, res: ServerResponse, day: string, pages: Pages, days: Days) {
+  limit(quickLimiter, req);
+  if (sample) await sampleTop(null);
+  const stories = days.of(day);
+  const { html = "", policy = "" } = assets.get("/day.html") ?? {};
+  res.setHeader("Content-Security-Policy", policy);
+  sendText(req, res, stories.length > 0 ? 200 : 404, "text/html; charset=utf-8", dayPage(html, day, stories, pages.days(), site, originOf(req, site, trustProxy)));
+}
+
+function bigStories(pages: Pages, origin: string): string {
+  const entries = pages.noted(MAX_IN_FEED).flatMap((page) => {
+    const articles = shown(page.articles, site, removals);
+    return articles.length > 0 ? [{ id: page.id, notedAt: page.notedAt, path: pathOf(page, removals), ...inBrief(articles) }] : [];
+  });
+  return storyFeed(entries, site, origin);
+}
+
+function eachDay(pages: Pages, origin: string): string {
+  const over = pages.days().filter((day) => endOf(day) <= Date.now()).slice(-DAYS_IN_FEED).reverse();
+  return dailyFeed(over.flatMap((day) => ({ day, stories: days?.of(day) ?? [] })).filter((d) => d.stories.length > 0), site, origin);
+}
+
 async function preview(req: IncomingMessage, res: ServerResponse, name: string) {
   limit(quickLimiter, req);
   const page = await pageOf(name);
@@ -207,10 +250,9 @@ async function preview(req: IncomingMessage, res: ServerResponse, name: string) 
   res.end(req.method === "HEAD" ? undefined : png);
 }
 
-/** The recording is of one search, so the bar is lower than for a day of all news. */
 async function sampleTop(section: Section | null): Promise<TopResponse> {
   const news = await gdelt.search({ q: "earthquake", timespan: "7d", country: null });
-  const stories = await topStories(news.articles, { outlets: 2, countries: 1 });
+  const stories = await topStories(news.articles, SAMPLE_BAR);
   if (keeper) await inTurns(keeper.keep(allStories(stories), Date.now() - 8 * DAY));
   return {
     hours: (7 * DAY) / HOUR,

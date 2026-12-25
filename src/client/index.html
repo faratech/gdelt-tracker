@@ -3,9 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>GDELT tracker</title>
+  <title>{{name}}</title>
   <meta name="description" content="See which stories the world's news outlets are covering, where, and how they spread, using live GDELT data.">
   <!-- head -->
+  <!-- feeds --><link rel="alternate" type="application/rss+xml" title="Big stories" href="/feed.xml">
+  <link rel="alternate" type="application/rss+xml" title="Each day" href="/daily.xml"><!-- /feeds -->
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <script src="{{theme}}"></script>
@@ -19,7 +21,7 @@
   <div id="progress" hidden></div>
 
   <header>
-    <h1><a id="home" href="/" data-go>GDELT tracker</a></h1>
+    <h1><a id="home" href="/" data-go>{{name}}</a></h1>
     <form id="search" role="search">
       <button id="submit" class="plain" type="submit" data-icon="search" aria-label="Search"></button>
       <label class="visually-hidden" for="q">Search the news</label>
@@ -44,7 +46,7 @@
           <h2 id="title">Loading</h2>
           <button id="save" type="button" class="outline" aria-pressed="false" hidden></button>
         </div>
-        <p id="status-line"><span id="status"></span> <span class="together"><button id="about" class="link" type="button" popovertarget="about-text">How complete is this?</button> <button id="refresh" class="plain small" type="button" data-icon="refresh" aria-label="Check for newer articles"></button></span></p>
+        <p id="status-line"><span id="status"></span> <span class="together"><button id="about" class="link" type="button" popovertarget="about-text">How complete is this?</button> <button id="refresh" class="plain small" type="button" data-icon="refresh" aria-label="Check for newer articles"></button></span> <!-- feeds --><a id="days" class="link" href="/day">Day by day</a><!-- /feeds --></p>
         <p id="summary" class="visually-hidden" aria-live="polite"></p>
         <div id="filters">
           <fieldset id="rank" class="segments">
@@ -95,7 +97,7 @@
 
   <footer>
     <p>News data from <a href="https://www.gdeltproject.org/" target="_blank" rel="noopener">the GDELT Project</a>. Headlines and summaries belong to the outlets they link to. <!-- removal --></p>
-    <p>What you read, save or hide is kept in this browser only. <a href="/licenses.txt">Licences</a></p>
+    <p>What you read, save or hide is kept in this browser only. <!-- feeds -->Feeds: <a href="/feed.xml">big stories</a>, <a href="/daily.xml">each day</a>. <!-- /feeds --><a href="/licenses.txt">Licences</a></p>
   </footer>
 
   <div id="outlet-menu" popover role="menu"></div>
@@ -134,6 +136,8 @@
       <dd>Use the three dots beside a report to prefer or hide its outlet. Preferred outlets supply the headline and summary where they can, and hidden ones disappear.</dd>
       <dt>Your topics</dt>
       <dd>Save a search, and its newest stories appear on the home page. The star beside a story keeps it under <b>Saved</b>, also after it has left the news.</dd>
+      <!-- feeds --><dt>Day by day</dt>
+      <dd>The most widely reported stories of each day have a page. To follow them in a news reader, use the feeds at the foot of the page.</dd><!-- /feeds -->
       <dt>Pictures</dt>
       <dd>Turn them all off or on above the list. Drawings only show the subject of a story. A story taken up around the world also has a map: the country where it was first seen is yellow, and the others are white. That may not be where it happened.</dd>
       <dt>Globe</dt>
