@@ -1,6 +1,5 @@
 import L from "leaflet";
-import "./leaflet-global.ts";
-import "leaflet.markercluster";
+import { MarkerClusterGroup } from "leaflet.markercluster";
 import { HeatLayer } from "leaflet.heat";
 import { findCountry } from "../shared/countries.ts";
 import { ageBand, formatAge, type AgeBand } from "../shared/time.ts";
@@ -56,7 +55,7 @@ export class NewsMap {
   private readonly map: L.Map;
   private readonly circles = new Map<string, L.CircleMarker>();
   private readonly circleLayer = L.layerGroup();
-  private groups: L.MarkerClusterGroup | null = null;
+  private groups: MarkerClusterGroup | null = null;
   private heat: HeatLayer | null = null;
   private places: Place[] = [];
   private mode: MapMode = "circles";
@@ -167,9 +166,13 @@ export class NewsMap {
 
   private drawGroups(selected: string | null, now: number): void {
     this.clearGroups();
-    this.groups = L.markerClusterGroup({
+    this.groups = new MarkerClusterGroup({
       showCoverageOnHover: false,
       maxClusterRadius: 55,
+      clusterLabel: (cluster) => {
+        const inside = cluster.getAllChildMarkers().map((m) => (m as CountMarker).place);
+        return `${plural(inside.length, "country", "countries")}, ${plural(inside.reduce((sum, p) => sum + p.count, 0), "article")}`;
+      },
       iconCreateFunction: (cluster) => {
         const inside = cluster.getAllChildMarkers().map((m) => (m as CountMarker).place);
         const count = inside.reduce((sum, p) => sum + p.count, 0);
@@ -189,7 +192,8 @@ export class NewsMap {
       marker.on("click", () => this.onSelect(place.name));
       this.groups.addLayer(marker);
     }
-    this.groups.addTo(this.map);
+    // The plugin's types are for Leaflet 2, though it runs on 1.9 too.
+    this.map.addLayer(this.groups as unknown as L.Layer);
   }
 
   private drawHeat(): void {
@@ -210,7 +214,7 @@ export class NewsMap {
   }
 
   private clearGroups(): void {
-    this.groups?.remove();
+    if (this.groups) this.map.removeLayer(this.groups as unknown as L.Layer);
     this.groups = null;
   }
 

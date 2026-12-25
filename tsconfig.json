@@ -16,7 +16,7 @@
     "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["node", "leaflet", "leaflet.markercluster"]
+    "types": ["node", "leaflet"]
   },
   "include": ["src", "test"]
 }

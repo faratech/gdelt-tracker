@@ -126,6 +126,17 @@ await Promise.all([
     assert.equal(await page.locator("canvas").count(), 0);
   }),
 
+  check("clicking a group zooms in and splits it", {}, async (page) => {
+    await open(page);
+    await page.check('#mode input[value="groups"]', { force: true });
+    const group = page.locator(".leaflet-marker-icon.is-group").first();
+    assert.match(await group.getAttribute("aria-label"), /^\d+ countries, \d+ articles$/);
+    const label = await group.getAttribute("aria-label");
+    await group.dispatchEvent("click");
+    await page.waitForFunction((l) => !document.querySelector(`[aria-label="${l}"]`), label);
+    await page.locator(".count").first().waitFor();
+  }),
+
   check("sorting reorders the list", {}, async (page) => {
     await open(page);
     await page.selectOption("#sort", "country");

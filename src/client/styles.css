@@ -1,6 +1,5 @@
 @import "@fontsource-variable/archivo/wght.css";
 @import "leaflet/dist/leaflet.css";
-@import "leaflet.markercluster/dist/MarkerCluster.css";
 
 :root {
   color-scheme: light;
