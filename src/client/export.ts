@@ -7,7 +7,7 @@ export type ExportedArticle = Article & {
   story: string;
 };
 
-const COLUMNS = ["title", "titleEnglish", "url", "domain", "country", "language", "seenAt", "relevance", "story"] as const;
+const COLUMNS = ["title", "titleEnglish", "summary", "url", "domain", "country", "language", "seenAt", "relevance", "story"] as const;
 
 /**
  * Format one CSV field. Text a spreadsheet would run as a formula gets a

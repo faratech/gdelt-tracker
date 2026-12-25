@@ -18,7 +18,7 @@ export function setUpDialogs(getState: () => State, getArticles: () => ExportedA
   const share = byId("share-dialog", HTMLDialogElement);
   const help = byId("help-dialog", HTMLDialogElement);
 
-  for (const dialog of [share, help]) {
+  for (const dialog of [share, help, byId("outlets-dialog", HTMLDialogElement)]) {
     dialog.querySelector("[data-close]")?.addEventListener("click", () => dialog.close());
     dialog.addEventListener("click", (event) => {
       if (event.target !== dialog) return;

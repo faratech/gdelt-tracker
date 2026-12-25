@@ -9,7 +9,10 @@ const PATHS = {
   theme: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16ZM12 4v16M15 5v14M18 7.5v9",
   left: "M14.5 6l-6 6 6 6",
   right: "M9.5 6l6 6-6 6",
-  list: "M4 6.5h16M4 12h16M4 17.5h10",
+  more: "M5.5 12v.01M12 12v.01M18.5 12v.01",
+  outlets: "M4 5h12v14H6a2 2 0 0 1-2-2zM16 9h4v8a2 2 0 0 1-4 0M7.5 9h5M7.5 12.5h5M7.5 16h3",
+  expand: "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7",
+  shrink: "M20 10h-6V4M14 10l6-6M4 14h6v6M10 14l-6 6",
   play: "M8 4.5v15L19.5 12z",
   pause: "M8.5 5v14M15.5 5v14",
 } as const;

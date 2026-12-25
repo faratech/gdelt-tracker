@@ -5,7 +5,6 @@ import { describe, it } from "node:test";
 import { csvField, fileName, toCsv } from "../src/client/export.ts";
 import { newArticles } from "../src/client/loader.ts";
 import { toBins } from "../src/client/marks.ts";
-import { sameWords } from "../src/client/panel.ts";
 import { middleOf, middles, sunAt, toPlaces } from "../src/client/places.ts";
 import { look, passes, sameStory, type State } from "../src/client/state.ts";
 import { globeShapes } from "../scripts/land.ts";
@@ -23,7 +22,7 @@ import type { Article } from "../src/shared/types.ts";
 const NOW = Date.UTC(2025, 5, 10, 12, 7);
 const article = (extra: Partial<Article> = {}): Article => ({
   url: "https://example.com/",
-  title: "Story",
+  summary: "", title: "Story",
   seenAt: NOW - HOUR,
   image: null,
   domain: "example.com",
@@ -34,9 +33,12 @@ const article = (extra: Partial<Article> = {}): Article => ({
 });
 
 describe("queries", () => {
-  it("quotes plain text and passes operators through", () => {
+  it("asks for all words in any order, and passes operators through", () => {
     const base = { timespan: "24h", country: null } as const;
-    assert.equal(buildGdeltQuery({ q: " climate  change ", ...base }), '"climate change"');
+    assert.equal(buildGdeltQuery({ q: " climate  change ", ...base }), 'climate change');
+    assert.equal(buildGdeltQuery({ q: "covid-19 in the city -vaccine", ...base }), '"covid-19" city -vaccine');
+    assert.equal(buildGdeltQuery({ q: "flood OR fire", ...base }), "(flood OR fire)");
+    assert.equal(buildGdeltQuery({ q: "uk  economy", ...base }), '"uk economy"', "GDELT takes short words only in a phrase");
     assert.equal(buildGdeltQuery({ q: "(a OR b)", ...base }), "(a OR b)");
   });
 
@@ -101,11 +103,12 @@ describe("the stories", () => {
     article({ url: "b", country: "Peru", relevance: 2, seenAt: NOW - HOUR }),
     article({ url: "c", country: "Chile", relevance: 2, seenAt: NOW - 5 * HOUR, language: "Spanish" }),
   ];
-  const wide = toStory(["w", "x", "y"].map((name, i) => article({ url: name, title: `Storm ${name}`, domain: name, country: "Mali", relevance: 0, seenAt: NOW - (8 + i) * HOUR })), "wide");
+  const wide = toStory(["w", "x", "y"].map((name, i) => article({ url: name, title: `Storm ${name}`, domain: name, country: "Mali", relevance: 0, seenAt: NOW - (8 + i) * HOUR })));
+  wide.key = "wide";
   const state = (extra: Partial<State> = {}): State =>
     ({
       view: "search", query: { q: "a", timespan: "24h", country: null }, data: { fetchedAt: NOW }, stories: [...list.map((a) => toStory([a])), wide],
-      kept: [], hours: 12, country: null, language: null, at: null, playing: null, focus: null, rank: "covered", ...extra,
+      kept: [], hours: 12, country: null, language: null, at: null, playing: null, focus: null, hover: null, tab: "top", read: { gained: () => null }, hideRead: false, rank: "covered", ...extra,
     }) as State;
   const leads = (extra: Partial<State>): string[] => look(state(extra), NOW).ranked.map((s) => s.seen[0]?.url ?? "");
 
@@ -130,17 +133,25 @@ describe("the stories", () => {
     assert.deepEqual([early.ranked.length, early.focus?.story.key, early.focus?.outlets], [0, "wide", 0], "stays with the chosen story");
   });
 
-  it("lead with the first at home, and with none in a search", () => {
-    assert.equal(look(state(), NOW).focus, null);
-    assert.equal(look(state({ view: "home" }), NOW).focus?.story.key, "wide");
+  it("can be pointed at without being chosen", () => {
+    assert.equal(look(state({ view: "home" }), NOW).focus, null);
+    const moment = look(state({ hover: "wide" }), NOW);
+    assert.deepEqual([moment.focus, moment.shown?.story.key], [null, "wide"]);
+  });
+
+  it("can be hidden once read, until they gain reports", () => {
+    const gained = (articles: Article[]) => (articles.length === 3 ? 0 : articles[0]?.url === "b" ? 2 : null);
+    const moment = look(state({ hideRead: true, read: { gained } as unknown as State["read"] }), NOW);
+    assert.deepEqual([moment.ranked.length, moment.listed.length], [4, 3]);
+    assert.equal(moment.listed[0]?.gained, 2);
   });
 
   it("can be saved, and pick up later reports", () => {
-    const old = toStory([article({ url: "x" })], "old key");
+    const old = toStory([article({ url: "x" })]);
     assert.equal(sameStory([wide], old), wide);
-    const [kept] = look(state({ rank: "saved", kept: [old] }), NOW).ranked;
+    const [kept] = look(state({ view: "home", tab: "saved", kept: [old] }), NOW).ranked;
     assert.equal(kept?.outlets, 3);
-    const gone = look(state({ rank: "saved", kept: [toStory([article({ url: "gone", seenAt: NOW - 90 * HOUR })])] }), NOW);
+    const gone = look(state({ view: "home", tab: "saved", kept: [toStory([article({ url: "gone", seenAt: NOW - 90 * HOUR })])] }), NOW);
     assert.equal(gone.ranked.length, 1);
     assert.equal(gone.period.from, NOW - 90 * HOUR, "the chart reaches back to it");
   });
@@ -186,11 +197,6 @@ describe("the globe", () => {
   });
 });
 
-it("counts headlines that say the same", () => {
-  const titles = ["Bill to be signed", "Bill to be signed - Daily News", "“Bill to be signed”", "Storm - live updates", "Bill to be signed | Herald"];
-  assert.deepEqual(sameWords(titles), [["Bill to be signed", 4], ["Storm - live updates", 1]]);
-});
-
 it("finds articles that are not on the page yet", () => {
   const known = [article({ url: "a", title: "Flood" })];
   const latest = [article({ url: "a", title: "Flood!" }), article({ url: "b", title: "FLOOD" }), article({ url: "c", title: "Fire" })];
@@ -202,7 +208,7 @@ describe("export", () => {
     assert.equal(csvField('say "hi", ok'), '"say ""hi"", ok"');
     assert.equal(csvField("=1+1"), "'=1+1");
     assert.equal(csvField(null), "");
-    assert.match(toCsv([{ ...article(), titleEnglish: "=Tale", story: "Story" }]), /^\ufefftitle,titleEnglish,url,.*\r\nStory,'=Tale,/);
+    assert.match(toCsv([{ ...article(), titleEnglish: "=Tale", story: "Story" }]), /^\ufefftitle,titleEnglish,summary,url,.*\r\nStory,'=Tale,,/);
   });
 
   it("makes safe file names", () => {

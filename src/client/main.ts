@@ -1,13 +1,17 @@
 import { findCountry } from "../shared/countries.ts";
-import { keywordProblem, paramsFromQuery, queryFromParams, type SearchQuery } from "../shared/query.ts";
+import { keywordProblem, type SearchQuery } from "../shared/query.ts";
+import type { Story } from "../shared/stories.ts";
 import { isTimespan, MINUTE, TIMESPANS } from "../shared/time.ts";
+import { addressOf, readAddress } from "./address.ts";
 import { setUpDialogs, toast } from "./dialogs.ts";
 import { STEPS } from "./dock.ts";
-import { h, storage } from "./dom.ts";
+import { byId, h, storage } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
 import { Loader, newestSeen } from "./loader.ts";
+import { setUpOutlets } from "./outlets.ts";
+import { idOf, Outlets, ReadStories, storyWith } from "./prefs.ts";
 import { MAX_SAVED, MAX_STORIES, readStories, SavedSearches, writeStories } from "./saved.ts";
-import { look, period, sameStory, type State, type View } from "./state.ts";
+import { asked, candidates, look, period, sameStory, type State } from "./state.ts";
 import { el, PageView, prefersEnglish, setIcon } from "./view.ts";
 
 /** How long each step of a replay is shown. */
@@ -15,8 +19,11 @@ const STEP_MS = 240;
 /** During a replay, a story must be this much wider than the leader to take its place. */
 const CLEARLY = 1.15;
 
+const { story: wanted, ...start } = readAddress(location.search);
+const outlets = new Outlets();
 const state: State = {
-  ...fromAddress(),
+  ...start,
+  wanted,
   data: null,
   stories: [],
   kept: readStories(),
@@ -29,64 +36,130 @@ const state: State = {
   at: null,
   playing: null,
   focus: null,
+  reading: false,
+  hover: null,
+  globe: false,
   rank: "covered",
-  panel: null,
+  read: new ReadStories(),
+  hideRead: storage.get("hide-read") === "1",
   translations: new Map(),
   translating: false,
   english: prefersEnglish(),
+  summaries: new Map(),
   originals: new Set(),
 };
 
-/** The country in the address is a filter on the results, not a separate search. */
-function fromAddress(): { view: View; query: SearchQuery; country: string | null } {
-  const params = new URLSearchParams(location.search);
-  const query = queryFromParams(params);
-  return {
-    view: params.get("q")?.trim() ? "search" : "home",
-    query: { ...query, country: null },
-    country: query.country?.name ?? null,
-  };
+// ---- Moving around ---------------------------------------------------------
+
+/** Where the list was when a story was opened. */
+let listPlace = 0;
+
+/** Go to an address of this page. */
+function go(href: string, { replace = false } = {}): void {
+  if (!state.reading) listPlace = scrollY;
+  // The list is one step back when a story was opened from it, but not when it was opened from "Your topics".
+  const next = new URL(href, location.href);
+  next.searchParams.delete("story");
+  const list = new URL(location.href);
+  const fromList = replace ? (history.state as { fromList?: boolean } | null)?.fromList : !list.searchParams.has("story") && next.search === list.search;
+  history[replace ? "replaceState" : "pushState"]({ fromList }, "", href);
+  follow();
 }
 
-/** The address of the current view, for the address bar and for sharing. */
-function address(): string {
-  const country = findCountry(state.country) ?? null;
-  if (state.view === "search") return `/?${paramsFromQuery({ ...state.query, country })}`;
-  return country ? `/?${new URLSearchParams({ country: country.name })}` : "/";
-}
-
-// ---- Actions ---------------------------------------------------------------
-
-/** Start again with another view: its own order, the latest time, and nothing left of the last one. */
-function open(changes: Partial<State>): void {
+/** Show what the address says, loading only what is not there yet. */
+function follow(): void {
+  const { story, ...next } = readAddress(location.search);
+  const { query } = state;
+  const same =
+    state.data !== null && next.view === state.view && next.tab === state.tab &&
+    (next.view === "home" || (next.query.q === query.q && next.query.timespan === query.timespan && (query.country === null || query.country.name === next.country)));
   stop();
-  Object.assign(state, { rank: "covered", focus: null, at: null, panel: null, data: null, stories: [] }, changes);
+  state.globe = false;
+  state.hover = null;
+  state.wanted = story;
+  if (same) {
+    const wasReading = state.reading;
+    state.country = next.country;
+    openWanted();
+    view.globe.follow();
+    view.render();
+    if (state.reading) scrollTo(0, 0);
+    else if (wasReading) scrollTo(0, listPlace);
+    if (state.reading !== wasReading || state.reading) focusOn();
+    return;
+  }
+  Object.assign(state, next, { rank: "covered", focus: null, reading: false, at: null, data: null, stories: [] });
   el.suggest.hidden = true;
-  view.strip.toStart();
   view.globe.follow();
+  scrollTo(0, 0);
   void loader.load();
+  void refreshSaved();
+}
+
+/** Tell those who cannot see it that another page is shown, and let the keyboard go on from there. */
+function focusOn(): void {
+  const { focus } = view.moment;
+  if (state.reading) byId("story-title", HTMLHeadingElement).focus({ preventScroll: true });
+  else if (lastRead) document.querySelector<HTMLElement>(`[data-key="${CSS.escape(lastRead)}"] .story-link`)?.focus({ preventScroll: true });
+  lastRead = focus?.story.key ?? lastRead;
+}
+let lastRead: string | null = null;
+
+/** Open the story in the address, or the list if there is none or it is not known. */
+function openWanted(): void {
+  const before = candidates(state).find((s) => s.key === state.focus);
+  // What came while it was open has been seen too.
+  if (state.reading && before) state.read.mark(before);
+  const story = state.wanted === null ? undefined : storyWith(candidates(state), state.wanted);
+  state.focus = story?.key ?? null;
+  state.reading = story !== undefined;
+  if (!story) return;
+  state.wanted = null;
+  state.read.mark(story);
+  void loader.translateSummaries(story.articles.filter((a) => a.summary));
 }
 
 function search(query: Partial<SearchQuery>): void {
   const { country = null } = query;
   // A new topic starts afresh; a new period keeps the country that was chosen.
   const kept = country?.name ?? (query.q === undefined ? state.country : null);
-  Object.assign(state, { view: "search", query: { ...state.query, ...query, country }, country: kept });
-  history.pushState(null, "", address());
-  open({});
+  state.data = null;
+  go(addressOf(state, { view: "search", query: { ...state.query, ...query, country: null }, country: kept }));
 }
 
-function goHome(): void {
-  Object.assign(state, { view: "home", country: null });
-  history.pushState(null, "", address());
-  open({});
-  void saved.count();
+function openStory(story: Story, replace: boolean): void {
+  go(addressOf(state, { story: idOf(story.key) }), { replace });
+}
+
+function backToList(): void {
+  if (state.globe) return closeGlobe();
+  if (!state.reading) return;
+  if ((history.state as { fromList?: boolean } | null)?.fromList) history.back();
+  else go(addressOf(state));
+}
+
+/** Read the next or previous story, or on the full globe, look at it. */
+function step(by: 1 | -1): void {
+  const { ranked, focus } = view.moment;
+  const at = focus ? ranked.findIndex((s) => s.story.key === focus.story.key) : by === 1 ? -1 : 0;
+  if (state.globe) {
+    const next = ranked[(at + by + ranked.length) % ranked.length];
+    stop();
+    state.focus = next?.story.key ?? null;
+    view.globe.follow();
+    view.render();
+    return;
+  }
+  const rest = by === 1 ? ranked.slice(at + 1) : ranked.slice(0, Math.max(0, at)).reverse();
+  const next = rest.find((s) => !state.hideRead || s.gained !== 0) ?? rest[0];
+  if (next) openStory(next.story, true);
 }
 
 function selectCountry(country: string | null): void {
   if (country === null && state.country === null) return;
   state.country = country === state.country ? null : country;
-  history.replaceState(null, "", address());
+  const story = state.reading && state.focus ? idOf(state.focus) : null;
+  history.replaceState(history.state, "", addressOf(state, { story }));
   view.globe.follow();
   if (state.query.country && state.country !== state.query.country.name) {
     // Leaving a country-only search: go back to the worldwide one.
@@ -106,13 +179,41 @@ function searchOnlyCountry(): void {
   void loader.load({ keep: true });
 }
 
-function pick(key: string | null): void {
+// ---- The globe -------------------------------------------------------------
+
+let globeOpener: Element | null = null;
+
+function openGlobe(): void {
+  globeOpener = document.activeElement;
+  state.globe = true;
+  state.hover = null;
+  view.render();
+  el.expand.focus();
+}
+
+function closeGlobe(): void {
+  state.globe = false;
   if (state.playing) stop();
-  state.focus = key;
-  // On a phone the panel covers the story that was just picked.
-  if (state.panel === "stories" && matchMedia("(max-width: 760px)").matches) state.panel = null;
+  state.at = null;
+  // In the list no story is chosen.
+  if (!state.reading) state.focus = null;
   view.globe.follow();
   view.render();
+  if (globeOpener instanceof HTMLElement) globeOpener.focus({ preventScroll: true });
+}
+
+function keep(story: Story): void {
+  const known = sameStory(state.kept, story);
+  if (!known && state.kept.length >= MAX_STORIES) {
+    toast(`You can save up to ${MAX_STORIES} stories. Remove one first.`);
+    return;
+  }
+  state.kept = known ? state.kept.filter((s) => s !== known) : [story, ...state.kept];
+  writeStories(state.kept);
+  toast(known ? "Removed from saved stories" : "Story saved. Find it under Saved.");
+  view.render();
+  // Removing the last one leaves nothing to read.
+  if (state.reading && !view.moment.focus) backToList();
 }
 
 // ---- Time ------------------------------------------------------------------
@@ -128,7 +229,7 @@ function play(what: "story" | "all", from: number): void {
   stop();
   state.playing = what;
   state.at = from;
-  if (what === "all") state.focus = null;
+  if (what === "all" && !state.reading) state.focus = null;
   view.globe.follow();
   timer = setInterval(advance, STEP_MS);
   lead();
@@ -140,7 +241,7 @@ function advance(): void {
   const step = (to - from) / STEPS;
   const next = (state.at ?? to) + step;
   if (next > to - step / 2) {
-    if (state.playing === "all") state.focus = null;
+    if (state.playing === "all" && !state.reading) state.focus = null;
     state.at = null;
     stop();
   } else {
@@ -152,7 +253,7 @@ function advance(): void {
 
 /** While all the news plays, show the story in the lead. A close race does not make it flicker. */
 function lead(): void {
-  if (state.playing !== "all" || state.view !== "home") return;
+  if (state.playing !== "all" || state.view !== "home" || !state.globe) return;
   const { ranked } = look(state);
   const [first] = ranked;
   const held = ranked.find((s) => s.story.key === state.focus);
@@ -172,6 +273,8 @@ function toggle(): void {
 
 function replay(): void {
   const { focus } = view.moment;
+  // It is seen best on the whole page.
+  if (!state.globe) openGlobe();
   if (!focus) {
     const { from, to } = period(state);
     play("all", from + (to - from) / STEPS);
@@ -187,9 +290,10 @@ function replay(): void {
 // ---- Set-up ----------------------------------------------------------------
 
 const saved = new SavedSearches();
-const loader = new Loader(state, {
+const loader = new Loader(state, outlets, {
   render: () => {
     if (state.playing && state.at === null) stop();
+    if (state.wanted && !state.reading && state.data) openWanted();
     view.render();
   },
   headlines: () => view.render(),
@@ -198,41 +302,61 @@ const loader = new Loader(state, {
     el.newArticles.textContent = label;
   },
   shown: () => {
-    if (state.view === "search") saved.markSeen(state.query, newestSeen(state.stories));
+    if (state.view === "search") saved.markSeen(asked(state), newestSeen(state.stories));
   },
 });
 const view = new PageView(state, saved, {
   selectCountry,
   searchOnlyCountry,
   search,
-  pick,
+  goTo: (tab) => go(addressOf(state, { view: "home", tab, country: null })),
   toggle,
+  replay,
+  step,
+  keep,
+  back: backToList,
+  prefers: loader.prefers,
+  hover: (key) => {
+    if (state.hover === key || state.playing || state.globe) return;
+    state.hover = key;
+    view.renderSide();
+  },
   setRank: (rank) => {
     stop();
-    Object.assign(state, { rank, focus: null, at: null });
-    view.strip.toStart();
+    Object.assign(state, { rank, at: null });
     view.globe.follow();
     view.render();
   },
-  setPanel: (tab) => {
-    state.panel = tab;
-    view.render();
-  },
   seek: (time) => {
-    // Stay with the story on show, whichever leads at that time.
-    state.focus ??= view.moment.focus?.story.key ?? null;
     stop();
     state.at = time;
     view.render();
   },
   clearFilters,
+  showRead: () => setHideRead(false),
   swap: (article) => {
     if (!state.originals.delete(article.url)) state.originals.add(article.url);
     view.render();
   },
   retry: () => void loader.load({ keep: state.data !== null }),
 });
-saved.onChange = () => view.renderSaved();
+saved.onChange = () => view.render();
+
+/** The home page shows stories of the saved searches, and other pages only a count of what is new. */
+const refreshSaved = (): Promise<void> => (state.view === "home" ? saved.loadTopics() : saved.count());
+
+function setHideRead(hide: boolean): void {
+  state.hideRead = hide;
+  storage.set("hide-read", hide ? "1" : "0");
+  view.render();
+}
+
+/** After a choice of outlets: work everything out again without the hidden ones. */
+const chooseOutlet = setUpOutlets(outlets, () => {
+  loader.regroup();
+  view.render();
+  if (!state.reading && !el.story.hidden) backToList();
+});
 
 function clearFilters(): void {
   state.language = null;
@@ -243,7 +367,7 @@ function clearFilters(): void {
 setUpDialogs(
   () => state,
   () =>
-    look(state).ranked.flatMap(({ story, seen }) =>
+    (state.reading && view.moment.focus ? [view.moment.focus] : view.moment.listed).flatMap(({ story, seen }) =>
       seen.map((a) => ({
         ...a,
         titleEnglish: a.language === "English" ? a.title : (state.translations.get(a.url) ?? null),
@@ -260,11 +384,37 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-icon]")
 }
 el.timespan.append(...Object.entries(TIMESPANS).map(([value, t]) => h("option", { value }, t.description.replace(/^l/, "L"))));
 
-el.home.addEventListener("click", (event) => {
-  if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-  event.preventDefault();
-  goHome();
+// Links within the page only change what it shows. Opening one in a new tab works as for any link.
+document.addEventListener("click", (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  const link = target?.closest<HTMLAnchorElement>("a[data-go]");
+  if (link && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) {
+    event.preventDefault();
+    // Pressed again, a section is loaded afresh.
+    if (link.href === location.href) state.data = null;
+    go(link.getAttribute("href") ?? "/");
+    return;
+  }
+  const dots = target?.closest<HTMLElement>("[data-outlet]");
+  if (dots?.dataset.outlet) chooseOutlet(dots, dots.dataset.outlet);
 });
+document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (!(event.target instanceof Element)) return;
+  // Dialogs, menus and fields have their own use for keys.
+  if (event.target.closest("dialog, input:not([type=checkbox], [type=radio]), select, [popover]") || document.querySelector("dialog[open], :popover-open")) return;
+  if (event.key === "Escape") backToList();
+  else if (state.globe) return;
+  else if (event.key === "/") {
+    event.preventDefault();
+    el.q.focus();
+  } else if (event.key === "j" || event.key === "k") {
+    const by = event.key === "j" ? 1 : -1;
+    if (state.reading) step(by);
+    else view.list.step(by);
+  }
+});
+
 el.search.addEventListener("submit", (event) => {
   event.preventDefault();
   const problem = keywordProblem(el.q.value);
@@ -291,36 +441,24 @@ el.search.addEventListener("keydown", (event) => {
 // Pressing on a suggestion must not close the list before the click arrives, as Safari does not focus buttons.
 el.suggest.addEventListener("pointerdown", (event) => event.preventDefault());
 el.save.addEventListener("click", () => {
-  const known = saved.find(state.query) !== undefined;
-  if (!saved.toggle(state.query, newestSeen(state.stories))) toast(`You can save up to ${MAX_SAVED} searches. Remove one first.`);
-  else toast(known ? "Removed from saved searches" : "Search saved. Select the search box to find it again.");
+  const known = saved.find(asked(state)) !== undefined;
+  if (!saved.toggle(asked(state), newestSeen(state.stories))) toast(`You can save up to ${MAX_SAVED} searches. Remove one first.`);
+  else toast(known ? "Removed from your topics" : "Saved. Its newest stories are on the home page.");
 });
-el.keep.addEventListener("click", () => {
+el.replay.addEventListener("click", replay);
+el.readShown.addEventListener("click", () => {
   const story = view.moment.focus?.story;
   if (!story) return;
-  const known = sameStory(state.kept, story);
-  if (!known && state.kept.length >= MAX_STORIES) {
-    toast(`You can save up to ${MAX_STORIES} stories. Remove one first.`);
-    return;
-  }
-  state.kept = known ? state.kept.filter((s) => s !== known) : [story, ...state.kept];
-  writeStories(state.kept);
-  toast(known ? "Removed from saved stories" : "Story saved. Find it under Saved on the home page.");
-  view.render();
+  const { reading } = state;
+  closeGlobe();
+  if (!reading) openStory(story, false);
 });
-el.back.addEventListener("click", () => pick(null));
-el.replay.addEventListener("click", replay);
-el.read.addEventListener("click", () => {
-  state.panel = "reports";
-  view.render();
-});
-el.all.addEventListener("click", () => {
-  state.panel = state.panel === "stories" ? null : "stories";
-  view.render();
-});
+el.expand.addEventListener("click", () => (state.globe ? closeGlobe() : openGlobe()));
+el.openGlobe.addEventListener("click", openGlobe);
 el.follow.addEventListener("click", () => view.globe.follow());
-el.previous.addEventListener("click", () => view.strip.step(-1));
-el.next.addEventListener("click", () => view.strip.step(1));
+el.previous.addEventListener("click", () => step(-1));
+el.next.addEventListener("click", () => step(1));
+el.hideRead.addEventListener("change", () => setHideRead(el.hideRead.checked));
 el.clear.addEventListener("click", clearFilters);
 el.refresh.addEventListener("click", () => {
   stop();
@@ -329,6 +467,7 @@ el.refresh.addEventListener("click", () => {
 el.newArticles.addEventListener("click", () => {
   stop();
   loader.reveal();
+  scrollTo(0, 0);
 });
 el.timespan.addEventListener("change", () => {
   if (isTimespan(el.timespan.value)) search({ timespan: el.timespan.value });
@@ -369,10 +508,16 @@ systemDark.addEventListener("change", showTheme);
 
 // ---- Start -----------------------------------------------------------------
 
-window.addEventListener("popstate", () => open(fromAddress()));
+history.scrollRestoration = "manual";
+window.addEventListener("popstate", follow);
 window.addEventListener("storage", (event) => {
-  if (event.key !== "stories") return;
-  state.kept = readStories();
+  // Another tab changed them.
+  if (event.key === "stories") state.kept = readStories();
+  else if (event.key === "read") state.read.reload();
+  else if (event.key === "outlets") {
+    outlets.reload();
+    loader.regroup();
+  } else return;
   view.render();
 });
 
@@ -381,9 +526,9 @@ setInterval(() => {
   if (!document.hidden && !state.playing) view.render();
 }, MINUTE);
 setInterval(() => {
-  if (!document.hidden) void saved.count();
+  if (!document.hidden) void refreshSaved();
 }, 2 * MINUTE);
 
 showTheme();
 void loader.load();
-void saved.count();
+void refreshSaved();

@@ -1,8 +1,8 @@
 # GDELT tracker
 
-![The app: a large headline beside a globe with lit countries, above a row of story cards and a time chart](assets/ui.png)
+![The home page: a lead story and a list of stories with pictures and summaries, beside a globe, a list of countries and a time chart](assets/ui.png)
 
-See which stories the world's news outlets are covering, where, and how recently. The home page lists the most covered stories of the last 12 hours. Search for a topic and the app groups the reports and shows them on a globe, using live data from the [GDELT Project](https://www.gdeltproject.org/).
+Find and read the news from outlets around the world. The home page lists the most covered stories of the last 12 hours, in sections. Open one to compare what each outlet says about it and to go to the full articles, while a globe shows where it is reported. Search covers the last 7 days, using live data from the [GDELT Project](https://www.gdeltproject.org/).
 
 It is one TypeScript project: a small Node server and a browser page. No API key or database server is needed: the last week of news is kept in one file.
 
@@ -28,16 +28,22 @@ GDELT_FIXTURE=1 npm start
 
 ## Use it
 
-- **The home page** ranks stories by how widely they are covered. It uses English headlines only, and a story needs at least 5 outlets in 3 countries. The cards can also be ordered by what is rising or newest.
-- **Stories** group reports with similar headlines. The number on a card is how many outlets reported it, and the marks show when. Pick one to see it on the globe, and **Read reports** to list its reports, the different headlines, and its countries. Headlines are grouped when they share the same names and the same happening, and not when only a place or a stock phrase matches. This is still done by comparing words, so it can split or join stories wrongly, and reports in different languages stay apart.
-- **The globe** lights up the countries whose outlets reported a story, which may not be where it happened. Taller beams mean more outlets, so one busy site does not stand out. Point at a country to see its number of reports too. Outlets whose country is not known are counted in the side panel instead, as are over 70 sites of one syndicated network that are named after places they do not publish from. Drag to turn it, scroll or pinch to zoom, and select a country to see only its outlets. The shading is daylight at the time shown.
-- **Time** can be played or dragged along the bottom. Stories, countries and counts change to what was known then. **Watch it spread** plays one story from its first report. Shaded hours may be incomplete.
+- **The home page** ranks stories by how widely they are covered, or by what is rising or newest. **Top stories** need at least 5 outlets in 3 countries, and the sections (World, Politics, Business, Technology, Science, Health, Sport and Culture) at least 3 outlets. Both use English headlines only. A story's section comes from the outlets' own web addresses and the words in headlines, so a few land in the wrong one.
+- **Open a story** to read its best summary, **What outlets say** (each different summary, with copies of the same text folded together), and all its reports. Links open the full article on the outlet's site. Summaries are the outlets' own, so some are missing or cut short.
+- **Stories** group reports with similar headlines: those that share the same names and the same happening, and not only a place or a stock phrase. This is done by comparing words, so it can split or join stories wrongly, and reports in different languages stay apart.
+- **Search** the last hour to 7 days. All words have to match, in any order, and are marked in the results. Use quotes for an exact phrase, brackets for either of two words, and `-` to leave a word out, as in `"interest rates" (cut OR rise) -crypto`.
+- **Your topics:** save a search, and its 3 newest stories appear on the home page with a count of new articles. The star beside a story keeps it under **Saved**. Up to 20 searches and 20 stories are kept.
+- **Read stories** are dimmed. If one gains reports, the list says how many. **Hide read** leaves the others.
+- **Outlets:** the three dots beside a report let you prefer or hide its outlet. Preferred outlets supply the headline and summary where they can, and hidden ones disappear from lists, counts and the globe. The newspaper button lists your choices.
+- **The globe** lights up the countries whose outlets report the story you point at, or all that are listed. That may not be where it happened. Taller beams mean more outlets. Select a country to see only its outlets. Outlets whose country is not known are not on the globe, nor are over 70 sites of one syndicated network that are named after places they do not publish from. The arrows button shows the globe on the whole page, where you can also scroll or pinch to zoom. On a phone, use the globe button. The shading is daylight at the time shown.
+- **Time** can be played or dragged in the chart. Stories, countries and counts change to what was known then. **Watch it spread** plays one story from its first report. Shaded hours may be incomplete.
 - **Colour** is the age of the newest report: under 1 hour, under 6 hours, or older.
-- **Search** for a word or phrase and pick a period from 1 hour to 7 days. Several words are searched as an exact phrase. For combinations, use quotes and brackets, as in `("wild fire" OR bushfire)`, and `-` to leave a word out.
 - **New articles** are looked for every 2 minutes while the page is open. A button offers them, and nothing moves until you press it.
-- **Save a search or a story** with its star. The search box offers saved searches, with a count of new articles, and **Saved** on the home page lists stories. Up to 20 of each are kept, in your browser only.
-- **Headlines are shown in English**, translated on the server. Untick the box to see them all as written, or use **See original** for one. **Read in English** opens the whole article in Google Translate.
+- **Headlines are shown in English**, translated on the server, and so are the summaries of a story you open. Untick the box to see them all as written, or use **See original** for one. **Read in English** opens the whole article in Google Translate.
 - **Share or export** copies a link to the view, or downloads the articles shown as CSV or JSON.
+- **Keys:** `/` searches, `J` and `K` move between stories, and `Esc` goes back.
+
+Saved items, read stories and outlet choices are kept in your browser only.
 
 ## Settings
 
@@ -52,9 +58,9 @@ All settings are environment variables, and all are optional.
 | `GDELT_API_BASE` | `https://api.gdeltproject.org/api/v2/doc/doc` | Where to find GDELT |
 | `GDELT_FIXTURE` | off | Set to `1` to use recorded sample data |
 | `ARCHIVE` | on | Set to `0` to keep no articles. Searches then wait for GDELT, and there are no top stories, live updates or counts |
-| `ARCHIVE_DIR` | a temporary folder | Where to keep the news archive, about 2 GB. A lasting folder saves loading it again after a restart |
+| `ARCHIVE_DIR` | a temporary folder | Where to keep the news archive, about 2.5 GB. A lasting folder saves loading it again after a restart |
 | `ARCHIVE_DAYS` | `7` | Days of news to keep. Fewer take less disk |
-| `TRANSLATE` | on | Set to `0` to turn headline translation off |
+| `TRANSLATE` | on | Set to `0` to turn translation off |
 | `TRANSLATE_DIR` | a temporary folder | Where to keep downloaded translation models |
 | `NODE_USE_ENV_PROXY` | off | Node's own setting: `1` makes it use `HTTPS_PROXY` |
 
@@ -81,7 +87,7 @@ If GDELT is busy, the first results stay and the page says what is missing. Sear
 
 ### The news archive
 
-It looks after itself. At the first start it loads the newest 12 hours in a few seconds, then the rest of the week in the background, which took 2 minutes in a test on a fast connection (about 800 MB). The page says how far back it reaches meanwhile. After that it looks for new articles every 2 minutes, drops those over 7 days old, and fetches again whatever it missed, for example while the server was off. If the file is damaged, it is loaded again. Everything in it is a copy of public files, so it needs no backup.
+It looks after itself. At the first start it loads the newest 12 hours in a few seconds, then the rest of the week in the background, which took 2 minutes in a test on a fast connection (about 800 MB). The page says how far back it reaches meanwhile. After that it looks for new articles every 2 minutes, drops those over 7 days old, and fetches again whatever it missed, for example while the server was off. If the file is damaged, or was made by an older version, it is loaded again. Everything in it is a copy of public files, so it needs no backup.
 
 A week is about 2.8 million articles.
 
@@ -101,7 +107,7 @@ GDELT returns up to 250 articles per search, and the server adds up to 2,000 of 
 
 ## Translation
 
-Headlines are translated by the server itself, using the open models that Mozilla makes for Firefox. No key is needed, and headlines are not sent to a translation service.
+Headlines and summaries are translated by the server itself, using the open models that Mozilla makes for Firefox. No key is needed, and nothing is sent to a translation service.
 
 - 58 languages are covered. Others, such as Armenian, stay as written.
 - A language's model, about 20 to 50 MB, is downloaded from Mozilla the first time it is needed, and checked against the hash in `src/server/translate/models.json`. Point `TRANSLATE_DIR` at a lasting folder to keep the models across restarts.
@@ -123,9 +129,9 @@ Headlines are translated by the server itself, using the open models that Mozill
 | `quick` | no | `1` answers only from memory, never asks GDELT, and sends `204` if there is nothing to answer from |
 | `refresh` | no | `1` asks GDELT again if the cached answer is over 2 minutes old |
 
-The reply is a `NewsResponse`, and errors are an `ErrorResponse`; both are defined in [`src/shared/types.ts`](src/shared/types.ts). `GET /api/translations` takes the same parameters, for a search already made. It sends the headlines in English as they are ready: each line is a JSON list of `Translation`.
+The reply is a `NewsResponse`, and errors are an `ErrorResponse`; both are defined in [`src/shared/types.ts`](src/shared/types.ts). `GET /api/translations` takes the same parameters, for a search already made. It sends the headlines in English as they are ready: each line is a JSON list of `Translation`. Repeat `url` for up to 24 articles to get their summaries instead.
 
-`GET /api/top` gives the home page's stories, as a `TopResponse`. `GET /api/counts` counts new articles for up to 20 searches: repeat `s`, each an encoded search with a `since` time in milliseconds.
+`GET /api/top` gives the home page's stories, as a `TopResponse`. `section` picks one of `world`, `politics`, `business`, `technology`, `science`, `health`, `sport` and `culture`. `GET /api/counts` counts new articles for up to 20 searches: repeat `s`, each an encoded search with a `since` time in milliseconds. `GET /api/topics` takes the same, and adds the 3 newest stories of each, as a `TopicsResponse`.
 
 Error statuses are `400` (bad search), `429` (too many searches), `502` (GDELT failed) and `503` (GDELT is busy).
 
@@ -144,9 +150,9 @@ npm run typecheck && npm test
 `npm run test:browser` drives the built page in Chromium and needs [Playwright](https://playwright.dev/), which Claude Code cloud sessions already have. Those sessions also install the dependencies by themselves, through `.claude/settings.json`.
 
 ```
-src/shared/   types, countries, story grouping, time and query rules used by both sides
+src/shared/   types, countries, story grouping, sections, time and query rules used by both sides
 src/server/   HTTP server, GDELT client, article archive, top stories, cache, rate limit, translation
-src/client/   page, globe, story cards, time chart, side panel, saved items, dialogs
+src/client/   page, story list, reading view, globe, time chart, saved items, outlet choices, dialogs
 scripts/      the globe's dots and borders, made at each build, and the translation model updater
 test/         unit tests, browser checks and the recorded sample
 ```

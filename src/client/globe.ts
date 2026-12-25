@@ -37,6 +37,8 @@ export class Globe {
   private readonly tip = h("div", { className: "tip", hidden: true });
   private paint!: Paint;
   private view: GlobeView = { places: [], now: Date.now(), country: null, playing: false, when: String };
+  /** Whether scrolling zooms. In a small globe it should scroll the page. */
+  zooms = false;
   private lng = -20;
   private lat = 18;
   private zoom = 1;
@@ -136,7 +138,7 @@ export class Globe {
     if (moving || ripples) this.wake();
   }
 
-  /** The globe fills the space the page leaves for it. Where there is room, it runs on behind the cards. */
+  /** The globe fills the space the page leaves for it. On a wide page it reaches a little past it. */
   private place(): { x: number; y: number; radius: number } {
     const outer = this.canvas.getBoundingClientRect();
     const box = this.stage.getBoundingClientRect();
@@ -386,6 +388,7 @@ export class Globe {
     canvas.addEventListener(
       "wheel",
       (event) => {
+        if (!this.zooms) return;
         event.preventDefault();
         this.setFree(true);
         this.zoomTo(this.zoom * Math.exp(-event.deltaY * (event.deltaMode === 1 ? 0.03 : 0.0015)));

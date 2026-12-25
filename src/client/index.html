@@ -14,79 +14,84 @@
   <script src="{{main}}" defer></script>
 </head>
 <body>
-  <canvas id="globe" role="img" aria-label="Globe"></canvas>
+  <a class="skip" href="#main">Skip to the news</a>
   <div id="progress" hidden></div>
 
   <header>
-    <h1><a id="home" href="/">GDELT tracker</a></h1>
-    <form id="search" role="search" class="glass">
+    <h1><a id="home" href="/" data-go>GDELT tracker</a></h1>
+    <form id="search" role="search">
       <button id="submit" class="plain" type="submit" data-icon="search" aria-label="Search"></button>
       <label class="visually-hidden" for="q">Search the news</label>
       <input id="q" name="q" type="search" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Search the news">
       <span id="fresh" hidden></span>
-      <button id="save" class="plain" type="button" aria-pressed="false" hidden></button>
-      <div id="suggest" class="glass" hidden></div>
+      <div id="suggest" hidden></div>
     </form>
     <div class="tools">
-      <button id="share" class="plain glass" type="button" data-icon="share" aria-label="Share or export"></button>
-      <button id="help" class="plain glass" type="button" data-icon="help" aria-label="How to use this page"></button>
-      <button id="theme" class="plain glass" type="button" data-icon="theme" aria-label="Switch theme"></button>
+      <button id="open-globe" class="plain" type="button" data-icon="world" aria-label="Show the globe"></button>
+      <button id="outlets" class="plain" type="button" data-icon="outlets" aria-label="Your outlets"></button>
+      <button id="share" class="plain" type="button" data-icon="share" aria-label="Share or export"></button>
+      <button id="help" class="plain" type="button" data-icon="help" aria-label="How to use this page"></button>
+      <button id="theme" class="plain" type="button" data-icon="theme" aria-label="Switch theme"></button>
     </div>
+    <nav id="tabs" aria-label="Sections"></nav>
   </header>
 
-  <main>
-    <section id="hero" aria-labelledby="title">
-      <button id="back" class="glass" type="button" data-icon="left" hidden><span></span></button>
-      <h2 id="title" dir="auto">Loading</h2>
-      <p id="extent"><b></b> <span></span></p>
-      <p id="translated" hidden><span></span> <button class="link" type="button"></button></p>
-      <div class="actions">
-        <button id="replay" class="solid" type="button" data-icon="play">Watch it spread</button>
-        <button id="read" class="glass" type="button">Read reports</button>
-        <a id="read-one" class="glass" target="_blank" rel="noopener noreferrer">Read the report</a>
-        <button id="keep" class="plain glass" type="button" aria-pressed="false"></button>
+  <div id="page">
+    <main id="main" tabindex="-1">
+      <div id="list-page">
+        <div class="heading">
+          <h2 id="title">Loading</h2>
+          <button id="save" type="button" class="outline" aria-pressed="false" hidden></button>
+        </div>
+        <p id="status-line"><span id="status"></span> <span class="together"><button id="about" class="link" type="button" popovertarget="about-text">How complete is this?</button> <button id="refresh" class="plain small" type="button" data-icon="refresh" aria-label="Check for newer articles"></button></span></p>
+        <p id="summary" class="visually-hidden" aria-live="polite"></p>
+        <div id="filters">
+          <fieldset id="rank" class="segments">
+            <legend class="visually-hidden">Order of stories</legend>
+          </fieldset>
+          <select id="timespan" aria-label="Period"></select>
+          <select id="country" aria-label="Country"></select>
+          <select id="language" aria-label="Language"></select>
+          <label id="english-row" hidden><input id="english" type="checkbox"> In English <span id="translating" aria-live="polite"></span></label>
+          <label id="hide-read-row"><input id="hide-read" type="checkbox"> Hide read</label>
+          <button id="clear" class="link" type="button" hidden>Clear filters</button>
+        </div>
+        <button id="new-articles" class="solid" type="button" hidden></button>
+        <p id="missing" hidden>The story in this link is no longer in the list.</p>
+        <div id="notice" hidden></div>
+        <ol id="list"></ol>
       </div>
-      <div id="advice"></div>
-      <p id="status-line"><span id="status"></span> <span class="together"><button id="about" class="link" type="button" popovertarget="about-text">How complete is this?</button> <button id="refresh" class="plain" type="button" data-icon="refresh" aria-label="Check for newer articles"></button></span></p>
-      <p id="summary" class="visually-hidden" aria-live="polite"></p>
-    </section>
-    <div id="stage">
-      <button id="follow" class="glass" type="button" hidden>Follow the story</button>
-    </div>
-  </main>
+      <article id="story" aria-labelledby="story-title" hidden></article>
+    </main>
 
-  <button id="new-articles" class="solid" type="button" hidden></button>
-
-  <section id="stories" aria-label="Stories">
-    <div class="controls">
-      <div class="filters">
-      <fieldset id="rank" class="segments">
-        <legend class="visually-hidden">Order of stories</legend>
-      </fieldset>
-      <select id="timespan" class="glass" aria-label="Period"></select>
-      <select id="country" class="glass" aria-label="Country"></select>
-      <select id="language" class="glass" aria-label="Language"></select>
-      <label id="english-row" class="glass" hidden><input id="english" type="checkbox"> In English <span id="translating" aria-live="polite"></span></label>
-      <button id="clear" class="quiet" type="button" hidden>Clear filters</button>
+    <aside id="side" aria-label="Where and when">
+      <div class="side-head">
+        <h2 id="shown"></h2>
+        <p id="extent"></p>
+        <div class="actions" id="globe-actions">
+          <button id="replay" class="solid" type="button" data-icon="play">Watch it spread</button>
+          <button id="read-shown" class="outline" type="button">Read the story</button>
+          <button id="previous" class="plain" type="button" data-icon="left" aria-label="Previous story"></button>
+          <button id="next" class="plain" type="button" data-icon="right" aria-label="Next story"></button>
+        </div>
       </div>
-      <div class="steps">
-        <button id="all" class="glass" type="button" data-icon="list"><span></span></button>
-        <button id="previous" class="plain glass" type="button" data-icon="left" aria-label="Previous story"></button>
-        <button id="next" class="plain glass" type="button" data-icon="right" aria-label="Next story"></button>
+      <div id="stage">
+        <canvas id="globe" role="img" aria-label="Globe"></canvas>
+        <button id="expand" class="plain" type="button"></button>
+        <button id="follow" class="outline" type="button" hidden>Follow the story</button>
       </div>
-    </div>
-    <div id="strip"></div>
-  </section>
+      <section id="places" aria-label="Countries reporting"></section>
+      <section id="dock" aria-label="Time">
+        <ul class="ages" aria-label="Colours">
+          <li class="age-new">Under 1 hour</li>
+          <li class="age-recent">Under 6 hours</li>
+          <li class="age-older">Older</li>
+        </ul>
+      </section>
+    </aside>
+  </div>
 
-  <section id="dock" class="glass" aria-label="Time">
-    <ul class="ages" aria-label="Colours">
-      <li class="age-new">Under 1 hour</li>
-      <li class="age-recent">Under 6 hours</li>
-      <li class="age-older">Older</li>
-    </ul>
-  </section>
-
-  <aside id="panel" class="glass" aria-label="Details" hidden></aside>
+  <div id="outlet-menu" popover role="menu"></div>
   <div id="about-text" popover></div>
 
   <dialog id="share-dialog" aria-labelledby="share-title">
@@ -112,22 +117,35 @@
       <h2 id="help-title">How to use this page</h2>
       <button class="plain" type="button" data-icon="close" data-close aria-label="Close"></button>
     </div>
-    <p>Start from the most covered stories, or search for a topic. Several words are searched as an exact phrase. To combine terms, use brackets: <kbd>("wild fire" OR bushfire)</kbd></p>
+    <p>Start from a section, or search for a topic. All your words have to match, in any order. Use quotes for an exact phrase, brackets for either of two words, and a minus sign to leave a word out: <kbd>"interest rates" (cut OR rise) -crypto</kbd></p>
     <dl>
       <dt>Stories</dt>
-      <dd>Reports with similar headlines are shown as one story. Pick one to see where it was reported. The list button shows every story at once. Reports in different languages stay separate.</dd>
+      <dd>Reports with similar headlines are shown as one story. Open it to compare what outlets say, then read the full article at the outlet you choose. Reports in different languages stay separate.</dd>
+      <dt>Read and unread</dt>
+      <dd>Stories you have opened are dimmed. If they gain reports, the list says how many.</dd>
+      <dt>Outlets</dt>
+      <dd>Use the three dots beside a report to prefer or hide its outlet. Preferred outlets supply the headline and summary where they can, and hidden ones disappear.</dd>
+      <dt>Your topics</dt>
+      <dd>Save a search, and its newest stories appear on the home page. The star beside a story keeps it under <b>Saved</b>, also after it has left the news.</dd>
       <dt>Globe</dt>
-      <dd>Lit countries have outlets reporting the story, which may not be where it happened. Taller beams mean more reports. Drag to turn it, scroll or pinch to zoom, and select a country to see only its outlets. The shading is daylight at the time shown.</dd>
+      <dd>Lit countries have outlets reporting the story you point at, which may not be where it happened. Taller beams mean more outlets. Select a country to see only its outlets. The shading is daylight at the time shown.</dd>
       <dt>Time</dt>
-      <dd>Press play to watch the news build up, or drag through the chart. Stories, countries and counts change to what was known then. <b>Watch it spread</b> plays one story from its first report.</dd>
-      <dt>Saved stories</dt>
-      <dd>Use the star beside a story to keep it. <b>Saved</b> on the home page lists them, also after they have left the news.</dd>
-      <dt>Saved searches</dt>
-      <dd>Use the star in the search box to keep a search. It is then offered when you select the box, and the number shows what is new since you last looked. They are kept in this browser only.</dd>
+      <dd>Press play to watch the news build up, or drag through the chart. <b>Watch it spread</b> plays one story from its first report.</dd>
       <dt>Translation</dt>
-      <dd>Headlines are translated into English by a program, so expect some mistakes. You can see the original of each one. <b>Read in English</b> opens the whole article in Google Translate.</dd>
+      <dd>Headlines and summaries are translated into English by a program, so expect some mistakes. You can see the original of each one. <b>Read in English</b> opens the whole article in Google Translate.</dd>
+      <dt>Keyboard</dt>
+      <dd><kbd>/</kbd> searches, <kbd>J</kbd> and <kbd>K</kbd> move between stories, and <kbd>Esc</kbd> goes back.</dd>
     </dl>
+    <p>Read stories, outlets and saved items are kept in this browser only.</p>
     <p>Articles come from the <a href="https://www.gdeltproject.org/" target="_blank" rel="noopener">GDELT Project</a>, which updates every 15 minutes.</p>
+  </dialog>
+
+  <dialog id="outlets-dialog" aria-labelledby="outlets-title">
+    <div class="dialog-head">
+      <h2 id="outlets-title">Your outlets</h2>
+      <button class="plain" type="button" data-icon="close" data-close aria-label="Close"></button>
+    </div>
+    <div id="outlets-list"></div>
   </dialog>
 
   <div id="toast" role="status"></div>

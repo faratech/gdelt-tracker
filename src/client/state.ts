@@ -1,13 +1,17 @@
+import { findCountry } from "../shared/countries.ts";
 import type { SearchQuery } from "../shared/query.ts";
+import type { Section } from "../shared/sections.ts";
 import { reach, type Story } from "../shared/stories.ts";
 import { HOUR, TIMESPANS } from "../shared/time.ts";
 import type { Article, NewsResponse } from "../shared/types.ts";
 import type { Failure } from "./api.ts";
+import type { ReadStories } from "./prefs.ts";
 
 export type View = "home" | "search";
-/** The order of the stories. Rising and saved also leave stories out. */
-export type Rank = "covered" | "rising" | "newest" | "relevance" | "saved";
-export type PanelTab = "stories" | "reports" | "headlines" | "countries";
+/** The parts of the home page. */
+export type Tab = "top" | Section | "saved";
+/** The order of the stories. Rising also leaves stories out. */
+export type Rank = "covered" | "rising" | "newest" | "relevance";
 export interface Period {
   from: number;
   to: number;
@@ -16,6 +20,7 @@ export interface Period {
 export interface State {
   /** The most covered stories, or the results of a search. */
   view: View;
+  tab: Tab;
   /** What was searched. query.country is set only for a country-only search. */
   query: SearchQuery;
   data: NewsResponse | null;
@@ -38,15 +43,27 @@ export interface State {
   at: number | null;
   /** Time is running: through one story, or through everything. */
   playing: "story" | "all" | null;
-  /** The chosen story. Null shows the leading story at home, and all results of a search. */
+  /** The story on the globe. Null shows them all together. */
   focus: string | null;
+  /** That story is open for reading, in place of the list. */
+  reading: boolean;
+  /** The story in the address, which is opened once it has been loaded. */
+  wanted: string | null;
+  /** The story pointed at in the list, which the globe shows meanwhile. */
+  hover: string | null;
+  /** The globe fills the page. */
+  globe: boolean;
   rank: Rank;
-  panel: PanelTab | null;
+  read: ReadStories;
+  /** Leave stories that were read out of the list, until they gain reports. */
+  hideRead: boolean;
   /** Headlines in English, by article address. */
   translations: Map<string, string>;
   translating: boolean;
   /** Show the English headlines, where there are any. */
   english: boolean;
+  /** Summaries in English, by article address. They are fetched for the story being read. */
+  summaries: Map<string, string>;
   /** Articles whose original headline was asked for. */
   originals: Set<string>;
 }
@@ -61,14 +78,20 @@ export interface Standing {
   /** Outlets that joined lately. */
   rising: number;
   reach: number;
+  /** Reports since it was read. Null if it was not. */
+  gained: number | null;
 }
 
 export interface Moment {
   now: number;
   period: Period;
   ranked: Standing[];
-  /** The story to show. Null when a search shows all its results, or nothing was found. */
+  /** Those of them to list. */
+  listed: Standing[];
+  /** The story that was chosen, if any. */
   focus: Standing | null;
+  /** The story on the globe: the one pointed at, or else the chosen one. */
+  shown: Standing | null;
 }
 
 /** The share of the period that counts as lately: 2 hours of the home page's 12. */
@@ -76,7 +99,7 @@ const LATELY = 1 / 6;
 
 export function period(state: State): Period {
   const to = state.data?.fetchedAt ?? Date.now();
-  if (state.rank === "saved" && state.kept.length > 0) {
+  if (isSaved(state) && state.kept.length > 0) {
     // A saved story can be older than anything else on the page.
     const times = state.kept.flatMap((s) => s.articles.flatMap((a) => a.seenAt ?? []));
     return { from: Math.min(to - HOUR, ...times), to };
@@ -107,14 +130,16 @@ export function sameStory(stories: Story[], story: Story): Story | undefined {
   return stories.find((s) => s.key === story.key) ?? stories.find((s) => s.articles.some((a) => urls.has(a.url)));
 }
 
-/** The stories to choose from, before any filter. */
-export const candidates = (state: State): Story[] => (state.rank === "saved" ? keptStories(state) : state.stories);
+export const isSaved = (state: State): boolean => state.view === "home" && state.tab === "saved";
 
-function stand(story: Story, pass: (a: Article) => boolean, lately: number): Standing {
+/** The stories to choose from, before any filter. */
+export const candidates = (state: State): Story[] => (isSaved(state) ? keptStories(state) : state.stories);
+
+function stand(story: Story, pass: (a: Article) => boolean, lately: number, read: ReadStories): Standing {
   const seen = story.articles.filter(pass);
   const countries = new Set(seen.map((a) => a.country).filter(Boolean)).size;
   const recent = seen.filter((a) => (a.seenAt ?? 0) > lately);
-  return { story, seen, outlets: outlets(seen), countries, rising: outlets(recent), reach: reach(seen, countries) };
+  return { story, seen, outlets: outlets(seen), countries, rising: outlets(recent), reach: reach(seen, countries), gained: read.gained(story.articles) };
 }
 
 export const outlets = (articles: Article[]): number => new Set(articles.map((a) => a.domain)).size;
@@ -125,16 +150,14 @@ export function look(state: State, clock = Date.now()): Moment {
   const lately = (state.at ?? span.to) - (span.to - span.from) * LATELY;
   const pass = passes(state);
   const all = candidates(state);
-  const standing = all.map((story) => stand(story, pass, lately));
+  const standing = all.map((story) => stand(story, pass, lately, state.read));
   const ranked = order(standing.filter((s) => s.seen.length > 0 && (state.rank !== "rising" || s.rising > 0)), state);
 
-  let focus = ranked.find((s) => s.story.key === state.focus) ?? null;
-  // While moving through time, stay with the chosen story even where it has no reports.
-  if (!focus && state.focus && (state.playing === "story" || state.at !== null)) {
-    focus = standing.find((s) => s.story.key === state.focus) ?? null;
-  }
-  if (!focus && (state.view === "home" || state.rank === "saved")) focus = ranked[0] ?? null;
-  return { now, period: span, ranked, focus };
+  // A chosen story stays even where the filters leave it no reports.
+  const find = (key: string | null): Standing | null => (key === null ? null : (standing.find((s) => s.story.key === key) ?? null));
+  const focus = find(state.focus);
+  const listed = state.hideRead ? ranked.filter((s) => s.gained !== 0) : ranked;
+  return { now, period: span, ranked, listed, focus, shown: find(state.hover) ?? focus };
 }
 
 function order(stories: Standing[], { rank, view }: State): Standing[] {
@@ -142,7 +165,7 @@ function order(stories: Standing[], { rank, view }: State): Standing[] {
   const match = (s: Standing): number => Math.max(...s.seen.map((a) => a.relevance));
   // One site can fill a search with near copies, so outlets count there; at home each outlet is already counted once.
   const wide = (s: Standing): number => (view === "home" ? s.reach : s.outlets);
-  const scores: Record<Rank, (s: Standing) => number> = { covered: wide, rising: (s) => s.rising, newest, relevance: match, saved: newest };
+  const scores: Record<Rank, (s: Standing) => number> = { covered: wide, rising: (s) => s.rising, newest, relevance: match };
   return stories
     .map((s) => ({ s, score: scores[rank](s), newest: newest(s) }))
     .sort((a, b) => b.score - a.score || b.newest - a.newest)
@@ -167,3 +190,26 @@ export function headline(state: State, article: Article): { title: string; trans
 }
 
 export const isForeign = (a: Article): boolean => a.language !== "" && a.language !== "English";
+
+/** A summary to show, in English where there is a translation. */
+export const summaryOf = (state: State, article: Article): string =>
+  (state.english && !state.originals.has(article.url) ? state.summaries.get(article.url) : undefined) ?? article.summary;
+
+/** Every report of a story up to now, whatever the country filter. */
+export function everywhere(focus: Standing, state: State): Article[] {
+  return focus.story.articles.filter(
+    (a) => (state.language === null || a.language === state.language) && (state.at === null || (a.seenAt !== null && a.seenAt <= state.at)),
+  );
+}
+
+export const byTime = (ranked: Standing[]): Article[] => ranked.flatMap((s) => s.seen).sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0));
+
+/** "162 outlets", "in 3 countries" */
+export function extent(articles: Article[]): { outlets: number; where: string } {
+  const countries = countBy(articles, "country");
+  const where = countries.length === 0 ? "" : countries.length === 1 ? `in ${countries[0]?.[0]}` : `in ${countries.length} countries`;
+  return { outlets: outlets(articles), where };
+}
+
+/** The search with the country that was picked, as someone would save it. */
+export const asked = ({ query, country }: State): SearchQuery => ({ ...query, country: findCountry(country) ?? null });

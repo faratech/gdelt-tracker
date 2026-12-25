@@ -1,5 +1,6 @@
+import type { Section } from "../shared/sections.ts";
 import { paramsFromQuery, type SearchQuery } from "../shared/query.ts";
-import type { ErrorResponse, NewsResponse, TopResponse, Translation } from "../shared/types.ts";
+import type { ErrorResponse, NewsResponse, TopicsResponse, TopResponse, Translation } from "../shared/types.ts";
 
 export type Failure = ErrorResponse["error"] | { code: "offline"; message: string };
 
@@ -35,8 +36,8 @@ export function fetchQuick(query: SearchQuery, signal: AbortSignal): Promise<New
   return get<NewsResponse>(`/api/news?${params}`, signal);
 }
 
-export async function fetchTop(signal: AbortSignal): Promise<TopResponse> {
-  const top = await get<TopResponse>("/api/top", signal);
+export async function fetchTop(section: Section | null, signal: AbortSignal): Promise<TopResponse> {
+  const top = await get<TopResponse>(section ? `/api/top?section=${section}` : "/api/top", signal);
   if (!top) throw new ApiError({ code: "internal", message: "The server sent an empty answer." });
   return top;
 }
@@ -58,13 +59,18 @@ async function get<T>(address: string, signal: AbortSignal): Promise<T | null> {
   );
 }
 
-/** Receive the headlines of a search in English, a few at a time. */
+export const fetchTopics = (params: URLSearchParams, signal: AbortSignal): Promise<TopicsResponse | null> => get(`/api/topics?${params}`, signal);
+
+/** Receive the headlines of a search in English, a few at a time, or the summaries of some of its articles. */
 export async function fetchTranslations(
   query: SearchQuery,
+  summariesOf: string[],
   signal: AbortSignal,
   onBatch: (batch: Translation[]) => void,
 ): Promise<void> {
-  const response = await fetch(`/api/translations?${paramsFromQuery(query)}`, { signal });
+  const params = paramsFromQuery(query);
+  for (const url of summariesOf) params.append("url", url);
+  const response = await fetch(`/api/translations?${params}`, { signal });
   if (!response.ok || !response.body) return;
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let text = "";

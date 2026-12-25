@@ -2,7 +2,8 @@ import { findCountry } from "../shared/countries.ts";
 import { keywordProblem, paramsFromQuery, queryKey, type SearchQuery } from "../shared/query.ts";
 import { isTimespan } from "../shared/time.ts";
 import { toStory, type Story } from "../shared/stories.ts";
-import type { Article, CountsResponse } from "../shared/types.ts";
+import type { Article, CountsResponse, Topic } from "../shared/types.ts";
+import { fetchTopics } from "./api.ts";
 import { storage } from "./dom.ts";
 
 export interface Saved {
@@ -11,7 +12,12 @@ export interface Saved {
   seen: number;
   /** Articles since then. Null if not known. */
   fresh: number | null;
+  /** Its newest stories, once the home page has asked for them. */
+  topic: Topic | null;
 }
+
+/** Searches shown with their stories on the home page. */
+const ON_HOME = 6;
 
 export const MAX_SAVED = 20;
 const KEY = "saved";
@@ -43,7 +49,7 @@ export class SavedSearches {
   toggle(query: SearchQuery, seen: number): boolean {
     const known = this.find(query);
     if (!known && this.list.length >= MAX_SAVED) return false;
-    this.list = known ? this.list.filter((s) => s !== known) : [{ query, seen, fresh: 0 }, ...this.list];
+    this.list = known ? this.list.filter((s) => s !== known) : [{ query, seen, fresh: 0, topic: null }, ...this.list];
     this.write();
     return true;
   }
@@ -60,16 +66,27 @@ export class SavedSearches {
   async count(): Promise<void> {
     if (this.list.length === 0) return;
     const asked = [...this.list];
-    const params = new URLSearchParams();
-    for (const { query, seen } of asked) {
-      const search = paramsFromQuery(query);
-      search.set("since", String(seen));
-      params.append("s", String(search));
-    }
-    const response = await fetch(`/api/counts?${params}`).catch(() => null);
+    const response = await fetch(`/api/counts?${toParams(asked)}`).catch(() => null);
     if (!response?.ok) return;
     const { counts } = (await response.json()) as CountsResponse;
     asked.forEach((saved, i) => (saved.fresh = counts[i] ?? null));
+    this.onChange();
+  }
+
+  /** The searches whose stories the home page shows. */
+  onHome(): readonly Saved[] {
+    return this.list.slice(0, ON_HOME);
+  }
+
+  async loadTopics(): Promise<void> {
+    const asked = [...this.onHome()];
+    if (asked.length === 0) return;
+    const answer = await fetchTopics(toParams(asked), new AbortController().signal).catch(() => null);
+    if (!answer) return;
+    asked.forEach((saved, i) => {
+      saved.topic = answer.topics[i] ?? null;
+      saved.fresh = saved.topic?.fresh ?? saved.fresh;
+    });
     this.onChange();
   }
 
@@ -77,6 +94,16 @@ export class SavedSearches {
     storage.set(KEY, JSON.stringify(this.list.map(({ query, seen }) => [String(paramsFromQuery(query)), seen])));
     this.onChange();
   }
+}
+
+function toParams(searches: readonly Saved[]): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const { query, seen } of searches) {
+    const search = paramsFromQuery(query);
+    search.set("since", String(seen));
+    params.append("s", String(search));
+  }
+  return params;
 }
 
 /** Read what is stored, dropping anything unusable. */
@@ -95,7 +122,7 @@ function read(): Saved[] {
     const q = params.get("q") ?? "";
     const timespan = params.get("timespan");
     if (keywordProblem(q) || !isTimespan(timespan)) return [];
-    return [{ query: { q, timespan, country: findCountry(params.get("country")) ?? null }, seen, fresh: null }];
+    return [{ query: { q, timespan, country: findCountry(params.get("country")) ?? null }, seen, fresh: null, topic: null }];
   });
 }
 
@@ -124,7 +151,7 @@ export function readStories(): Story[] {
   }
   if (!Array.isArray(stored)) return [];
   return stored.slice(0, MAX_STORIES).flatMap((entry: unknown) => {
-    const articles = Array.isArray(entry) ? entry.filter(isArticle).map((a) => ({ ...a, relevance: 0 })) : [];
+    const articles = Array.isArray(entry) ? entry.filter(isArticle).map((a) => ({ ...a, summary: typeof a.summary === "string" ? a.summary : "", relevance: 0 })) : [];
     return articles.length > 0 ? [toStory(articles)] : [];
   });
 }
