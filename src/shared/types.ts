@@ -1,0 +1,89 @@
+export interface Article {
+  url: string;
+  title: string;
+  /** The outlet's own summary. Empty where there is none, as in GDELT's search results. */
+  summary: string;
+  /** When GDELT first saw the article, in epoch milliseconds. Null if unreadable. */
+  seenAt: number | null;
+  image: string | null;
+  domain: string;
+  language: string;
+  /** Country the outlet publishes from; empty when GDELT does not know. */
+  country: string;
+  /** 0 to 10, from how closely the headline matches the search. */
+  relevance: number;
+}
+
+export interface NewsResponse {
+  query: { q: string; timespan: string; country: string | null };
+  /** When GDELT answered, in epoch milliseconds. */
+  fetchedAt: number;
+  /** True when GDELT could not be reached and this is an earlier answer. */
+  stale: boolean;
+  /** True when the server is running on recorded sample data. */
+  sample: boolean;
+  /** True when /api/translations can translate the headlines. */
+  translates: boolean;
+  /**
+   * True when these are only the server's own matches, by headline and summary.
+   * Ask again with wait=1 to add GDELT's full-text results.
+   */
+  pending: boolean;
+  /** True when there may be more articles than are given here. */
+  capped: boolean;
+  /** Articles from before this time may be missing. Null if the whole period is covered. */
+  coveredFrom: number | null;
+  articles: Article[];
+}
+
+/** The most widely covered stories. Each is a list of reports, newest first. */
+export interface TopResponse {
+  /** How far back the stories go. */
+  hours: number;
+  fetchedAt: number;
+  sample: boolean;
+  stories: Article[][];
+}
+
+/** A story that has a page of its own. */
+export interface StoryResponse {
+  /** The address of its page. */
+  path: string;
+  /** Its reports, newest first. */
+  articles: Article[];
+}
+
+/** The newest stories of a search, in brief. */
+export interface Topic {
+  /** Articles gained since the time that was asked about. */
+  fresh: number;
+  stories: { outlets: number; countries: number; newest: number; /** A few of its reports. */ articles: Article[] }[];
+}
+
+/** One for each search asked about, or null if that needs GDELT's own search. */
+export interface TopicsResponse {
+  topics: (Topic | null)[];
+}
+
+/** How many articles a search has gained, or null if that needs GDELT's own search. */
+export interface CountsResponse {
+  counts: (number | null)[];
+}
+
+/** One headline or summary in English. /api/translations sends a list of these on each line. */
+export interface Translation {
+  url: string;
+  text: string;
+}
+
+export type ErrorCode =
+  | "bad_request"
+  | "rate_limited"
+  | "upstream_busy"
+  | "upstream_failed"
+  | "not_found"
+  | "internal";
+
+export interface ErrorResponse {
+  error: { code: ErrorCode; message: string; retryAfter?: number };
+}

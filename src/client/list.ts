@@ -1,0 +1,139 @@
+import { idOf } from "../shared/links.ts";
+import { sought } from "../shared/query.ts";
+import type { Article } from "../shared/types.ts";
+import { bestAccount } from "../shared/accounts.ts";
+import { addressOf } from "./address.ts";
+import { h, plural } from "./dom.ts";
+import { age, marked, namesOf, Pages, picture, starButton } from "./parts.ts";
+import { headline, isForeign, sameStory, summaryOf, type Moment, type Standing, type State } from "./state.ts";
+
+export interface ListEvents {
+  /** A story is pointed at, or none any more. */
+  hover: (key: string | null) => void;
+  keep: (standing: Standing) => void;
+  prefers: (article: Article) => boolean;
+}
+
+/** How long to point at a story before the globe turns to it. */
+const DWELL_MS = 180;
+/** The person's own topics come after this many stories. */
+const BEFORE_TOPICS = 4;
+
+/** The stories, to look through and choose from. */
+export class StoryList {
+  private readonly root: HTMLOListElement;
+  private readonly events: ListEvents;
+  private readonly pages: Pages;
+  private readonly topics = h("li", { className: "topics-row" });
+  private rows = new Map<string, { signature: string; element: HTMLLIElement }>();
+  private subject = "";
+  private latest: (() => void) | null = null;
+  private dwell: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(root: HTMLOListElement, events: ListEvents) {
+    this.root = root;
+    this.events = events;
+    this.pages = new Pages(20, () => this.latest?.());
+    const point = (event: Event): void => {
+      const key = event.target instanceof Element ? (event.target.closest<HTMLElement>("[data-key]")?.dataset.key ?? null) : null;
+      clearTimeout(this.dwell);
+      this.dwell = setTimeout(() => events.hover(key), DWELL_MS);
+    };
+    root.addEventListener("pointerover", (event) => {
+      if (event.pointerType === "mouse") point(event);
+    });
+    root.addEventListener("focusin", point);
+    for (const type of ["pointerleave", "focusout"]) {
+      root.addEventListener(type, () => {
+        clearTimeout(this.dwell);
+        this.dwell = setTimeout(() => events.hover(null), DWELL_MS);
+      });
+    }
+  }
+
+  /** Move to the next or previous story with the keyboard. */
+  step(by: 1 | -1): void {
+    const links = [...this.root.querySelectorAll<HTMLElement>(".story-link")];
+    const at = links.findIndex((link) => link === document.activeElement);
+    const next = links[at < 0 ? 0 : at + by];
+    next?.focus();
+    next?.closest("li")?.scrollIntoView({ block: "nearest" });
+  }
+
+  /** @param topics What to show among the stories, if anything. */
+  update(state: State, moment: Moment, topics: HTMLElement | null): void {
+    this.latest = () => this.update(state, moment, topics);
+    const subject = `${state.view} ${state.tab} ${state.query.q} ${state.rank}`;
+    if (subject !== this.subject) {
+      this.subject = subject;
+      this.pages.reset();
+    }
+    const listed = moment.listed.slice(0, this.pages.shown);
+    const words = state.view === "search" ? sought(state.query.q) : [];
+    const rows = new Map<string, { signature: string; element: HTMLLIElement }>();
+    for (const [i, standing] of listed.entries()) {
+      const { key } = standing.story;
+      const large = i === 0 && state.view === "home" && state.tab !== "saved";
+      const signature = this.signature(state, standing, moment.now, large, words);
+      const known = this.rows.get(key);
+      if (known?.signature === signature) rows.set(key, known);
+      else {
+        const element = this.row(state, standing, moment.now, large, words);
+        // A new row takes over the focus of the one it replaces.
+        const focused = known?.element.contains(document.activeElement) ? document.activeElement?.className : undefined;
+        known?.element.replaceWith(element);
+        if (focused) [...element.querySelectorAll<HTMLElement>("a, button")].find((e) => e.className === focused)?.focus({ preventScroll: true });
+        rows.set(key, { signature, element });
+      }
+    }
+    this.rows = rows;
+
+    const wanted: HTMLElement[] = [...rows.values()].map((r) => r.element);
+    if (topics && wanted.length > 0) {
+      if (this.topics.firstChild !== topics) this.topics.replaceChildren(topics);
+      wanted.splice(BEFORE_TOPICS, 0, this.topics);
+    }
+    // Only what moved is touched, so that the place, the focus and a click in progress are kept.
+    const keep = new Set<Element>(wanted);
+    for (const child of [...this.root.children]) if (!keep.has(child)) child.remove();
+    for (const [i, element] of wanted.entries()) if (this.root.children[i] !== element) this.root.insertBefore(element, this.root.children[i] ?? null);
+    this.pages.watch(this.root, moment.listed.length);
+  }
+
+  private signature(state: State, { story, seen, outlets, countries, gained }: Standing, now: number, large: boolean, words: string[]): string {
+    const { title } = headline(state, story.lead);
+    const minutes = Math.floor((now - (seen[0]?.seenAt ?? 0)) / 60_000);
+    const kept = sameStory(state.kept, story) !== undefined;
+    return JSON.stringify([title, story.lead.url, story.articles.length, outlets, countries, gained, minutes, large, kept, words, this.events.prefers(story.lead), state.country]);
+  }
+
+  private row(state: State, standing: Standing, now: number, large: boolean, words: string[]): HTMLLIElement {
+    const { story, seen, outlets, countries, gained } = standing;
+    const { prefers } = this.events;
+    const { title, translated } = headline(state, story.lead);
+    const link = h("a", { className: "story-link", href: addressOf(state, { story: idOf(story.key), title: story.lead.title }), dir: "auto" }, ...marked(title, words));
+    link.dataset.go = "";
+
+    const account = bestAccount(story, prefers);
+    // A summary in another language says nothing under an English headline.
+    const summary = account && !(translated && isForeign(account) && !state.summaries.has(account.url)) ? summaryOf(state, account) : "";
+    const meta = h(
+      "p",
+      { className: "meta" },
+      age(seen[0]?.seenAt ?? null, now),
+      h("span", null, namesOf(seen, story.lead, prefers)),
+      countries > 1 && h("span", null, `${countries} countries`),
+      countries === 1 && outlets === 1 && h("span", null, story.lead.country),
+      gained !== null && gained > 0 && h("b", { className: "gained" }, `${plural(gained, "new report")} since you read it`),
+      starButton(sameStory(state.kept, story) !== undefined, () => this.events.keep(standing)),
+    );
+    const element = h(
+      "li",
+      { className: `story${large ? " is-large" : ""}${gained === 0 ? " is-read" : ""}` },
+      h("div", { className: "story-text" }, h("h3", null, link), summary !== "" && h("p", { className: "story-summary", dir: "auto" }, ...marked(summary, words)), meta),
+      picture(story, large ? "large" : "small"),
+    );
+    element.dataset.key = story.key;
+    return element;
+  }
+}

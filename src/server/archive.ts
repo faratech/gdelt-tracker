@@ -1,0 +1,123 @@
+import { Worker } from "node:worker_threads";
+import type { SearchQuery } from "../shared/query.ts";
+import { MINUTE, TIMESPANS } from "../shared/time.ts";
+import type { Article } from "../shared/types.ts";
+import { toMatch } from "./match.ts";
+import { relevance } from "./relevance.ts";
+import { isDamaged, Store } from "./store.ts";
+import type { Status } from "./updater.ts";
+
+const MAX_FOUND = 2000;
+
+export interface Found {
+  articles: Article[];
+  /** There were more matches than are given. */
+  capped: boolean;
+  updatedAt: number;
+  /** Articles from before this time may be missing, as they are still being loaded. */
+  coveredFrom: number;
+}
+
+/**
+ * The last days of GDELT's article lists, searched on this server in
+ * milliseconds. They have headlines and summaries only, where GDELT searches
+ * the full text of articles, so this finds fewer.
+ */
+export class Archive {
+  private store: Store;
+  private readonly now: () => number;
+  private status: Status | null = null;
+  private ready!: () => void;
+  /** Settles once there is enough to answer from. */
+  readonly loaded = new Promise<void>((resolve) => (this.ready = resolve));
+  /** Called after new articles are loaded. */
+  onArticles: () => void = () => undefined;
+  /** Called when the file turns out to be damaged. */
+  onDamage: () => void = () => undefined;
+
+  constructor(store: Store, now = Date.now) {
+    [this.store, this.now] = [store, now];
+  }
+
+  /** Take news of the loading, which happens elsewhere. */
+  update(status: Status): void {
+    this.status = status;
+    this.ready();
+    if (status.added) this.onArticles();
+  }
+
+  /** Read from another store from now on. Until it reports, searches go to GDELT. */
+  replace(store: Store): void {
+    this.store.close();
+    this.store = store;
+    this.status = null;
+  }
+
+  /** Every recent article in one language, newest first. */
+  *recent(ms: number, language: string): Generator<Article> {
+    for (const article of this.watch(this.store.recent(this.now() - ms, language))) yield { ...article, relevance: 0 };
+  }
+
+  /** Newest matches first, or null if this cannot answer the search. */
+  search(query: SearchQuery): Found | null {
+    const match = this.status && toMatch(query.q);
+    if (!this.status || !match) return null;
+    const { updatedAt, coveredFrom } = this.status;
+    const urls = new Set<string>();
+    const titles = new Set<string>();
+    const articles: Article[] = [];
+    const since = this.now() - TIMESPANS[query.timespan].ms;
+    for (const article of this.watch(this.store.search(match, since, query.country?.name ?? null))) {
+      const key = article.title.toLowerCase();
+      if (urls.has(article.url) || titles.has(key)) continue;
+      if (articles.length === MAX_FOUND) return { articles, capped: true, updatedAt, coveredFrom };
+      urls.add(article.url);
+      titles.add(key);
+      articles.push({ ...article, relevance: relevance(article.title, query.q) });
+    }
+    return this.status && { articles, capped: false, updatedAt, coveredFrom };
+  }
+
+  /** Pass on what is read. A damaged file ends the reading and is reported, and searches go to GDELT meanwhile. */
+  private *watch<T>(rows: Iterable<T>): Generator<T> {
+    try {
+      yield* rows;
+    } catch (error) {
+      if (!isDamaged(error)) throw error;
+      this.status = null;
+      this.onDamage();
+    }
+  }
+}
+
+/** What the loading thread sends: how far it is, or that the file is damaged. */
+export type Message = Status | "damaged";
+
+/** Open the archive in this file, and keep it up to date on a thread of its own. */
+export function openArchive(path: string, days: number): Archive {
+  const archive = new Archive(new Store(path));
+  const begin = (): void => {
+    const worker = new Worker(new URL("./archive-worker.js", import.meta.url), { workerData: { path, days } });
+    let damaged = false;
+    archive.onDamage = () => {
+      damaged = true;
+      void worker.terminate();
+    };
+    worker.on("message", (message: Message) => {
+      if (message === "damaged") damaged = true;
+      else archive.update(message);
+    });
+    worker.on("error", (error) => console.error("The news loader stopped.", error));
+    worker.on("exit", () => {
+      if (damaged) {
+        // It only held copies of public files, so they are fetched again.
+        console.error("The news archive was damaged, and is being loaded again.");
+        archive.replace(new Store(path, true));
+      }
+      setTimeout(begin, damaged ? 0 : MINUTE).unref();
+    });
+    worker.unref();
+  };
+  begin();
+  return archive;
+}

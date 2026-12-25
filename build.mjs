@@ -1,0 +1,140 @@
+import { spawn } from "node:child_process";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import * as esbuild from "esbuild";
+import { globeShapes } from "./scripts/land.ts";
+
+const watch = process.argv.includes("--watch");
+const out = "dist/public";
+
+await rm("dist", { recursive: true, force: true });
+await mkdir(out, { recursive: true });
+
+/** Write index.html with the hashed names of the files it needs. */
+const page = {
+  name: "page",
+  setup(build) {
+    build.onEnd(async ({ metafile, errors }) => {
+      if (errors.length > 0) return;
+      const built = Object.entries(metafile.outputs);
+      const entry = (source) => {
+        const found = built.find(([, output]) => output.entryPoint === source);
+        return found[0].slice(out.length);
+      };
+      const font = (name) => built.find(([path]) => path.includes(`${name}-normal`) && path.endsWith(".woff2"))[0].slice(out.length);
+      const html = (await readFile("src/client/index.html", "utf8"))
+        .replace("{{styles}}", entry("src/client/styles.css"))
+        .replace("{{theme}}", entry("src/client/theme.ts"))
+        .replace("{{title-font}}", font("bricolage-grotesque-latin-opsz"))
+        .replace("{{text-font}}", font("geist-latin-wght"))
+        .replace("{{main}}", entry("src/client/main.ts"));
+      await writeFile(`${out}/index.html`, html);
+      await cp("src/client/favicon.svg", `${out}/favicon.svg`);
+    });
+  },
+};
+
+let shapes;
+/** Supply the dots and lines that draw the land. */
+const land = {
+  name: "land",
+  setup(build) {
+    build.onResolve({ filter: /^globe-shapes$/ }, ({ path }) => ({ path, namespace: "land" }));
+    build.onLoad({ filter: /.*/, namespace: "land" }, async () => ({ contents: JSON.stringify(await (shapes ??= globeShapes())), loader: "json" }));
+  },
+};
+
+const client = {
+  entryPoints: ["src/client/main.ts", "src/client/theme.ts", "src/client/styles.css"],
+  bundle: true,
+  minify: !watch,
+  sourcemap: watch,
+  format: "iife",
+  target: ["es2022", "safari16"],
+  outdir: `${out}/assets`,
+  entryNames: "[name]-[hash]",
+  assetNames: "[name]-[hash]",
+  loader: { ".woff2": "file" },
+  publicPath: "/assets",
+  metafile: true,
+  logLevel: "warning",
+  plugins: [land, page],
+};
+
+const server = {
+  entryPoints: {
+    server: "src/server/index.ts",
+    "archive-worker": "src/server/archiveWorker.ts",
+    "preview-worker": "src/server/previewWorker.ts",
+    "translate-worker": "src/server/translate/worker.ts",
+  },
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  target: "node22",
+  outdir: "dist",
+  sourcemap: true,
+  logLevel: "warning",
+  plugins: [land],
+};
+
+// The licences of what the page and the server are made with ask for their text to go along.
+const notices = await Promise.all(
+  [
+    ["GDELT tracker", "LICENSE"],
+    ["Bricolage Grotesque", "node_modules/@fontsource-variable/bricolage-grotesque/LICENSE"],
+    ["Geist", "node_modules/@fontsource-variable/geist/LICENSE"],
+    ["world-atlas", "node_modules/world-atlas/LICENSE"],
+  ].map(async ([name, file]) => `${name}\n${"=".repeat(name.length)}\n\n${(await readFile(file, "utf8")).trim()}\n`),
+);
+notices.push("Translation\n===========\n\nBergamot Translator, unchanged, under the Mozilla Public License 2.0: https://mozilla.org/MPL/2.0/\nIts source is at https://github.com/browsermt/bergamot-translator\nThe language models are Mozilla's: https://github.com/mozilla/translations\n");
+notices.push("Pictures for shared links\n=========================\n\nresvg-js, unchanged, under the Mozilla Public License 2.0: https://mozilla.org/MPL/2.0/\nIts source is at https://github.com/thx/resvg-js\n");
+await writeFile(`${out}/licenses.txt`, notices.join("\n\n"));
+
+await cp("test/fixture.json", "dist/fixture.json");
+// What draws the pictures for shared links.
+for (const [from, to] of [
+  ["@resvg/resvg-wasm/index_bg.wasm", "resvg.wasm"],
+  ["@fontsource/bricolage-grotesque/files/bricolage-grotesque-latin-800-normal.woff2", "title.woff2"],
+  ["@fontsource/geist/files/geist-latin-600-normal.woff2", "text.woff2"],
+]) {
+  await cp(`node_modules/${from}`, `dist/preview/${to}`);
+}
+for (const file of ["bergamot-translator-worker.js", "bergamot-translator-worker.wasm"]) {
+  await cp(`node_modules/@browsermt/bergamot-translator/worker/${file}`, `dist/bergamot/${file}`);
+}
+
+if (watch) {
+  // The server reads the built files when it starts, so restart it after either
+  // build changes, once both have finished at least once.
+  let child;
+  let timer;
+  const done = new Set();
+  const restart = (name) => ({
+    name: "restart",
+    setup(build) {
+      build.onEnd(({ errors }) => {
+        if (errors.length > 0) return;
+        done.add(name);
+        if (done.size < 2) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          child?.kill();
+          child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "dist/server.js"], { stdio: "inherit" });
+        }, 150);
+      });
+    },
+  });
+  const contexts = await Promise.all([
+    esbuild.context({ ...client, plugins: [page, restart("client")] }),
+    esbuild.context({ ...server, plugins: [land, restart("server")] }),
+  ]);
+  await Promise.all(contexts.map((context) => context.watch()));
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.on(signal, () => {
+      child?.kill();
+      process.exit(0);
+    });
+  }
+} else {
+  await Promise.all([esbuild.build(client), esbuild.build(server)]);
+}

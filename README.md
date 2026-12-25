@@ -1,203 +1,199 @@
-# GDELT Global News Tracker
+# GDELT tracker
 
-![GDELT Tracker Interface](assets/ui.png)
+![The home page: a lead story and a list of stories with pictures and summaries, beside a globe, a list of countries and a time chart](assets/ui.png)
 
-An interactive web app that plots live news coverage on a world map. Type a topic such as `earthquake` or `climate change`, pick a time window, and the app shows where in the world that story is being reported — as markers on a Leaflet map next to a browsable headline feed — using data from the [GDELT Project](https://www.gdeltproject.org/) (Global Database of Events, Language, and Tone).
+Find and read the news from outlets around the world. The home page lists the most covered stories of the last 12 hours, in sections. Open one to compare what each outlet says about it and to go to the full articles, while a globe shows where it is reported. Search covers the last 7 days, using live data from the [GDELT Project](https://www.gdeltproject.org/).
 
-## Who it is for
+It is one TypeScript project: a small Node server and a browser page. No API key or database server is needed: the last week of news is kept in one file.
 
-- Anyone who wants a quick geographic picture of a breaking story: where it is being covered, how recently, and by which outlets.
-- Journalists, researchers, and students exploring media coverage patterns without writing code or querying the GDELT API directly.
-- Developers who want a small, readable example of a PHP + Python bridge in front of the GDELT DOC API — there is no framework, build step, or database to learn first.
+## Run it
 
-## Features
-
-- **Live map of news activity** — articles grouped by source country and drawn as sized, colour-coded markers (larger = more coverage; red/orange/yellow = more recent). Click a marker cluster or country marker to read its headlines.
-- **Keyword + time-range search** — free-text query with suggestions (earthquake, climate change, election, …) and windows of the last hour, 6 hours, 24 hours (default), 3 days, or 7 days.
-- **Headline feed** — paginated article list (10 per page) sortable by recency, relevance score, or country. Hovering a headline focuses the map; clicking a country marker opens a per-country modal.
-- **Visualization modes** — standard country markers or clustered markers (Leaflet.markercluster). A heatmap button is present in the UI, but the Leaflet.heat plugin is not bundled, so selecting it shows a notice and falls back to standard markers.
-- **Share and export** — copy a link that encodes the current query in the URL (`?q=…&timespan=…&country=…`), share to social media, or download the current result set as CSV or JSON.
-- **Dark mode and fullscreen** — theme toggle persisted in the browser, CARTO light/dark basemaps to match, plus a fullscreen toggle and collapsible feed for small screens.
-- **Translation module** — `translate.js` adds Google Translate–based language detection and selective translation of foreign-language headlines. See [Translation](#translation) — it is shipped in the repo but not loaded by default.
-- **Welcome guide** — first-visit walkthrough modal (dismissible permanently via “Don’t show this again”).
-
-## Quick start
-
-The app is plain PHP pages + static assets with a small Python helper. There is nothing to compile and no database to set up.
-
-### Prerequisites
-
-| Requirement | Why | Check |
-|---|---|---|
-| PHP (CLI + web SAPI) with `proc_open` enabled | Serves `index.php` and the `get_news.php` JSON endpoint, which launches the Python helper | `php -v` |
-| Python 3 available as `python` on `PATH` | `get_news.php` runs `python src/gdelt.py …` — the binary name is literally `python` | `python --version` |
-| Python packages `pandas` and `gdeltdoc` | `src/gdelt.py` imports both; `gdeltdoc` is the client for the GDELT DOC API | see install step below |
-| Internet access at runtime | `gdeltdoc` queries the GDELT DOC API; the page loads Leaflet, Font Awesome, and map tiles from CDNs | — |
-
-No GDELT API key is required — nothing in the codebase reads an API key or credential file.
-
-### Install and run (local)
+You need [Node.js](https://nodejs.org/) 22.21 or newer.
 
 ```bash
 git clone https://github.com/faratech/gdelt-tracker.git
-cd gdelt-tracker
-python -m pip install pandas gdeltdoc
-php -S localhost:8000
 ```
-
-Then open [http://localhost:8000/](http://localhost:8000/) in a browser.
-
-Notes on why it is run exactly this way:
-
-- Run the PHP server **from the repository root**. `get_news.php` invokes `src/gdelt.py` by relative path, so the working directory/docroot must be the repo root.
-- `php -S` is PHP’s built-in development server — fine for local use. For a public deployment, serve the same directory with Apache (the included `.htaccess` applies) or any web server that can execute PHP, with the repo root as docroot.
-- The first search defaults to `earthquake` over the last 24 hours. If the feed reports “Failed to load news data”, the Python dependencies are the first thing to check (see [Troubleshooting](#troubleshooting)).
-
-### Verify it works
-
-With the server running:
 
 ```bash
-curl http://localhost:8000/index.php        # 200, HTML page containing the Leaflet map
-curl 'http://localhost:8000/get_news.php?q=earthquake&timespan=24h'   # JSON: {"status":"success", … "data":[…]}
+cd gdelt-tracker && npm install && npm start
 ```
 
-A successful `get_news.php` response contains `status`, `timestamp`, the echoed `query`, `totalResults`, and a `data` array of articles. An empty result set returns `{"status":"empty", …}` instead of an error.
+Then open <http://localhost:8000>.
 
-## Usage
+To try it without contacting GDELT, use the recorded sample data. It holds only articles about earthquakes, so other searches find little or nothing, and the page says so.
 
-1. **Search.** Enter a keyword and choose a time range, then press Search (or hit Refresh to re-run the current query). The URL updates to match, so the view can be bookmarked or shared.
-2. **Read the map.** Marker size grows with the number of articles from that country (log-scaled); colour encodes recency — red within the last hour, orange within 6 hours, yellow for older items (see the on-map legend). Use the home button to reset the view, and the layer/fire buttons to switch between marker and clustered views.
-3. **Browse headlines.** The right-hand feed lists articles 10 at a time. Sort by *Most Recent*, *Relevance*, or *Country*. Click a country marker (or cluster popup) to open the country modal with its full article list and pagination.
-4. **Share or export.** From the country modal, open the share dialog to copy a link to the current view, download CSV/JSON, or post to Twitter/Facebook/LinkedIn/email.
-5. **Display options.** Moon/sun button toggles dark mode (remembered between visits); expand button toggles fullscreen; the chevron collapses the feed to give the map full width.
-
-## How it works
-
-```
-Browser (index.php + script.js)
-   │  fetch get_news.php?q=<keyword>&timespan=<range>[&country=<name>]
-   ▼
-get_news.php  ── validates input, rate-limits, caps concurrency
-   │  exec python src/gdelt.py "<keyword>" "<timespan>" ["<country>"]
-   ▼
-src/gdelt.py  ── gdeltdoc → GDELT DOC API (article_search, up to 250 records)
-   │  pandas: de-duplicate, sort, relevance-score → JSON on stdout
-   ▼
-get_news.php wraps the JSON with status/timestamp/query metadata
-   ▼
-script.js renders Leaflet markers + headline feed
+```bash
+GDELT_FIXTURE=1 npm start
 ```
 
-Details worth knowing:
+## Use it
 
-- **Data source.** `src/gdelt.py` uses `gdeltdoc.GdeltDoc().article_search()` with a `Filters(keyword=…, timespan=…, num_records=250)` query against the GDELT DOC API. No other upstream service is called by the backend.
-- **Cleaning and ranking.** The Python helper drops duplicate URLs and titles, sorts by `seendate`, then computes a `relevance_score` (0–10): exact keyword matches in the title score highest, then title term matches, then body/excerpt matches. Results are returned relevance-first, and the UI can re-sort by time or country.
-- **Where markers land.** Articles carry a `sourcecountry` from GDELT. `script.js` looks that name up in [`capitals.json`](capitals.json) — 52 country → capital `[latitude, longitude]` entries — and places the marker at the capital. Countries absent from `capitals.json` are not plotted, and `get_news.php` rejects a `country` filter that is not in that file.
-- **Frontend stack.** [`index.php`](index.php) is the only page. It loads Leaflet 1.9.4 and Leaflet.markercluster 1.5.3 from unpkg (pinned with Subresource Integrity hashes), Font Awesome 6 from cdnjs, and CARTO basemap tiles. All application logic lives in [`script.js`](script.js); styling in [`style.css`](style.css). There is no bundler or transpiler.
+- **The home page** ranks stories by how widely they are covered, or by what is rising or newest. **Top stories** need at least 5 outlets in 3 countries, and the sections (World, Politics, Business, Technology, Science, Health, Sport and Culture) at least 3 outlets. Both use English headlines only. A story's section comes from the outlets' own web addresses and the words in headlines, so a few land in the wrong one.
+- **Open a story** to read its best summary, **What outlets say** (each different summary, with copies of the same text folded together), and all its reports. Links open the full article on the outlet's site. Summaries are the outlets' own, so some are missing or cut short.
+- **Stories** group reports with similar headlines: those that share the same names and the same happening, and not only a place or a stock phrase. This is done by comparing words, so it can split or join stories wrongly, and reports in different languages stay apart.
+- **Search** the last hour to 7 days. All words have to match, in any order, and are marked in the results. Use quotes for an exact phrase, brackets for either of two words, and `-` to leave a word out, as in `"interest rates" (cut OR rise) -crypto`.
+- **Your topics:** save a search, and its 3 newest stories appear on the home page with a count of new articles. The star beside a story keeps it under **Saved**. Up to 20 searches and 20 stories are kept.
+- **Read stories** are dimmed. If one gains reports, the list says how many. **Hide read** leaves the others.
+- **Outlets:** the three dots beside a report let you prefer or hide its outlet. Preferred outlets supply the headline and summary where they can, and hidden ones disappear from lists, counts and the globe. The newspaper button lists your choices.
+- **The globe** lights up the countries whose outlets report the story you point at, or all that are listed. That may not be where it happened. Taller beams mean more outlets. Select a country to see only its outlets. Outlets whose country is not known are not on the globe, nor are over 70 sites of one syndicated network that are named after places they do not publish from. The arrows button shows the globe on the whole page, where you can also scroll or pinch to zoom. On a phone, use the globe button. The shading is daylight at the time shown.
+- **Time** can be played or dragged in the chart. Stories, countries and counts change to what was known then. **Watch it spread** plays one story from its first report. Shaded hours may be incomplete.
+- **Colour** is the age of the newest report: under 1 hour, under 6 hours, or older.
+- **New articles** are looked for every 2 minutes while the page is open. A button offers them, and nothing moves until you press it.
+- **Headlines are shown in English**, translated on the server, and so are the summaries of a story you open. Untick the box to see them all as written, or use **See original** for one. **Read in English** opens the whole article in Google Translate.
+- **Pictures:** where a story has no photo, or photos are turned off, the list shows a drawing of the subject if one of 46 fits, and otherwise only text. Stories about deaths or violence get no drawing. An open story has a map only if it was taken up around the world: in at least 8 countries, with no more than half of the outlets in any one. The map shows it spreading, once, and again when you point at it. **Pictures** above the list turns them all off or on.
+- **Links to stories last.** Each story from the home page or a section has a page of its own, with every report since it began. Shared links show its headline, and the map if it has one. Results of a search have no such page, so links to them stop working once the articles are older than the search.
+- **Share or export** copies a link to the view, or downloads the articles shown as CSV or JSON.
+- **Keys:** `/` searches, `J` and `K` move between stories, and `Esc` goes back.
 
-## The `get_news.php` endpoint
+Saved items, read stories, the pictures setting and outlet choices are kept in your browser only.
 
-`GET get_news.php` is the app’s only backend route. It is same-origin only by design (no CORS headers are sent).
+## Settings
 
-| Parameter | Required | Values | Default |
-|---|---|---|---|
-| `q` | no | Free text, max 200 characters | `earthquake` |
-| `timespan` | no | `1h`, `6h`, `24h`, `3d`, `7d` (anything else falls back to the default) | `24h` |
-| `country` | no | Exact key from `capitals.json`, e.g. `France` | none (all countries) |
+All settings are environment variables, and all are optional.
 
-Behaviour and errors (JSON in all cases):
-
-- `200` with `status: "success"` and the article array, or `status: "empty"` when nothing matches.
-- `400` for an over-long search term, a NUL byte in `q`, or an unknown `country`.
-- `405` for non-GET requests.
-- `429` when the per-IP rate limit is exceeded (with a `Retry-After` header).
-- `503` when all Python worker slots are busy; `500`/`504` when the Python helper fails or times out. Error responses include a short `requestId` that matches the server-side log entry — the Python traceback itself is logged, never sent to the browser.
-
-## Configuration
-
-There is no config file and no `.env`. The only configuration surface is four environment variables read by `get_news.php`, plus two data files you can edit directly.
-
-| Environment variable | Default | Purpose |
+| Variable | Default | Purpose |
 |---|---|---|
-| `GDELT_SCRIPT_TIMEOUT` | `25` (seconds) | Kills `src/gdelt.py` if a single query runs longer than this |
-| `GDELT_MAX_CONCURRENT` | `4` | Maximum simultaneous Python helper processes; extra requests get `503` |
-| `GDELT_RATE_LIMIT` | `20` requests / 60 s per IP | Fixed-window per-client limit; excess requests get `429` |
-| `GDELT_STATE_DIR` | `<system temp>/gdelt-tracker-<hash of install path>` | Directory for rate-limit counters and concurrency lock files. Must be writable by the web server; set it explicitly if the default temp location is not |
+| `PORT` | `8000` | Port to listen on |
+| `HOST` | `0.0.0.0` | Address to listen on |
+| `GDELT_RATE_LIMIT` | `20` | New searches allowed per visitor per minute. Cached answers are not counted |
+| `TRUST_PROXY` | off | Set to `1` behind a reverse proxy, so visitors are told apart by `X-Forwarded-For` |
+| `GDELT_API_BASE` | `https://api.gdeltproject.org/api/v2/doc/doc` | Where to find GDELT |
+| `GDELT_FIXTURE` | off | Set to `1` to use recorded sample data |
+| `ARCHIVE` | on | Set to `0` to keep no articles. Searches then wait for GDELT, and there are no top stories, live updates or counts |
+| `ARCHIVE_DIR` | a temporary folder | Where to keep the news archive, about 2.5 GB. A lasting folder saves loading it again after a restart |
+| `STORY_DAYS` | `365` | Days to keep the page of a story after its last report. `0` keeps them for good |
+| `ARCHIVE_DAYS` | `7` | Days of news to keep. Fewer take less disk |
+| `TRANSLATE` | on | Set to `0` to turn translation off |
+| `TRANSLATE_DIR` | a temporary folder | Where to keep downloaded translation models |
+| `PUBLIC_SITE` | off | Set to `1` for a copy open to the public: no photos, and at most 150 characters of each summary |
+| `PHOTOS` | on, or off with `PUBLIC_SITE` | `0` or `1` to choose whether outlets' photos are shown |
+| `SITE_URL` | what the visitor asked for | The site's address on the web, such as `https://example.com`. Shared links and search engines need it |
+| `CONTACT` | none | An email or web address, shown at the foot of the page, for asking that something be removed |
+| `REMOVED_FILE` | none | A file listing outlets and articles never to show. See below |
+| `NODE_USE_ENV_PROXY` | off | Node's own setting: `1` makes it use `HTTPS_PROXY` |
 
-Example — allow longer queries and more parallelism for a busy host:
+### Opening it to the public
 
-```bash
-GDELT_SCRIPT_TIMEOUT=40 GDELT_MAX_CONCURRENT=8 php -S localhost:8000
+GDELT allows any use of its data, if it is credited, and the foot of the page does that. Photos and texts belong to the outlets or their agencies, and photos bring the most claims. `PUBLIC_SITE=1` leaves photos out, so that browsers do not load them either, and shortens summaries. This lowers the risk, but it is not legal advice.
+
+Set `SITE_URL` too. Search engines may then list the pages of stories, which are in `/sitemap.xml`. Without `PUBLIC_SITE`, the pages ask not to be listed.
+
+To remove something for everyone, add a line to the file named by `REMOVED_FILE`. It takes effect within seconds, without a restart:
+
+```
+# An outlet, with all its subdomains
+example.com
+# One article
+https://news.example.org/2026/some-article
 ```
 
-(Under Apache, set the same variables with `SetEnv` in the server/virtual-host config instead.)
+A story that someone saved in their browser stays there until they remove it.
 
-Editable data files:
+## Deploy it
 
-- [`capitals.json`](capitals.json) — add a `"Country Name": [lat, lng]` entry to plot an additional country or to make it valid for the `country` filter. Keys must match the `sourcecountry` strings returned by GDELT.
-- [`.htaccess`](.htaccess) — Apache-only cache-defeating rules (for Apache/mod_headers/mod_expires/LiteSpeed/Cloudflare-fronted hosts). It is ignored by `php -S` and is not required for local development.
+Any host that runs Node works. PHP-only hosting, which suited version 1, does not.
 
-Other behaviour is fixed in code: the 250-record fetch cap and relevance weighting in `src/gdelt.py`, and the default query (`earthquake`, `24h`) shared by `index.php`, `get_news.php`, and `src/gdelt.py`.
+```bash
+docker build -t gdelt-tracker . && docker run -p 8000:8000 -v gdelt-data:/data gdelt-tracker
+```
+
+The `/data` volume keeps the news archive and the translation models when the container is replaced.
+
+On a Linux server with systemd, run this as root from a checkout of the repository, and again after pulling to update:
+
+```bash
+deploy/install.sh
+```
+
+It sets up a service that starts at boot, with its own Node, its own user, and limits of 3 GB of memory and 2 processor cores. The program goes in `/opt/gdelt-tracker` and the news in `/var/lib/gdelt-tracker`, which needs about 3 GB. Put further settings in `/etc/gdelt-tracker.env`, such as `PUBLIC_SITE=1` and `SITE_URL`, and restart it with `systemctl restart gdelt-tracker`. The list of removals is `/etc/gdelt-tracker.removed`. It listens only on the server itself, at port 8000 or the one given as `PORT=8001 deploy/install.sh`, so nobody else can open it until a web server or tunnel passes visitors on.
+
+To run it by hand, use `npm ci && npm run build`, then `node --disable-warning=ExperimentalWarning dist/server.js`. The warning is about Node's built-in SQLite, which holds the archive. Only `dist/` and `package.json` are needed at run time. `/healthz` answers `ok`.
+
+Run a single instance. The cache and the spacing between GDELT requests are kept in memory.
+
+## How a search works
+
+1. **Straight away**, the server searches its own copy of the last 7 days of articles, by headline and summary, in well under a second. The copy comes from the [article lists](https://blog.gdeltproject.org/announcing-the-gdelt-article-list-rss-feed/) GDELT publishes as files.
+2. **When GDELT answers**, its own results are added. They take longer, but GDELT searches the full text of articles in every language.
+
+If GDELT is busy, the first results stay and the page says what is missing. Searches using GDELT's own operators, such as `theme:` or `tone>5`, go only to GDELT.
+
+### The news archive
+
+It looks after itself. At the first start it loads the newest 12 hours in a few seconds, then the rest of the week in the background, which took 2 minutes in a test on a fast connection (about 800 MB). The page says how far back it reaches meanwhile. After that it looks for new articles every 2 minutes, drops those over 7 days old, and fetches again whatever it missed, for example while the server was off. If the file is damaged, or was made by an older version, it is loaded again. Everything in it is a copy of public files, so it needs no backup.
+
+The pages of stories are in a file of their own beside it, `stories.db`, which cannot be loaded again. Back it up if links should outlast the disk.
+
+A week is about 2.8 million articles.
+
+## GDELT's limits
+
+GDELT allows one request every 5 seconds from an IP address, and answers `429` beyond that. The server is built around this:
+
+- Answers are cached for 15 minutes, which is how often GDELT updates.
+- A narrower period or country is answered from a wider search, if that one was complete.
+- Identical searches made at the same time share one request, and a search nobody is waiting for is given up.
+- Requests wait in a short queue, and are retried when GDELT refuses or drops them.
+- If GDELT stays unavailable, an earlier answer up to a day old is shown and labelled.
+
+On shared addresses, including most cloud platforms, other people's requests may count towards the same limit. Searches there can take a minute or fail, and the page then retries by itself.
+
+GDELT returns up to 250 articles per search, and the server adds up to 2,000 of its own.
 
 ## Translation
 
-[`translate.js`](translate.js) is a self-contained translation module built on the Google Translate widget:
+Headlines and summaries are translated by the server itself, using the open models that Mozilla makes for Firefox. No key is needed, and nothing is sent to a translation service.
 
-- It loads `//translate.google.com/translate_a/element.js`, detects the language of headline text (Google’s detector when available, with a character-set fallback covering Russian, Chinese, Japanese, Korean, Arabic, Hebrew, Thai, and Greek), and groups non-English articles by language.
-- A small floating panel offers *Detect Languages*, per-language *Translate* buttons, and an *Auto-detect* toggle. Preferences persist in `localStorage` (`lastTranslateLanguage`, `autoTranslateDisabled`), and a `MutationObserver` re-scans the feed whenever new articles render, so dynamically loaded headlines are covered. The original page layout is left in place — translation happens in the rendered text.
+- 58 languages are covered. Others, such as Armenian, stay as written.
+- A language's model, about 20 to 50 MB, is downloaded from Mozilla the first time it is needed, and checked against the hash in `src/server/translate/models.json`. Point `TRANSLATE_DIR` at a lasting folder to keep the models across restarts.
+- Translating uses up to about 1 GB of memory, which is freed after 10 idle minutes. On a smaller machine, set `TRANSLATE=0`.
+- These are small models, so expect some mistakes, above all with names.
 
-**Current wiring:** `index.php` renders the translation toggle button (the globe/language icon in the header) and `script.js` toggles the panel’s visibility, but `index.php` does **not** currently include `translate.js`, so the panel is only created if you load it. To enable translation, add this line next to the existing `script.js` include at the end of `index.php`:
+`npm run update-models` picks up Mozilla's newer models.
 
-```html
-<script src="translate.js"></script>
+## API
+
+`GET /api/news`
+
+| Parameter | Required | Value |
+|---|---|---|
+| `q` | yes | Search term, up to 200 characters |
+| `timespan` | no | `1h`, `6h`, `24h` (default), `3d` or `7d` |
+| `country` | no | Country name, such as `South Korea` |
+| `wait` | no | `1` waits for GDELT's own results. Without it, an answer may be marked `pending` |
+| `quick` | no | `1` answers only from memory, never asks GDELT, and sends `204` if there is nothing to answer from |
+| `refresh` | no | `1` asks GDELT again if the cached answer is over 2 minutes old |
+
+The reply is a `NewsResponse`, and errors are an `ErrorResponse`; both are defined in [`src/shared/types.ts`](src/shared/types.ts). `GET /api/translations` takes the same parameters, for a search already made. It sends the headlines in English as they are ready: each line is a JSON list of `Translation`. Repeat `url` for up to 24 articles to get their summaries instead.
+
+`GET /api/top` gives the home page's stories, as a `TopResponse`. `section` picks one of `world`, `politics`, `business`, `technology`, `science`, `health`, `sport` and `culture`. `GET /api/story` gives one story that has a page, by the `id` in its address, as a `StoryResponse`. `GET /api/counts` counts new articles for up to 20 searches: repeat `s`, each an encoded search with a `since` time in milliseconds. `GET /api/topics` takes the same, and adds the 3 newest stories of each, as a `TopicsResponse`.
+
+Error statuses are `400` (bad search), `429` (too many searches), `502` (GDELT failed) and `503` (GDELT is busy).
+
+## Develop it
+
+```bash
+npm run dev
 ```
 
-An internet connection is required for Google Translate, exactly as for the map CDNs.
+This rebuilds and restarts on every change. Before committing, run:
 
-## Project layout
-
-```
-.
-├── index.php          # Single page: header/search, Leaflet map container, feed, modals
-├── get_news.php       # JSON endpoint: validation, rate limit, concurrency cap, runs the Python helper
-├── script.js          # All frontend logic: fetching, Leaflet markers/clusters, feed, export/share, theme
-├── style.css          # Page, map, feed, modal, and dark-mode styles
-├── translate.js       # Optional Google Translate detection/translation module (not loaded by default)
-├── capitals.json      # 52 country → capital [lat, lng] entries; map placement + country-filter validation
-├── src/
-│   └── gdelt.py       # GDELT DOC query via gdeltdoc + pandas cleaning/relevance scoring → JSON stdout
-├── assets/
-│   └── ui.png         # Interface screenshot shown above
-├── .htaccess          # Apache cache-disabling rules (production/Apache only)
-├── LICENSE            # MIT License
-└── README.md
+```bash
+npm run typecheck && npm test
 ```
 
-## Development notes
+`npm run test:browser` drives the built page in Chromium and needs [Playwright](https://playwright.dev/), which Claude Code cloud sessions already have. Those sessions also install the dependencies by themselves, through `.claude/settings.json`.
 
-- **No build step.** Edit the PHP/JS/CSS/Python files and reload. The CDN assets are pinned by version with SRI hashes in `index.php` — if you bump a Leaflet version there, update its `integrity` hash too.
-- **Run the backend helper directly** to debug query behaviour without the web layer:
-  ```bash
-  python src/gdelt.py "earthquake" "24h"
-  python src/gdelt.py "election" "7d" "France"
-  ```
-  Articles are printed as a JSON array on stdout; diagnostics and tracebacks go to stderr, and the exit code is non-zero on failure.
-- **State on disk.** `get_news.php` keeps only rate-limit counters and lock files in `GDELT_STATE_DIR` — no database, no article cache. Every search is a fresh upstream GDELT query, so repeated identical searches cost the same as the first.
-- **Security posture (by design).** Input is length-capped and whitelist-validated, shell arguments are escaped, article HTML is escaped and URLs restricted to http(s) in `script.js`, and backend errors return an opaque `requestId` instead of tracebacks. Keep `proc_open` available to PHP and keep the state directory writable, or the endpoint will return `503`.
-- There are currently no automated tests or `requirements.txt` in the repo; the dependency list above is derived from the imports in `src/gdelt.py` (`pandas`, `gdeltdoc`, plus the standard library).
+```
+src/shared/   types, countries, story grouping, addresses, map layout, time and query rules used by both sides
+src/server/   HTTP server, GDELT client, article archive, top stories, story pages, preview pictures, cache, rate limit, translation
+src/client/   page, story list, reading view, globe, time chart, saved items, outlet choices, dialogs
+scripts/      the globe's dots and borders, made at each build, and the translation model updater
+test/         unit tests, browser checks and the recorded sample
+```
 
-## Troubleshooting
+## Credits
 
-| Symptom | Likely cause and fix |
-|---|---|
-| Feed shows “Failed to load news data”, endpoint returns `500` | Python deps missing or `python` not on the web server’s `PATH`. Install with `python -m pip install pandas gdeltdoc` for the same interpreter the server invokes, then check the PHP error log for the `requestId` line. The same symptom occurs when the upstream GDELT DOC API rate-limits your host (the log shows `gdeltdoc.errors.RateLimitError`) — wait a minute and retry. |
-| Endpoint returns `503` “news service is busy” | All `GDELT_MAX_CONCURRENT` slots are busy, or `GDELT_STATE_DIR` is not writable. Raise the cap or point `GDELT_STATE_DIR` at a writable directory. |
-| Endpoint returns `429` | Per-IP `GDELT_RATE_LIMIT` (20/min default) exceeded — wait for the `Retry-After` interval or raise the limit. |
-| Map renders but no markers | Results were empty (`status: "empty"`), or returned countries are missing from `capitals.json`. Try a broader keyword/time range. |
-| Heatmap button appears to do nothing | Expected: Leaflet.heat is not bundled, so the app warns and falls back to markers. Clustered view is the alternative grouping mode. |
-| Translation panel never appears | `translate.js` is not included by `index.php` by default — add the `<script>` tag shown in [Translation](#translation). |
+News data from the [GDELT Project](https://www.gdeltproject.org/). Land shapes from [Natural Earth](https://www.naturalearthdata.com/). Translated with [Bergamot](https://browser.mt/) and [Mozilla's models](https://github.com/mozilla/translations), under the MPL 2.0. Pictures for shared links are made with [resvg](https://github.com/thx/resvg-js), under the MPL 2.0. Type is [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) and [Geist](https://github.com/vercel/geist-font).
 
-## License
-
-[MIT License](LICENSE) — Copyright (c) 2025 Mike Fara. You may use, copy, modify, and distribute this software under the terms in the `LICENSE` file. News data is provided by the [GDELT Project](https://www.gdeltproject.org/); map tiles © OpenStreetMap contributors via CARTO.
+[MIT License](LICENSE)

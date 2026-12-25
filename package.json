@@ -1,0 +1,37 @@
+{
+  "name": "gdelt-tracker",
+  "version": "2.0.0",
+  "description": "Live news coverage from the GDELT Project on a world map",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.21"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs --watch",
+    "prestart": "node build.mjs",
+    "start": "node --disable-warning=ExperimentalWarning dist/server.js",
+    "update-models": "node scripts/update-models.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --disable-warning=ExperimentalWarning --test 'test/*.test.ts'",
+    "test:browser": "node build.mjs && node test/browser.mjs"
+  },
+  "devDependencies": {
+    "@browsermt/bergamot-translator": "0.4.9",
+    "@fontsource-variable/bricolage-grotesque": "5.3.2",
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource/bricolage-grotesque": "5.3.2",
+    "@fontsource/geist": "5.3.1",
+    "@resvg/resvg-wasm": "2.6.2",
+    "@types/geojson": "7946.0.16",
+    "@types/node": "26.6.12",
+    "@types/topojson-client": "3.1.5",
+    "@types/topojson-specification": "1.0.5",
+    "esbuild": "0.28.2",
+    "topojson-client": "3.1.0",
+    "typescript": "7.1.2",
+    "world-atlas": "2.0.2"
+  }
+}
