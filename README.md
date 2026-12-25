@@ -1,8 +1,8 @@
 # GDELT tracker
 
-![The app: a list of news stories beside a world map with coloured circles, a time chart and a list of countries](assets/ui.png)
+![The app: a large headline beside a globe with lit countries, above a row of story cards and a time chart](assets/ui.png)
 
-See which stories the world's news outlets are covering, where, and how recently. The home page lists the most covered stories of the last 12 hours. Search for a topic and the app groups and maps the outlets reporting it, using live data from the [GDELT Project](https://www.gdeltproject.org/).
+See which stories the world's news outlets are covering, where, and how recently. The home page lists the most covered stories of the last 12 hours. Search for a topic and the app groups the reports and shows them on a globe, using live data from the [GDELT Project](https://www.gdeltproject.org/).
 
 It is one TypeScript project: a small Node server and a browser page. There is no database, and no API key is needed.
 
@@ -28,16 +28,15 @@ GDELT_FIXTURE=1 npm start
 
 ## Use it
 
-- **The home page** ranks stories by how widely they are covered. It uses English headlines only, and a story needs at least 5 outlets in 3 countries.
-- **Stories** group reports with similar headlines. The marks under a headline show when outlets picked it up. Select them to list every report and show only that story on the map. Grouping goes by headline, so it can split or join stories wrongly, and reports in different languages stay apart.
-- **New articles** are looked for every 2 minutes while the page is open. A button offers them, and nothing moves until you press it.
-- **Save a search** with the star. The home page then shows how many articles are new since you last looked. Up to 20 are kept, in your browser only.
+- **The home page** ranks stories by how widely they are covered. It uses English headlines only, and a story needs at least 5 outlets in 3 countries. The cards can also be ordered by what is rising or newest.
+- **Stories** group reports with similar headlines. The number on a card is how many outlets reported it, and the marks show when. Pick one to see it on the globe, and **Read reports** to list its reports, the different headlines, and its countries. Grouping goes by headline, so it can split or join stories wrongly, and reports in different languages stay apart.
+- **The globe** lights up the countries whose outlets reported a story, which may not be where it happened. Taller beams mean more reports. Drag to turn it, scroll or pinch to zoom, and select a country to see only its outlets. The shading is daylight at the time shown.
+- **Time** can be played or dragged along the bottom. Stories, countries and counts change to what was known then. **Watch it spread** plays one story from its first report. Shaded hours may be incomplete.
+- **Colour** is the age of the newest report: under 1 hour, under 6 hours, or older.
 - **Search** for a word or phrase and pick a period from 1 hour to 7 days. Several words are searched as an exact phrase. For combinations, use brackets, as in `("wild fire" OR bushfire)`.
-- **Circles** are countries, placed at their capitals. They show where the outlet is based, which may not be where the story happened. Bigger means more articles.
-- **Colour** is the age of the newest article: under 1 hour, under 6 hours, or older. It means the same on the map, in the list and in the time chart. Shaded hours in the chart may be incomplete.
-- **Select a circle** to see only that country, or **drag across the time chart** to see only that period.
+- **New articles** are looked for every 2 minutes while the page is open. A button offers them, and nothing moves until you press it.
+- **Save a search or a story** with its star. The search box offers saved searches, with a count of new articles, and **Saved** on the home page lists stories. Up to 20 of each are kept, in your browser only.
 - **Headlines are shown in English**, translated on the server. Untick the box to see them all as written, or use **See original** for one. **Read in English** opens the whole article in Google Translate.
-- **Map styles**: circles, groups (nearby countries merged) and heat.
 - **Share or export** copies a link to the view, or downloads the articles shown as CSV or JSON.
 
 ## Settings
@@ -137,12 +136,13 @@ npm run typecheck && npm test
 ```
 src/shared/   types, countries, story grouping, time and query rules used by both sides
 src/server/   HTTP server, GDELT client, article archive, top stories, cache, rate limit, translation
-src/client/   page, map, time chart, story list, saved searches, dialogs
+src/client/   page, globe, story cards, time chart, side panel, saved items, dialogs
+scripts/      the globe's land dots, made at each build, and the translation model updater
 test/         unit tests, browser checks and the recorded sample
 ```
 
 ## Credits
 
-News data from the [GDELT Project](https://www.gdeltproject.org/). Map outlines from [Natural Earth](https://www.naturalearthdata.com/). Drawn with [Leaflet](https://leafletjs.com/). Translated with [Bergamot](https://browser.mt/) and [Mozilla's models](https://github.com/mozilla/translations), under the MPL 2.0. Type is [Schibsted Grotesk](https://github.com/schibsted/schibsted-grotesk).
+News data from the [GDELT Project](https://www.gdeltproject.org/). Land shapes from [Natural Earth](https://www.naturalearthdata.com/). Translated with [Bergamot](https://browser.mt/) and [Mozilla's models](https://github.com/mozilla/translations), under the MPL 2.0. Type is [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) and [Geist](https://github.com/vercel/geist-font).
 
 [MIT License](LICENSE)
