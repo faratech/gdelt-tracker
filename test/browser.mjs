@@ -29,6 +29,8 @@ async function check(name, options, run) {
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
   // Publishers' images are not under test.
   await context.route((url) => url.origin !== base, (route) => route.abort());
+  // Real translations need a download; the check that needs some supplies them.
+  await context.route("**/api/translations*", (route) => route.fulfill({ body: "" }));
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   const problems = [];
@@ -69,7 +71,7 @@ await Promise.all([
     await open(page);
     assert.ok((await page.locator("path.dot").count()) > 5);
     await page.locator("path.land").waitFor();
-    assert.match(await page.locator("#status").textContent(), /Sample data/);
+    assert.match(await page.locator("#status").textContent(), /Recorded articles/);
     assert.equal(await rows(page).count(), await total(page));
   }),
 
@@ -143,6 +145,33 @@ await Promise.all([
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), page.url());
   }),
 
+  check("headlines are translated in place, and can be switched back", {}, async (page) => {
+    let articles;
+    await page.route("**/api/translations*", async (route) => {
+      const url = route.request().url().replace("translations", "news");
+      ({ articles } = await (await page.request.get(url)).json());
+      const lines = articles.filter((a) => a.language !== "English").map((a) => ({ url: a.url, title: `EN <b>${a.title}` }));
+      await route.fulfill({ body: `${JSON.stringify(lines.slice(0, 9))}\n${JSON.stringify(lines.slice(9))}\n` });
+    });
+    await open(page);
+    const english = page.locator(".headline", { hasText: /^EN <b>/ });
+    await english.first().waitFor();
+    const foreign = articles.filter((a) => a.language !== "English").length;
+    assert.equal(await english.count(), foreign);
+    await page.locator(".swap").filter({ visible: true }).first().click();
+    assert.equal(await english.count(), foreign - 1);
+    await page.click("#share");
+    const [file] = await Promise.all([page.waitForEvent("download"), page.click("#export-json")]);
+    assert.ok(JSON.parse(await readFile(await file.path(), "utf8")).every((a) => a.titleEnglish));
+    await page.keyboard.press("Escape");
+    await page.uncheck("#english");
+    assert.equal(await english.count(), 0);
+    await page.reload();
+    await rows(page).first().waitFor();
+    assert.equal(await page.locator("#english").isChecked(), false);
+    assert.equal(await english.count(), 0);
+  }),
+
   check("exports exactly the articles shown", {}, async (page) => {
     await open(page);
     await pickCountry(page);
@@ -160,7 +189,7 @@ await Promise.all([
   check("empty, rejected and failed searches explain themselves", {}, async (page) => {
     await open(page);
     await search(page, "nothing");
-    await page.getByText("Nothing about nothing").waitFor();
+    await page.getByText("Nothing about nothing in the sample data").waitFor();
     assert.equal(await page.locator("path.dot").count(), 0);
     assert.equal(await rows(page).count(), 0);
     await search(page, "xy");

@@ -5,12 +5,16 @@ import { h } from "./dom.ts";
 export interface FeedEvents {
   onSelect: (country: string) => void;
   onHover: (country: string | null) => void;
+  /** The headline in English, if it is wanted and there is one. */
+  english: (article: Article) => string | undefined;
 }
 
 export class Feed {
   private readonly list: HTMLOListElement;
   private readonly events: FeedEvents;
   private shown: Article[] = [];
+  /** Articles whose original headline was asked for. */
+  private readonly originals = new Set<string>();
 
   constructor(list: HTMLOListElement, events: FeedEvents) {
     this.list = list;
@@ -24,8 +28,30 @@ export class Feed {
       this.shown = articles;
       this.list.replaceChildren(...articles.map((a) => this.row(a, now)));
       this.list.scrollTop = 0;
+    } else {
+      this.refreshHeadlines();
     }
     this.list.classList.toggle("one-country", selected !== null);
+  }
+
+  /** Show translations in place as they arrive, without rebuilding the list. */
+  private refreshHeadlines(): void {
+    this.list.querySelectorAll("li").forEach((row, i) => {
+      const article = this.shown[i];
+      if (article) this.headline(row, article);
+    });
+  }
+
+  private headline(row: HTMLLIElement, article: Article): void {
+    const link = row.querySelector(".headline");
+    const swap = row.querySelector<HTMLButtonElement>(".swap");
+    if (!link || !swap) return;
+    const english = this.events.english(article);
+    const original = english === undefined || this.originals.has(article.url);
+    const title = original ? article.title : english;
+    if (link.textContent !== title) link.textContent = title;
+    swap.hidden = english === undefined;
+    swap.textContent = original ? "See translation" : `See original (${article.language})`;
   }
 
   /** Keep "5 min ago" honest while the page stays open. */
@@ -52,6 +78,11 @@ export class Feed {
       : null;
     place?.addEventListener("click", () => this.events.onSelect(country));
 
+    const swap = h("button", { type: "button", className: "swap", hidden: true });
+    swap.addEventListener("click", () => {
+      if (!this.originals.delete(article.url)) this.originals.add(article.url);
+      this.headline(row, article);
+    });
     const foreign = language !== "" && language !== "English";
     const row = h(
       "li",
@@ -70,16 +101,18 @@ export class Feed {
           time,
           h("span", { className: "domain" }, article.domain),
           place,
+          foreign && swap,
           foreign &&
             h(
               "a",
               { href: translateUrl(article.url), target: "_blank", rel: "noopener noreferrer" },
-              `Translate from ${language}`,
+              "Read in English",
             ),
         ),
       ),
       article.image !== null && thumbnail(article.image),
     );
+    this.headline(row, article);
     if (country) {
       row.addEventListener("pointerenter", () => this.events.onHover(country));
       row.addEventListener("pointerleave", () => this.events.onHover(null));
@@ -103,6 +136,5 @@ function thumbnail(src: string): HTMLImageElement {
 }
 
 export function translateUrl(url: string): string {
-  const target = (navigator.language || "en").split("-")[0] ?? "en";
-  return `https://translate.google.com/translate?${new URLSearchParams({ sl: "auto", tl: target, u: url })}`;
+  return `https://translate.google.com/translate?${new URLSearchParams({ sl: "auto", tl: "en", u: url })}`;
 }

@@ -11,8 +11,8 @@ interface RawArticle {
 /**
  * Stand in for GDELT using a recorded reply, for tests and offline work. Dates
  * are shifted so the newest recorded article is always a few minutes old. The
- * recording answers every search, except that "nothing" finds nothing, "fail"
- * fails and "xy" is refused, so each state of the page can be seen.
+ * recording is of a search for "earthquake"; other searches look for their words
+ * in its headlines. "fail" fails and "xy" is refused, to show those states.
  */
 export function fixtureGet(json: string): Get {
   const recorded = (JSON.parse(json) as { articles: RawArticle[] }).articles;
@@ -20,16 +20,17 @@ export function fixtureGet(json: string): Get {
 
   return async ({ searchParams: params }) => {
     const query = params.get("query") ?? "";
-    if (query.startsWith('"nothing"')) return { status: 200, body: "{}" };
     if (query.startsWith('"fail"')) return { status: 404, body: "" };
     if (query.startsWith('"xy"')) return { status: 200, body: "The specified phrase is too short." };
 
+    const phrase = /^"([^"]*)"/.exec(query)?.[1]?.toLowerCase();
     const now = Date.now();
     const shift = now - 5 * 60_000 - newest;
     const timespan = params.get("timespan");
     const span = isTimespan(timespan) ? TIMESPANS[timespan].ms : DAY;
     const code = /sourcecountry:(\w+)/.exec(query)?.[1];
     const articles = recorded
+      .filter((a) => !phrase || phrase === "earthquake" || a.title.toLowerCase().includes(phrase))
       .filter((a) => !code || findCountry(a.sourcecountry)?.code === code)
       .map((a) => ({ ...a, time: (parseSeenDate(a.seendate) ?? 0) + shift }))
       .filter((a) => a.time >= now - span)

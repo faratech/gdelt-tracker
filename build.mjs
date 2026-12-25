@@ -49,7 +49,10 @@ const client = {
 };
 
 const server = {
-  entryPoints: { server: "src/server/index.ts" },
+  entryPoints: {
+    server: "src/server/index.ts",
+    "translate-worker": "src/server/translate/worker.ts",
+  },
   bundle: true,
   platform: "node",
   format: "esm",
@@ -60,6 +63,9 @@ const server = {
 };
 
 await cp("test/fixture.json", "dist/fixture.json");
+for (const file of ["bergamot-translator-worker.js", "bergamot-translator-worker.wasm"]) {
+  await cp(`node_modules/@browsermt/bergamot-translator/worker/${file}`, `dist/bergamot/${file}`);
+}
 
 if (watch) {
   // The server reads the built files when it starts, so restart it after either

@@ -1,5 +1,5 @@
 import { paramsFromQuery, type SearchQuery } from "../shared/query.ts";
-import type { ErrorResponse, NewsResponse } from "../shared/types.ts";
+import type { ErrorResponse, NewsResponse, Translation } from "../shared/types.ts";
 
 export type Failure = ErrorResponse["error"] | { code: "offline"; message: string };
 
@@ -33,4 +33,23 @@ export async function fetchNews(
   throw new ApiError(
     failure ?? { code: "internal", message: `The server answered with HTTP ${response.status}.` },
   );
+}
+
+/** Receive the headlines of a search in English, a few at a time. */
+export async function fetchTranslations(
+  query: SearchQuery,
+  signal: AbortSignal,
+  onBatch: (batch: Translation[]) => void,
+): Promise<void> {
+  const response = await fetch(`/api/translations?${paramsFromQuery(query)}`, { signal });
+  if (!response.ok || !response.body) return;
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    const lines = (text + value).split("\n");
+    text = lines.pop() ?? "";
+    for (const line of lines) onBatch(JSON.parse(line) as Translation[]);
+  }
 }

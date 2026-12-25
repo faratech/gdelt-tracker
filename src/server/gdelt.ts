@@ -43,6 +43,7 @@ export interface GdeltOptions {
   maxQueued?: number;
   cacheEntries?: number;
   sample?: boolean;
+  translates?: boolean;
   get?: Get;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -65,6 +66,7 @@ export class GdeltClient {
       maxQueued: 5,
       cacheEntries: 200,
       sample: false,
+      translates: false,
       get: httpGet,
       now: Date.now,
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -77,6 +79,11 @@ export class GdeltClient {
   /** The cached answer, if it is recent enough to use without asking GDELT. */
   cached(query: SearchQuery, refresh = false): NewsResponse | undefined {
     return this.cache.get(queryKey(query), refresh ? REFRESH_MS : FRESH_MS);
+  }
+
+  /** The last answer to a search, however old. */
+  last(query: SearchQuery): NewsResponse | undefined {
+    return this.cache.get(queryKey(query), STALE_MS);
   }
 
   async search(query: SearchQuery, refresh = false): Promise<NewsResponse> {
@@ -100,6 +107,7 @@ export class GdeltClient {
         fetchedAt: this.options.now(),
         stale: false,
         sample: this.options.sample,
+        translates: this.options.translates,
         capped: articles.received >= MAX_RECORDS,
         articles: articles.list,
       };

@@ -22,6 +22,11 @@ export interface State {
   language: string | null;
   range: TimeRange | null;
   sort: Sort;
+  /** Headlines in English, by article address. */
+  translations: Map<string, string>;
+  translating: boolean;
+  /** Show the English headlines, where there are any. */
+  english: boolean;
   mode: MapMode;
 }
 

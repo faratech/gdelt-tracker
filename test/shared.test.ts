@@ -114,7 +114,7 @@ describe("export", () => {
     assert.equal(csvField('say "hi", ok'), '"say ""hi"", ok"');
     assert.equal(csvField("=1+1"), "'=1+1");
     assert.equal(csvField(null), "");
-    assert.match(toCsv([article()]), /^\ufefftitle,url,.*\r\nStory,/);
+    assert.match(toCsv([{ ...article(), titleEnglish: "=Tale" }]), /^\ufefftitle,titleEnglish,url,.*\r\nStory,'=Tale,/);
   });
 
   it("makes safe file names", () => {

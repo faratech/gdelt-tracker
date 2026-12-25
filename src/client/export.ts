@@ -1,6 +1,9 @@
 import type { Article } from "../shared/types.ts";
 
-const COLUMNS = ["title", "url", "domain", "country", "language", "seenAt", "relevance"] as const;
+/** An article with its English headline, if there is one. */
+export type ExportedArticle = Article & { titleEnglish: string | null };
+
+const COLUMNS = ["title", "titleEnglish", "url", "domain", "country", "language", "seenAt", "relevance"] as const;
 
 /**
  * Format one CSV field. Text a spreadsheet would run as a formula gets a
@@ -16,7 +19,7 @@ export function csvField(value: string | number | null): string {
 const isoTime = (time: number | null): string | null =>
   time === null ? null : new Date(time).toISOString();
 
-export function toCsv(articles: Article[]): string {
+export function toCsv(articles: ExportedArticle[]): string {
   const rows = articles.map((a) =>
     COLUMNS.map((c) => csvField(c === "seenAt" ? isoTime(a.seenAt) : a[c])).join(","),
   );
@@ -24,7 +27,7 @@ export function toCsv(articles: Article[]): string {
   return `\ufeff${[COLUMNS.join(","), ...rows].join("\r\n")}\r\n`;
 }
 
-export function toJson(articles: Article[]): string {
+export function toJson(articles: ExportedArticle[]): string {
   return JSON.stringify(articles.map((a) => ({ ...a, seenAt: isoTime(a.seenAt) })), null, 2);
 }
 

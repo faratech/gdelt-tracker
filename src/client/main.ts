@@ -1,8 +1,8 @@
 import { findCountry } from "../shared/countries.ts";
 import { keywordProblem, MAX_RECORDS, paramsFromQuery, queryFromParams, type SearchQuery } from "../shared/query.ts";
 import { formatAge, isTimespan, MINUTE, TIMESPANS } from "../shared/time.ts";
-import type { Article } from "../shared/types.ts";
-import { ApiError, fetchNews, type Failure } from "./api.ts";
+import type { Article, NewsResponse } from "../shared/types.ts";
+import { ApiError, fetchNews, fetchTranslations, type Failure } from "./api.ts";
 import { setUpDialogs } from "./dialogs.ts";
 import { byId, h, plural, storage } from "./dom.ts";
 import { Feed } from "./feed.ts";
@@ -28,6 +28,9 @@ const el = {
   country: byId("country", HTMLSelectElement),
   language: byId("language", HTMLSelectElement),
   sort: byId("sort", HTMLSelectElement),
+  englishRow: byId("english-row", HTMLLabelElement),
+  english: byId("english", HTMLInputElement),
+  translating: byId("translating", HTMLSpanElement),
   chips: byId("chips", HTMLDivElement),
   notice: byId("notice", HTMLDivElement),
   progress: byId("progress", HTMLDivElement),
@@ -42,6 +45,9 @@ const state: State = {
   language: null,
   range: null,
   sort: "newest",
+  translations: new Map(),
+  translating: false,
+  english: storage.get("english") !== "0",
   mode: "circles",
 };
 
@@ -65,6 +71,7 @@ async function load({ refresh = false, keep = false, attempt = 0 } = {}): Promis
   const controller = new AbortController();
   current = controller;
   state.loading = true;
+  state.translating = false;
   state.failure = null;
   render();
 
@@ -74,6 +81,7 @@ async function load({ refresh = false, keep = false, attempt = 0 } = {}): Promis
     state.data = data;
     if (!keep) state.language = null;
     state.range = null;
+    void translate(data, controller.signal);
   } catch (error) {
     if (controller.signal.aborted) return;
     state.failure =
@@ -91,6 +99,29 @@ async function load({ refresh = false, keep = false, attempt = 0 } = {}): Promis
   }
   state.loading = false;
   render();
+}
+
+/** Fetch English headlines. The page is complete without them, so failures only leave the originals. */
+async function translate(data: NewsResponse, signal: AbortSignal): Promise<void> {
+  const foreign = data.articles.some((a) => a.language !== "" && a.language !== "English");
+  if (!state.english || !data.translates || !foreign) return;
+  state.translating = true;
+  try {
+    await fetchTranslations(state.query, signal, (batch) => {
+      for (const { url, title } of batch) state.translations.set(url, title);
+      renderHeadlines();
+    });
+  } catch (error) {
+    if (!signal.aborted) console.warn("Headlines could not be translated.", error);
+  }
+  if (signal.aborted) return;
+  state.translating = false;
+  renderHeadlines();
+}
+
+function renderHeadlines(): void {
+  el.translating.textContent = state.translating ? "Translating…" : "";
+  feed.update(visible(), state.country, Date.now());
 }
 
 function search(query: Partial<SearchQuery>): void {
@@ -169,6 +200,9 @@ function render(): void {
   renderSummary(articles, now);
   renderChips();
   renderNotice(articles);
+  el.englishRow.hidden = !data?.translates || !data.articles.some((a) => a.language !== "" && a.language !== "English");
+  el.english.checked = state.english;
+  el.translating.textContent = state.translating ? "Translating…" : "";
   feed.update(articles, state.country, now);
 }
 
@@ -187,7 +221,7 @@ function renderSummary(articles: Article[], now: number): void {
       : `${plural(articles.length, "article")} from ${where}`;
 
   const parts = [`Updated ${formatAge(data.fetchedAt, now).toLowerCase()}.`];
-  if (data.sample) parts.unshift("Sample data, not live news.");
+  if (data.sample) parts.unshift("Recorded articles about earthquakes, not live news.");
   if (data.stale) parts.unshift("GDELT is not answering, so this is an earlier result.");
   if (data.capped) parts.push(`There may be more: GDELT returns up to ${MAX_RECORDS} per search.`);
   el.status.textContent = parts.join(" ");
@@ -246,6 +280,18 @@ function renderNotice(articles: Article[]): void {
     search?.addEventListener("click", searchOnlyCountry);
     el.notice.replaceChildren(
       notice("No loaded articles match these filters", "Remove a filter to see the rest.", clear, search),
+    );
+    return;
+  }
+  if (state.data.sample) {
+    const go = h("button", { type: "button", className: "solid" }, "Show the earthquake articles");
+    go.addEventListener("click", () => search({ q: "earthquake", timespan: "7d" }));
+    el.notice.replaceChildren(
+      notice(
+        `Nothing about ${state.query.q} in the sample data`,
+        "This copy holds only recorded articles about earthquakes, and does not contact GDELT. Searches for other topics need the live version.",
+        go,
+      ),
     );
     return;
   }
@@ -393,8 +439,16 @@ const timeline = new Timeline(byId("timeline", HTMLDivElement), (range) => {
 const feed = new Feed(byId("feed", HTMLOListElement), {
   onSelect: selectCountry,
   onHover: (country) => map.highlight(country),
+  english: (article) => (state.english ? state.translations.get(article.url) : undefined),
 });
-setUpDialogs(() => state, visible);
+setUpDialogs(
+  () => state,
+  () =>
+    visible().map((a) => ({
+      ...a,
+      titleEnglish: a.language === "English" ? a.title : (state.translations.get(a.url) ?? null),
+    })),
+);
 setUpResize();
 
 segments(
@@ -431,6 +485,12 @@ el.country.addEventListener("change", () => selectCountry(el.country.value || nu
 el.language.addEventListener("change", () => {
   state.language = el.language.value || null;
   render();
+});
+el.english.addEventListener("change", () => {
+  state.english = el.english.checked;
+  storage.set("english", state.english ? "1" : "0");
+  if (state.data && !state.translating && current) void translate(state.data, current.signal);
+  renderHeadlines();
 });
 el.sort.addEventListener("change", () => {
   state.sort = el.sort.value as Sort;

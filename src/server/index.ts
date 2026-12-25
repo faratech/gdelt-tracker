@@ -1,5 +1,8 @@
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { gzip } from "node:zlib";
 import { findCountry } from "../shared/countries.ts";
 import { keywordProblem, type SearchQuery } from "../shared/query.ts";
@@ -8,6 +11,7 @@ import type { ErrorResponse } from "../shared/types.ts";
 import { GdeltClient, NewsError } from "./gdelt.ts";
 import { RateLimiter } from "./rateLimit.ts";
 import { fixtureGet } from "./fixture.ts";
+import { Translator, WorkerBackend } from "./translate/translator.ts";
 import { loadAssets, serveAsset } from "./assets.ts";
 
 const env = process.env;
@@ -18,9 +22,14 @@ const trustProxy = env.TRUST_PROXY === "1";
 const baseUrl = env.GDELT_API_BASE ?? "https://api.gdeltproject.org/api/v2/doc/doc";
 if (!URL.canParse(baseUrl)) throw new Error("GDELT_API_BASE is not a valid URL");
 
+const translator =
+  env.TRANSLATE === "0"
+    ? null
+    : new Translator(new WorkerBackend(env.TRANSLATE_DIR || join(tmpdir(), "gdelt-tracker-models")));
 const gdelt = new GdeltClient({
   baseUrl,
   sample,
+  translates: translator !== null,
   ...(sample && {
     get: fixtureGet(readFileSync(new URL("./fixture.json", import.meta.url), "utf8")),
     spacingMs: 0,
@@ -61,6 +70,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   switch (url.pathname) {
     case "/api/news":
       return news(req, res, url.searchParams);
+    case "/api/translations":
+      return translations(req, res, url.searchParams);
     case "/healthz":
       res.writeHead(200, { "Content-Type": "text/plain" }).end("ok");
       return;
@@ -88,6 +99,31 @@ async function news(req: IncomingMessage, res: ServerResponse, params: URLSearch
     response = await gdelt.search(query, refresh);
   }
   sendJson(req, res, 200, response);
+}
+
+/**
+ * Send the headlines of a search already made, in English, as they are ready.
+ * Only GDELT's headlines are translated, never text from the request.
+ */
+async function translations(req: IncomingMessage, res: ServerResponse, params: URLSearchParams) {
+  const news = gdelt.last(parseQuery(params));
+  if (!translator || !news) throw new NewsError("not_found", "There is nothing to translate.");
+  const left = new AbortController();
+  res.on("close", () => left.abort());
+  res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
+  if (req.method === "HEAD") {
+    res.end();
+    return;
+  }
+  res.flushHeaders();
+  try {
+    for await (const batch of translator.headlines(news.articles, left.signal)) {
+      if (!res.write(`${JSON.stringify(batch)}\n`)) await once(res, "drain", { signal: left.signal });
+    }
+  } catch (error) {
+    if (!left.signal.aborted) throw error;
+  }
+  res.end();
 }
 
 function parseQuery(params: URLSearchParams): SearchQuery {

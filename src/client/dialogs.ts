@@ -1,7 +1,6 @@
 import { TIMESPANS } from "../shared/time.ts";
-import type { Article } from "../shared/types.ts";
 import { byId, h, plural } from "./dom.ts";
-import { download, fileName, toCsv, toJson } from "./export.ts";
+import { download, fileName, toCsv, toJson, type ExportedArticle } from "./export.ts";
 import type { State } from "./state.ts";
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -15,7 +14,7 @@ export function toast(message: string): void {
 }
 
 /** Set up both dialogs. Esc and focus handling come with the dialog element. */
-export function setUpDialogs(getState: () => State, getArticles: () => Article[]): void {
+export function setUpDialogs(getState: () => State, getArticles: () => ExportedArticle[]): void {
   const share = byId("share-dialog", HTMLDialogElement);
   const help = byId("help-dialog", HTMLDialogElement);
 

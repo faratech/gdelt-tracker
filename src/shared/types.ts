@@ -20,9 +20,17 @@ export interface NewsResponse {
   stale: boolean;
   /** True when the server is running on recorded sample data. */
   sample: boolean;
+  /** True when /api/translations can translate the headlines. */
+  translates: boolean;
   /** True when GDELT returned as many articles as it allows for one search. */
   capped: boolean;
   articles: Article[];
+}
+
+/** One headline in English. /api/translations sends a list of these on each line. */
+export interface Translation {
+  url: string;
+  title: string;
 }
 
 export type ErrorCode =

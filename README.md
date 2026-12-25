@@ -20,7 +20,7 @@ cd gdelt-tracker && npm install && npm start
 
 Then open <http://localhost:8000>.
 
-To try it without contacting GDELT, use the recorded sample data. The page says when it is showing sample data.
+To try it without contacting GDELT, use the recorded sample data. It holds only articles about earthquakes, so other searches find little or nothing, and the page says so.
 
 ```bash
 GDELT_FIXTURE=1 npm start
@@ -32,6 +32,7 @@ GDELT_FIXTURE=1 npm start
 - **Circles** are countries, placed at their capitals. They show where the outlet is based, which may not be where the story happened. Bigger means more articles.
 - **Colour** is the age of the newest article: under 1 hour, under 6 hours, or older. It means the same on the map, in the list and in the time strip.
 - **Select a circle** to see only that country, or **drag across the time strip** to see only that period.
+- **Headlines are shown in English**, translated on the server. Untick the box to see them all as written, or use **See original** for one. **Read in English** opens the whole article in Google Translate.
 - **Map styles**: circles, groups (nearby countries merged) and heat.
 - **Share or export** copies a link to the view, or downloads the articles shown as CSV or JSON.
 
@@ -47,6 +48,8 @@ All settings are environment variables, and all are optional.
 | `TRUST_PROXY` | off | Set to `1` behind a reverse proxy, so visitors are told apart by `X-Forwarded-For` |
 | `GDELT_API_BASE` | `https://api.gdeltproject.org/api/v2/doc/doc` | Where to find GDELT |
 | `GDELT_FIXTURE` | off | Set to `1` to use recorded sample data |
+| `TRANSLATE` | on | Set to `0` to turn headline translation off |
+| `TRANSLATE_DIR` | a temporary folder | Where to keep downloaded translation models |
 | `NODE_USE_ENV_PROXY` | off | Node's own setting: `1` makes it use `HTTPS_PROXY` |
 
 ## Deploy it
@@ -74,6 +77,17 @@ On shared addresses, including most cloud platforms, other people's requests may
 
 GDELT returns up to 250 articles per search.
 
+## Translation
+
+Headlines are translated by the server itself, using the open models that Mozilla makes for Firefox. No key is needed, and headlines are not sent to a translation service.
+
+- 58 languages are covered. Others, such as Armenian, stay as written.
+- A language's model, about 20 to 50 MB, is downloaded from Mozilla the first time it is needed, and checked against the hash in `src/server/translate/models.json`. Point `TRANSLATE_DIR` at a lasting folder to keep the models across restarts.
+- Translating uses up to about 1 GB of memory, which is freed after 10 idle minutes. On a smaller machine, set `TRANSLATE=0`.
+- These are small models, so expect some mistakes, above all with names.
+
+`npm run update-models` picks up Mozilla's newer models.
+
 ## API
 
 `GET /api/news`
@@ -85,7 +99,9 @@ GDELT returns up to 250 articles per search.
 | `country` | no | Country name, such as `South Korea` |
 | `refresh` | no | `1` asks GDELT again if the cached answer is over 2 minutes old |
 
-The reply is a `NewsResponse`, and errors are an `ErrorResponse`; both are defined in [`src/shared/types.ts`](src/shared/types.ts). Error statuses are `400` (bad search), `429` (too many searches), `502` (GDELT failed) and `503` (GDELT is busy).
+The reply is a `NewsResponse`, and errors are an `ErrorResponse`; both are defined in [`src/shared/types.ts`](src/shared/types.ts). `GET /api/translations` takes the same parameters, for a search already made. It sends the headlines in English as they are ready: each line is a JSON list of `Translation`.
+
+Error statuses are `400` (bad search), `429` (too many searches), `502` (GDELT failed) and `503` (GDELT is busy).
 
 ## Develop it
 
@@ -103,13 +119,13 @@ npm run typecheck && npm test
 
 ```
 src/shared/   types, countries, time and query rules used by both sides
-src/server/   HTTP server, GDELT client, cache, rate limit
+src/server/   HTTP server, GDELT client, cache, rate limit, translation
 src/client/   page, map, time strip, article list, dialogs
 test/         unit tests, browser checks and the recorded sample
 ```
 
 ## Credits
 
-News data from the [GDELT Project](https://www.gdeltproject.org/). Map outlines from [Natural Earth](https://www.naturalearthdata.com/). Drawn with [Leaflet](https://leafletjs.com/). Type is [Archivo](https://github.com/Omnibus-Type/Archivo).
+News data from the [GDELT Project](https://www.gdeltproject.org/). Map outlines from [Natural Earth](https://www.naturalearthdata.com/). Drawn with [Leaflet](https://leafletjs.com/). Translated with [Bergamot](https://browser.mt/) and [Mozilla's models](https://github.com/mozilla/translations), under the MPL 2.0. Type is [Archivo](https://github.com/Omnibus-Type/Archivo).
 
 [MIT License](LICENSE)

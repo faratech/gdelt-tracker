@@ -714,6 +714,26 @@ main.no-feed #resize {
   text-overflow: ellipsis;
 }
 
+.toggle:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.6rem;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.toggle input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+#translating {
+  color: var(--muted);
+}
+
 #chips {
   display: flex;
   flex-wrap: wrap;
@@ -826,6 +846,18 @@ main.no-feed #resize {
   margin-top: 0.3rem;
   color: var(--muted);
   font-size: 0.8125rem;
+}
+
+button.swap {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-weight: 400;
+}
+
+button.swap:hover {
+  text-decoration: underline;
 }
 
 time.age::before {
