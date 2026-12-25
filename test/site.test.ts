@@ -23,9 +23,9 @@ describe("a public site", () => {
 
   it("puts the contact on the page as text", () => {
     const html = '<html lang="en"><!-- removal -->';
-    assert.equal(fillPage(html, siteFrom({})), '<html lang="en">');
-    assert.match(fillPage(html, siteFrom({ PUBLIC_SITE: "1", CONTACT: "me@example.com" })), /data-photos="off">.*href="mailto:me@example.com"/);
-    assert.match(fillPage(html, siteFrom({ CONTACT: 'https://example.com/?a="><script>' })), /&#34;&#62;&#60;script&#62;/);
+    assert.equal(fillPage(html, siteFrom({}), true), '<html lang="en">');
+    assert.match(fillPage(html, siteFrom({ PUBLIC_SITE: "1", CONTACT: "me@example.com" }), true), /data-photos="off">.*href="mailto:me@example.com"/);
+    assert.match(fillPage(html, siteFrom({ CONTACT: 'https://example.com/?a="><script>' }), true), /&#34;&#62;&#60;script&#62;/);
     assert.throws(() => siteFrom({ CONTACT: "javascript:alert(1)" }));
   });
 });

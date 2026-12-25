@@ -28,7 +28,7 @@ const folder = await mkdtemp(join(tmpdir(), "gdelt-tracker-test-"));
 const removed = join(folder, "removed");
 await writeFile(removed, "");
 const publicServer = spawn(process.execPath, ["dist/server.js"], {
-  env: { ...process.env, PORT: "0", HOST: "127.0.0.1", GDELT_FIXTURE: "1", GDELT_RATE_LIMIT: "1000", PUBLIC_SITE: "1", CONTACT: "remove@example.com", REMOVED_FILE: removed },
+  env: { ...process.env, PORT: "0", HOST: "127.0.0.1", GDELT_FIXTURE: "1", GDELT_RATE_LIMIT: "1000", PUBLIC_SITE: "1", SITE_NAME: "Example & News", CONTACT: "remove@example.com", REMOVED_FILE: removed },
   stdio: ["ignore", "pipe", "inherit"],
 });
 const [publicLine] = await once(publicServer.stdout, "data");
@@ -702,6 +702,47 @@ const checks = [
     await still.goto(address);
     assert.equal(await still.locator("#story-title").textContent(), title);
     assert.ok((await still.locator("#story .report").count()) > 0);
+    await plain.close();
+  }],
+
+  ["each day has a page, and there are feeds", { viewport: { width: 360, height: 740 } }, async (page) => {
+    await page.goto(`${publicBase}/`);
+    await cards(page).first().waitFor();
+    assert.equal(await page.locator("#home").textContent(), "Example & News");
+    assert.match(await page.title(), /Example & News$/);
+    await page.click("#days");
+    await page.waitForURL(/\/day\/\d{4}-\d\d-\d\d$/);
+    assert.match(await page.title(), /^The news of .*Example & News$/);
+    assert.ok((await cards(page).count()) > 0);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "it fits a phone");
+    const address = page.url();
+    await page.click(".days a[rel=prev]");
+    await page.waitForURL((url) => String(url) !== address);
+    await page.click(".days a[rel=next]");
+    await page.waitForURL(address);
+    const title = await links(page).first().textContent();
+    await links(page).first().click();
+    await page.locator("#story-title").waitFor();
+    assert.ok(title.length > 0 && new URL(page.url()).pathname.startsWith("/story/"));
+    await page.goto(address);
+    await search(page, "earthquake");
+    await page.waitForURL(/\?q=earthquake/);
+    await cards(page).first().waitFor();
+
+    assert.equal((await page.request.get(`${publicBase}/day/2001-01-01`)).status(), 404);
+    assert.equal((await page.request.get(`${publicBase}/day.html`)).status(), 404);
+    for (const path of ["/feed.xml", "/daily.xml"]) {
+      const text = await (await page.request.get(publicBase + path)).text();
+      const [items, bad] = await page.evaluate((xml) => {
+        const parsed = new DOMParser().parseFromString(xml, "application/xml");
+        return [parsed.querySelectorAll("item").length, parsed.querySelectorAll("parsererror").length];
+      }, text);
+      assert.ok(items > 0 && bad === 0, path);
+    }
+    const plain = await browser.newContext({ javaScriptEnabled: false });
+    const still = await plain.newPage();
+    await still.goto(address);
+    assert.ok((await still.locator(".story-link").count()) > 0);
     await plain.close();
   }],
 

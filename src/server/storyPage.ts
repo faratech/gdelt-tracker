@@ -20,6 +20,9 @@ export function originOf(req: IncomingMessage, site: Site, trustProxy: boolean):
   return `${trustProxy && req.headers["x-forwarded-proto"] === "https" ? "https" : "http"}://${known}`;
 }
 
+/** @param content Text that is escaped already. */
+export const meta = (name: string, content: string): string => `<meta ${name.startsWith("og:") ? "property" : "name"}="${name}" content="${content}">`;
+
 const siteName = (domain: string): string => domain.replace(/^www\d?\./, "");
 /** Accounts and reports given before the script takes over. */
 const [ACCOUNTS, REPORTS] = [8, 40];
@@ -35,12 +38,11 @@ export function storyPage(html: string, page: { path: string; id: string; articl
   const about = best ? best.summary : `Compare how ${extent} ${outlets === 1 ? "reports" : "report"} this story.`;
   const description = escaped(about.length > DESCRIPTION ? `${about.slice(0, DESCRIPTION - 1)}…` : about);
   const address = escaped(origin + path);
-  const meta = (name: string, content: string): string => `<meta ${name.startsWith("og:") ? "property" : "name"}="${name}" content="${content}">`;
   const head = [
     `<link rel="canonical" href="${address}">`,
     ...(site.open ? [] : [meta("robots", "noindex")]),
     meta("og:type", "article"),
-    meta("og:site_name", "GDELT tracker"),
+    meta("og:site_name", escaped(site.name)),
     meta("og:title", title),
     meta("og:description", description),
     meta("og:url", address),
@@ -65,7 +67,7 @@ export function storyPage(html: string, page: { path: string; id: string; articl
   const json = `<script type="application/json" id="story-data">${JSON.stringify(data).replaceAll("<", "\\u003c")}</script>`;
 
   return html
-    .replace(/<title>.*?<\/title>/, () => `<title>${title} | GDELT tracker</title>`)
+    .replace(/<title>.*?<\/title>/, () => `<title>${title} | ${escaped(site.name)}</title>`)
     .replace(/<meta name="description" content="[^"]*">/, () => meta("description", description))
     .replace("<!-- head -->", () => head.join("\n  "))
     .replace('<div id="list-page">', '<div id="list-page" hidden>')
@@ -77,7 +79,7 @@ export function robots(site: Site, origin: string): string {
   return `User-agent: *\nDisallow: /api/\nDisallow: /*?q=\n${site.open ? `\nSitemap: ${origin}/sitemap.xml\n` : ""}`;
 }
 
-export function sitemap(stories: Listed[], removals: Removals, origin: string): string {
+export function sitemap(stories: Listed[], days: string[], removals: Removals, origin: string): string {
   const entries = stories.map((s) => `<url><loc>${escaped(origin + pathOf(s, removals))}</loc><lastmod>${new Date(s.changedAt).toISOString()}</lastmod></url>`);
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[`<url><loc>${escaped(origin)}/</loc></url>`, ...entries].join("\n")}\n</urlset>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[`<url><loc>${escaped(origin)}/</loc></url>`, ...days.map((day) => `<url><loc>${escaped(origin)}/day/${day}</loc></url>`), ...entries].join("\n")}\n</urlset>\n`;
 }

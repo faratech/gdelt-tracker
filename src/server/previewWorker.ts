@@ -11,11 +11,11 @@ const file = (name: string): Uint8Array => new Uint8Array(readFileSync(new URL(`
 const ready = initWasm(file("resvg.wasm"));
 const fontBuffers = ["title.woff2", "text.woff2"].map(file);
 
-parentPort?.on("message", async ({ number, articles }: { number: number; articles: Article[] }) => {
+parentPort?.on("message", async ({ number, articles, name }: { number: number; articles: Article[]; name: string }) => {
   let png: Uint8Array | null = null;
   try {
     await ready;
-    const drawing = new Resvg(previewOf(articles, shapes), { font: { fontBuffers, defaultFontFamily: "Geist" } });
+    const drawing = new Resvg(previewOf(articles, shapes, name), { font: { fontBuffers, defaultFontFamily: "Geist" } });
     const image = drawing.render();
     png = image.asPng();
     image.free();

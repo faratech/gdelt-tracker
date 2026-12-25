@@ -28,7 +28,7 @@ const policy = (photos: boolean): string => [
 ].join("; ");
 
 interface Asset {
-  /** The page as text, to be filled in for a story. */
+  /** The page as text, to be filled in for a story or a day. */
   html?: string;
   policy?: string;
   type: string;
@@ -40,15 +40,15 @@ interface Asset {
 export type Assets = Map<string, Asset>;
 
 /** Read the built files once and compress them, so requests only copy memory. */
-export function loadAssets(directory: URL, site: Site): Assets {
+export function loadAssets(directory: URL, site: Site, feeds: boolean): Assets {
   const root = fileURLToPath(directory);
   const assets: Assets = new Map();
   for (const file of readdirSync(root, { recursive: true, withFileTypes: true })) {
     if (!file.isFile()) continue;
     const path = join(file.parentPath, file.name);
     const extension = extname(file.name);
-    const page = file.name === "index.html";
-    const body = page ? Buffer.from(fillPage(readFileSync(path, "utf8"), site)) : readFileSync(path);
+    const page = extension === ".html";
+    const body = page ? Buffer.from(fillPage(readFileSync(path, "utf8"), site, feeds)) : readFileSync(path);
     const asset: Asset = { type: TYPES[extension] ?? "application/octet-stream", body, ...(page && { html: body.toString(), policy: policy(site.photos) }) };
     if (COMPRESSIBLE.has(extension)) {
       asset.gzip = gzipSync(body);
@@ -69,7 +69,8 @@ export function serveAsset(
 ): boolean {
   const path = pathname === "/" ? "/index.html" : pathname;
   const asset = assets.get(path);
-  if (!asset) return false;
+  // The page of a day is nothing until it is filled in.
+  if (!asset || path === "/day.html") return false;
 
   const accepts = String(req.headers["accept-encoding"] ?? "");
   let body = asset.body;

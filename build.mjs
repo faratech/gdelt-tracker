@@ -9,7 +9,7 @@ const out = "dist/public";
 await rm("dist", { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 
-/** Write index.html with the hashed names of the files it needs. */
+/** Write the pages with the hashed names of the files they need. */
 const page = {
   name: "page",
   setup(build) {
@@ -21,13 +21,15 @@ const page = {
         return found[0].slice(out.length);
       };
       const font = (name) => built.find(([path]) => path.includes(`${name}-normal`) && path.endsWith(".woff2"))[0].slice(out.length);
-      const html = (await readFile("src/client/index.html", "utf8"))
-        .replace("{{styles}}", entry("src/client/styles.css"))
-        .replace("{{theme}}", entry("src/client/theme.ts"))
-        .replace("{{title-font}}", font("bricolage-grotesque-latin-opsz"))
-        .replace("{{text-font}}", font("geist-latin-wght"))
-        .replace("{{main}}", entry("src/client/main.ts"));
-      await writeFile(`${out}/index.html`, html);
+      for (const file of ["index.html", "day.html"]) {
+        const html = (await readFile(`src/client/${file}`, "utf8"))
+          .replace("{{styles}}", entry("src/client/styles.css"))
+          .replace("{{theme}}", entry("src/client/theme.ts"))
+          .replace("{{title-font}}", font("bricolage-grotesque-latin-opsz"))
+          .replace("{{text-font}}", font("geist-latin-wght"))
+          .replace("{{main}}", entry("src/client/main.ts"));
+        await writeFile(`${out}/${file}`, html);
+      }
       await cp("src/client/favicon.svg", `${out}/favicon.svg`);
     });
   },

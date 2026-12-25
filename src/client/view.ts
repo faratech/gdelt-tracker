@@ -31,6 +31,7 @@ export const el = {
   side: byId("side", HTMLElement),
   title: byId("title", HTMLHeadingElement),
   notice: byId("notice", HTMLDivElement),
+  home: byId("home", HTMLAnchorElement),
   pictures: byId("pictures", HTMLInputElement),
   missing: byId("missing", HTMLParagraphElement),
   statusLine: byId("status-line", HTMLParagraphElement),
@@ -127,7 +128,7 @@ export class PageView {
     const reading = state.reading && moment.focus !== null;
 
     const place = home ? "" : `${state.query.q} | `;
-    document.title = `${reading && moment.focus ? `${headline(state, moment.focus.story.lead).title} | ` : place}GDELT tracker`;
+    document.title = `${reading && moment.focus ? `${headline(state, moment.focus.story.lead).title} | ` : place}${el.home.textContent}`;
     if (document.activeElement !== el.q) el.q.value = home ? "" : state.query.q;
     document.body.classList.toggle("globe-full", state.globe);
     document.body.classList.toggle("no-pictures", !state.pictures);
