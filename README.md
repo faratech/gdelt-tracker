@@ -1,8 +1,8 @@
 # GDELT tracker
 
-![The app: a world map with coloured circles, a time strip below it and a list of headlines](assets/ui.png)
+![The app: a list of news stories beside a world map with coloured circles, a time chart and a list of countries](assets/ui.png)
 
-See where in the world a story is being reported, and how recently. Search for a topic and the app maps the news outlets covering it, using live data from the [GDELT Project](https://www.gdeltproject.org/).
+See which stories the world's news outlets are covering, where, and how recently. The home page lists the most covered stories of the last 12 hours. Search for a topic and the app groups and maps the outlets reporting it, using live data from the [GDELT Project](https://www.gdeltproject.org/).
 
 It is one TypeScript project: a small Node server and a browser page. There is no database, and no API key is needed.
 
@@ -28,10 +28,14 @@ GDELT_FIXTURE=1 npm start
 
 ## Use it
 
+- **The home page** ranks stories by how widely they are covered. It uses English headlines only, and a story needs at least 5 outlets in 3 countries.
+- **Stories** group reports with similar headlines. The marks under a headline show when outlets picked it up. Select them to list every report and show only that story on the map. Grouping goes by headline, so it can split or join stories wrongly, and reports in different languages stay apart.
+- **New articles** are looked for every 2 minutes while the page is open. A button offers them, and nothing moves until you press it.
+- **Save a search** with the star. The home page then shows how many articles are new since you last looked. Up to 20 are kept, in your browser only.
 - **Search** for a word or phrase and pick a period from 1 hour to 7 days. Several words are searched as an exact phrase. For combinations, use brackets, as in `("wild fire" OR bushfire)`.
 - **Circles** are countries, placed at their capitals. They show where the outlet is based, which may not be where the story happened. Bigger means more articles.
-- **Colour** is the age of the newest article: under 1 hour, under 6 hours, or older. It means the same on the map, in the list and in the time strip.
-- **Select a circle** to see only that country, or **drag across the time strip** to see only that period.
+- **Colour** is the age of the newest article: under 1 hour, under 6 hours, or older. It means the same on the map, in the list and in the time chart. Shaded hours in the chart may be incomplete.
+- **Select a circle** to see only that country, or **drag across the time chart** to see only that period.
 - **Headlines are shown in English**, translated on the server. Untick the box to see them all as written, or use **See original** for one. **Read in English** opens the whole article in Google Translate.
 - **Map styles**: circles, groups (nearby countries merged) and heat.
 - **Share or export** copies a link to the view, or downloads the articles shown as CSV or JSON.
@@ -48,7 +52,7 @@ All settings are environment variables, and all are optional.
 | `TRUST_PROXY` | off | Set to `1` behind a reverse proxy, so visitors are told apart by `X-Forwarded-For` |
 | `GDELT_API_BASE` | `https://api.gdeltproject.org/api/v2/doc/doc` | Where to find GDELT |
 | `GDELT_FIXTURE` | off | Set to `1` to use recorded sample data |
-| `ARCHIVE` | on | Set to `0` to stop keeping the last day of articles in memory. Searches then wait for GDELT |
+| `ARCHIVE` | on | Set to `0` to stop keeping the last day of articles in memory. Searches then wait for GDELT, and there are no top stories, live updates or counts |
 | `TRANSLATE` | on | Set to `0` to turn headline translation off |
 | `TRANSLATE_DIR` | a temporary folder | Where to keep downloaded translation models |
 | `NODE_USE_ENV_PROXY` | off | Node's own setting: `1` makes it use `HTTPS_PROXY` |
@@ -67,7 +71,7 @@ Run a single instance. The cache, the articles and the spacing between GDELT req
 
 ## How a search works
 
-1. **Straight away**, the server searches its own copy of the last 24 hours of articles, by headline and summary. The copy comes from the [article lists](https://blog.gdeltproject.org/announcing-the-gdelt-article-list-rss-feed/) GDELT publishes as files. It loads in a few seconds at start (about 100 MB), is updated every 2 minutes, and takes about 400 MB of memory.
+1. **Straight away**, the server searches its own copy of the last 24 hours of articles, by headline and summary. The copy comes from the [article lists](https://blog.gdeltproject.org/announcing-the-gdelt-article-list-rss-feed/) GDELT publishes as files. It loads in a few seconds at start (about 100 MB), is updated every 2 minutes, and takes about 550 MB of memory.
 2. **When GDELT answers**, its own results are added. They take longer, but GDELT searches the full text of articles in every language, and goes back 7 days.
 
 If GDELT is busy, the first results stay and the page says what is missing. Searches using quotes or brackets go only to GDELT.
@@ -84,7 +88,7 @@ GDELT allows one request every 5 seconds from an IP address, and answers `429` b
 
 On shared addresses, including most cloud platforms, other people's requests may count towards the same limit. Searches there can take a minute or fail, and the page then retries by itself.
 
-GDELT returns up to 250 articles per search, and the server adds up to 500 of its own.
+GDELT returns up to 250 articles per search, and the server adds up to 2,000 of its own.
 
 ## Translation
 
@@ -107,9 +111,12 @@ Headlines are translated by the server itself, using the open models that Mozill
 | `timespan` | no | `1h`, `6h`, `24h` (default), `3d` or `7d` |
 | `country` | no | Country name, such as `South Korea` |
 | `wait` | no | `1` waits for GDELT's own results. Without it, an answer may be marked `pending` |
+| `quick` | no | `1` answers only from memory, never asks GDELT, and sends `204` if there is nothing to answer from |
 | `refresh` | no | `1` asks GDELT again if the cached answer is over 2 minutes old |
 
 The reply is a `NewsResponse`, and errors are an `ErrorResponse`; both are defined in [`src/shared/types.ts`](src/shared/types.ts). `GET /api/translations` takes the same parameters, for a search already made. It sends the headlines in English as they are ready: each line is a JSON list of `Translation`.
+
+`GET /api/top` gives the home page's stories, as a `TopResponse`. `GET /api/counts` counts new articles for up to 20 searches: repeat `s`, each an encoded search with a `since` time in milliseconds.
 
 Error statuses are `400` (bad search), `429` (too many searches), `502` (GDELT failed) and `503` (GDELT is busy).
 
@@ -128,14 +135,14 @@ npm run typecheck && npm test
 `npm run test:browser` drives the built page in Chromium and needs [Playwright](https://playwright.dev/), which Claude Code cloud sessions already have. Those sessions also install the dependencies by themselves, through `.claude/settings.json`.
 
 ```
-src/shared/   types, countries, time and query rules used by both sides
-src/server/   HTTP server, GDELT client, article archive, cache, rate limit, translation
-src/client/   page, map, time strip, article list, dialogs
+src/shared/   types, countries, story grouping, time and query rules used by both sides
+src/server/   HTTP server, GDELT client, article archive, top stories, cache, rate limit, translation
+src/client/   page, map, time chart, story list, saved searches, dialogs
 test/         unit tests, browser checks and the recorded sample
 ```
 
 ## Credits
 
-News data from the [GDELT Project](https://www.gdeltproject.org/). Map outlines from [Natural Earth](https://www.naturalearthdata.com/). Drawn with [Leaflet](https://leafletjs.com/). Translated with [Bergamot](https://browser.mt/) and [Mozilla's models](https://github.com/mozilla/translations), under the MPL 2.0. Type is [Archivo](https://github.com/Omnibus-Type/Archivo).
+News data from the [GDELT Project](https://www.gdeltproject.org/). Map outlines from [Natural Earth](https://www.naturalearthdata.com/). Drawn with [Leaflet](https://leafletjs.com/). Translated with [Bergamot](https://browser.mt/) and [Mozilla's models](https://github.com/mozilla/translations), under the MPL 2.0. Type is [Schibsted Grotesk](https://github.com/schibsted/schibsted-grotesk).
 
 [MIT License](LICENSE)
