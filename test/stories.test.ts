@@ -27,6 +27,14 @@ describe("grouping headlines", () => {
     );
   });
 
+  it("does not combine separate events based solely on the same holiday", () => {
+    assert.deepEqual(sizes(["Boxing Day sales", "Boxing Day hours", "Boxing Day heartbreak"]), [1, 1, 1]);
+    assert.deepEqual(sizes(["Christmas Eve concerts", "Christmas Eve crash"]), [1, 1]);
+    assert.deepEqual(sizes(["New Year’s Day parade", "New Year's Day accident"]), [1, 1]);
+    assert.deepEqual(sizes(["Heavy rain cuts Boxing Day footfall in London", "Boxing Day footfall falls in London amid heavy rain"]), [2]);
+    assert.ok(headlineWords("World boxing title fight postponed").has("boxing"));
+  });
+
   it("does not join stories that share only the searched word", () => {
     assert.deepEqual(
       sizes(["Bitcoin price falls below support", "Miners leave bitcoin for artificial intelligence", "City accepts bitcoin for parking fines"]),
@@ -92,6 +100,27 @@ describe("top stories", () => {
   it("leaves unrelated annual recaps out of current coverage", async () => {
     const { top } = await topStories(spread(["County political review of the year part two", "January 2026 year in review"]));
     assert.deepEqual(top, []);
+  });
+
+  it("does not merge separate sets of reports that share just a holiday", async () => {
+    const articles = [...spread(["Boxing Day sales"]), ...spread(["Boxing Day heartbreak"])];
+    const { top } = await topStories(articles);
+    assert.equal(top.length, 2);
+    for (const group of top) assert.equal(new Set(group.map((a) => a.title)).size, 1);
+  });
+
+  it("excludes subscription offers before ranking while preserving genuine retail and media coverage", async () => {
+    const retail = "Heavy rain depresses Boxing Day sales at London shops";
+    const ad = retail + " – subscribe to the Herald for just £6 for six months";
+    const mixed = spread([retail]);
+    mixed.unshift(report(ad), report("Boxing Day sale - subscribe to the Herald for just £6 for six months"));
+    const { top, sections } = await topStories(mixed);
+    assert.equal(top.length, 1);
+    assert.deepEqual(top[0]?.map((a) => a.title), Array(6).fill(retail));
+    assert.ok(Object.values(sections).flat(2).every((a) => a.title === retail));
+    assert.equal((await topStories(spread([ad]))).top.length, 0);
+    assert.equal((await topStories(spread(["The top business stories of 2026"]))).top.length, 0);
+    assert.equal((await topStories(spread(["Fewer readers subscribe to daily newspapers as prices reach £6"]))).top.length, 1);
   });
 
   it("puts wide coverage first, and leaves out what only one country or site prints", async () => {

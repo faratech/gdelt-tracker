@@ -113,6 +113,14 @@ interface Headline {
   weight: number;
 }
 
+const holidays = new Set("boxing christmas memorial labor labour independence thanksgiving veterans valentine year".split(" ").map(singular));
+
+/** Two words naming a holiday supply one date, not a second clue about
+ * the event. Leave the weights of all other matches unchanged. */
+export function holidayOnly(shared: string[]): boolean {
+  return shared.length === 2 && shared.some((w) => w === "day" || w === "eve") && shared.some((w) => holidays.has(w));
+}
+
 /**
  * Whether two headlines can be of one event. Having a town or a stock phrase in
  * common is not enough: the same names must come with the same happening.
@@ -120,7 +128,7 @@ interface Headline {
 function compatible(a: Headline, b: Headline, shared: string[], apart: boolean): boolean {
   if (a.place && b.place && a.place !== b.place) return false;
   const covered = shared.length / Math.min(a.words.size, b.words.size);
-  if (shared.length < 2 || (shared.length < 3 && covered < 0.6)) return false;
+  if (shared.length < 2 || (shared.length < 3 && covered < 0.6) || holidayOnly(shared)) return false;
   const sharedNames = shared.filter((w) => a.names.has(w)).length;
   if (sharedNames === 0 && a.names.size > 0 && b.names.size > 0) return false;
   if (sharedNames === shared.length && covered < 0.6) return false;

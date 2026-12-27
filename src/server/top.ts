@@ -1,5 +1,5 @@
 import { idOf } from "../shared/links.ts";
-import { grouping, headlineWords, incidentCountry, reach, toStory, type Story } from "../shared/stories.ts";
+import { grouping, headlineWords, holidayOnly, incidentCountry, reach, toStory, type Story } from "../shared/stories.ts";
 import { SECTIONS, type Section } from "../shared/sections.ts";
 import { HOUR } from "../shared/time.ts";
 import type { Article, Highlight, NewsroomStatus, Topic, TopResponse } from "../shared/types.ts";
@@ -52,7 +52,7 @@ export interface EditionLists {
  * to the global most-covered stories before looking for specialist news. */
 export async function topStories(articles: Iterable<Article>, bar = BAR, now = Date.now(),
   topics?: ReadonlyMap<string, number>, signals?: ReadonlyMap<string, Signals>): Promise<EditionLists> {
-  const stories = await inTurns(grouping(articles));
+  const stories = await inTurns(grouping(currentReports(articles)));
   const minimum = Math.min(SECTION_OUTLETS, bar.outlets);
   const eligible = stories.filter((s) => s.outlets >= minimum && isNews(s.lead.title));
   const merged = await inTurns(merge(widest(eligible)));
@@ -128,15 +128,28 @@ function widest(stories: Story[]): Story[] {
     .map(({ story }) => story);
 }
 
+// Exclude explicit reader offers and recaps before grouping. A promotion
+// with a topical prefix can otherwise lead a genuine reporting cluster,
+// count towards its reach and move into the writer's source list. The raw
+// archive and user-directed searches still include the original records.
+const OFFER = /(?:^|[|:!–—-]\s*)(?:subscribe (?:now|today|here)\b|subscribe\b.{0,96}(?:[$£€₹]\s*\d|\d+\s*% (?:off|discount)|\bfree trial\b)|(?:sponsored content|paid advertisement|advertorial)\s*[:|–—-])/iu;
+const RECAP = /\b(?:20\d\d in review|(?:top|biggest|most[- ]read|most[- ]popular|most[- ]watched) (?:[\p{L}\d-]+ ){0,3}stories (?:of |from |in |for )?(?:20\d\d|this year|the year)|stories (?:you|readers) read most (?:in )?20\d\d)\b/iu;
+
 const ROUTINE = /\b(?:year in review|review of the year|year[- ]end (?:roundup|review)|(?:looking |a look )back (?:on|at) 20\d\d)\b|horoscope|crossword|wordle|lottery|obituar|weather (forecast|statement|advisory|alert)|last.minute|\bhints?\b.*\banswers?\b|\banswers?\b.*\bhints?\b|spangram|net worth|how to watch|viewing options|live stream|\bpreview\b|\bodds\b|predictions?\b|\binactives\b/i;
 // A replicated invitation to join a lawsuit can resemble independent reporting
 // on several different companies. These notices remain searchable in the archive.
 const SOLICITATION = /\b(investors?|shareholders?) (have|has) (an? |the )?opportunity to lead\b.{1,180}\b(lawsuit|class action)\b|\bsecurities lawsuit alert\b/i;
 const DATE_WORDS = /^(\d+\w*|january|february|march|april|june|july|august|september|october|november|december|\w+day|\w+sday|merry|happy|christma|christmas|year)$/;
 
+function* currentReports(articles: Iterable<Article>): Generator<Article> {
+  for (const a of articles) {
+    if (!OFFER.test(a.title) && !RECAP.test(a.title) && !SOLICITATION.test(a.title)) yield a;
+  }
+}
+
 /** Some headlines appear everywhere without telling of any event. */
 function isNews(title: string): boolean {
-  return !ROUTINE.test(title) && !SOLICITATION.test(title) && [...headlineWords(title)].filter((w) => !DATE_WORDS.test(w)).length >= 3;
+  return !ROUTINE.test(title) && [...headlineWords(title)].filter((w) => !DATE_WORDS.test(w)).length >= 3;
 }
 
 /**
@@ -158,6 +171,7 @@ function* merge(stories: Story[]): Generator<void, Story[]> {
   // An inverted index gives exactly the non-zero contributions to cosine
   // similarity. Compare only with retained groups so chains cannot form.
   const kept: Article[][] = [];
+  const retained: Map<string, number>[] = [];
   const locations: (string | undefined)[] = [];
   const postings = new Map<string, { index: number; weight: number }[]>();
   for (const [i, story] of stories.entries()) {
@@ -185,6 +199,7 @@ function* merge(stories: Story[]): Generator<void, Story[]> {
     for (const [index, score] of scores) {
       if (place && locations[index] && locations[index] !== place) continue;
       if (score > high || (score === high && (best === -1 || index < best))) {
+        if ((vector.has("day") || vector.has("eve")) && holidayOnly([...vector.keys()].filter((w) => retained[index]!.has(w)))) continue;
         best = index;
         high = score;
       }
@@ -196,6 +211,7 @@ function* merge(stories: Story[]): Generator<void, Story[]> {
     }
     const index = kept.length;
     kept.push([...story.articles]);
+    retained.push(vector);
     locations.push(place);
     for (const [word, weight] of vector) {
       const entries = postings.get(word) ?? [];
