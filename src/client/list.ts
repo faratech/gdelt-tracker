@@ -5,9 +5,10 @@ import { sought } from "../shared/query.ts";
 import type { Article } from "../shared/types.ts";
 import { bestAccount } from "../shared/accounts.ts";
 import { addressOf } from "./address.ts";
+import { summaryButton } from "./briefing.ts";
 import { h, plural } from "./dom.ts";
 import { age, marked, namesOf, Pages, picture, starButton } from "./parts.ts";
-import { headline, isForeign, sameStory, summaryOf, visibleStory, type Moment, type Standing, type State } from "./state.ts";
+import { headline, isForeign, isSaved, sameStory, summaryOf, visibleStory, type Moment, type Standing, type State } from "./state.ts";
 
 export interface ListEvents {
   /** A story is pointed at, or none any more. */
@@ -128,7 +129,7 @@ export class StoryList {
     const minutes = Math.floor((now - (seen[0]?.seenAt ?? 0)) / 60_000);
     const kept = sameStory(state.kept, story) !== undefined;
     return JSON.stringify([title, story.lead.url, seen.map((a) => a.url), outlets, countries, gained, minutes, large, kept, words,
-      this.events.prefers(story.lead), state.country, state.english, state.summaries.size, breaking]);
+      this.events.prefers(story.lead), state.country, state.english, state.summaries.size, state.aiAvailable && !isSaved(state), breaking]);
   }
 
   private row(state: State, standing: Standing, now: number, large: boolean, words: string[], breaking: number): HTMLLIElement {
@@ -152,6 +153,7 @@ export class StoryList {
       countries > 1 && h("span", null, `${countries} countries`),
       countries === 1 && outlets === 1 && h("span", null, story.lead.country),
       gained !== null && gained > 0 && h("b", { className: "gained" }, `${plural(gained, "new report")} since you read it`),
+      state.aiAvailable && !isSaved(state) && seen.length > 0 && summaryButton(state, standing),
       starButton(sameStory(state.kept, story) !== undefined, () => this.events.keep(standing)),
     );
     const element = h(

@@ -78,7 +78,7 @@ const archiveReady = Promise.race([archive?.loaded, new Promise((r) => setTimeou
 const quickLimiter = new RateLimiter(120, MINUTE);
 const countLimiter = new RateLimiter(20, MINUTE);
 const briefings = configuredBriefing(env);
-const summaryLimiter = new RateLimiter(5, MINUTE);
+const summaryLimiter = new RateLimiter(briefings?.local ? 20 : 5, MINUTE);
 const MAX_COUNTS = 20;
 const MAX_SUMMARIES = 24;
 const MAX_IN_SITEMAP = 10_000;
@@ -125,7 +125,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     if (req.headers["x-gdelt-request"] !== "summary" || req.headers["sec-fetch-site"] === "cross-site") {
       throw new NewsError("bad_request", "Request a summary from the story page.");
     }
-    limit(summaryLimiter, req);
+    limit(quickLimiter, req);
     const params = url.searchParams;
     const story = params.get("story");
     let articles: Article[];
@@ -136,7 +136,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       const news = archiveOnly(query) ? await localNews(query) : await combine(query, gdelt.last(query));
       articles = news?.articles ?? [];
     }
-    return sendJson(req, res, 200, await briefings.summarize(params.getAll("source"), articles));
+    return sendJson(req, res, 200, await briefings.summarize(params.getAll("source"), articles, () => limit(summaryLimiter, req)));
   }
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.writeHead(405, { Allow: "GET, HEAD" }).end();
@@ -168,6 +168,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         coveredFrom: progress?.coveredFrom ?? null,
         translations: !!translator,
         summaries: !!briefings,
+        localSummaries: briefings?.local ?? false,
         ...metrics.snapshot(),
       };
       return sendJson(req, res, 200, status);

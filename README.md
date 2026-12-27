@@ -74,6 +74,7 @@ All settings are environment variables, and all are optional.
 | `TRANSLATE_DIR` | a temporary folder | Where to keep downloaded translation models |
 | `SUMMARY_URL` | unset | Full URL of an administrator-selected model service. Use HTTPS or loopback HTTP. |
 | `SUMMARY_MODEL` | unset | Model identifier. Set this together with `SUMMARY_URL` to offer AI summaries. |
+| `SUMMARY_MODE` | `chat` | Set `extractive` for the [local sentence transformer](deploy/summary/README.md). |
 | `SUMMARY_API_KEY` | unset | Optional server-side bearer token for the summary service. |
 | `PUBLIC_SITE` | off | Set to `1` for a copy open to the public: no photos, and at most 150 characters of each summary |
 | `PHOTOS` | on, or off with `PUBLIC_SITE` | `0` or `1` to choose whether outlets' photos are shown |
@@ -169,17 +170,25 @@ Headlines and summaries are translated by the server itself, using the open mode
 
 ## Optional AI summaries
 
-The default server has no summary provider and sends no model requests. To enable the **AI summary** button for an open story, point the server at a trusted model service that accepts the following chat request format. A loopback service may use HTTP.
+AI is off on an unconfigured installation. With a provider enabled, **AI summary** is available beside each story and in the open story. Inference starts only after a reader requests it. Up to eight different publishers contribute headlines and available excerpts. The server applies public-site shortening and source removals before selection. Saved stories stay private.
+
+### Local AI summaries
+
+For a free public edition, the [local service](deploy/summary/README.md) uses a multilingual sentence transformer to compare passages. Clicking **AI summary** returns up to three representative excerpts or headlines in their original language, each linked to the article. The model ranks the text. Publishers supply the wording. The tracker checks that each passage appears in the displayed sources. Set `SUMMARY_MODE=extractive` with a loopback URL. This mode allows 20 new summaries per client per minute, times out after eight seconds and reuses identical results for up to 12 hours.
+
+### Chat completion providers
+
+To use a chat model, point the server at a trusted endpoint that accepts the following request format. A loopback service may use HTTP.
 
 ```bash
 SUMMARY_URL=http://127.0.0.1:9000/v1/chat/completions SUMMARY_MODEL=your-local-model npm start
 ```
 
-The reader can review the selected sources before choosing **Generate summary**. The tracker sends up to eight displayed publishers, headlines and short excerpts to the configured service. It applies public-site shortening and source removals first. Private saved stories are excluded. The request contains `model`, `messages`, `stream: false`, `temperature: 0` and `max_tokens: 450`. The system message specifies a JSON answer. The user message contains a numbered list of reports. The service must return a JSON string in `choices[0].message.content`, for example `{"points":[{"text":"Two outlets reported a closure.","sources":[1,2]}]}`.
+The reader can review the selected sources before choosing **Generate summary**. The request contains `model`, `messages`, `stream: false`, `temperature: 0` and `max_tokens: 450`. The system message specifies a JSON answer. The user message contains a numbered list of reports. The service must return a JSON string in `choices[0].message.content`, for example `{"points":[{"text":"Two outlets reported a closure.","sources":[1,2]}]}`.
 
 The tracker accepts one to three points, each with valid source numbers. It renders plain text and links citations to the original articles. Citation checks cannot establish the truth of a claim. Always verify summaries against the source material.
 
-The model may charge per request and may retain submitted text. Choose the provider and access controls accordingly. The server limits summary requests to five per minute per client, runs at most two generations at once, times out after 25 seconds, and reuses up to 32 recent answers for ten minutes. The API key stays on the server.
+The model may charge per request and may retain submitted text. Choose the provider and access controls accordingly. Chat providers have a limit of five new summaries per client per minute, a 25-second timeout and a ten-minute cache. Both modes coalesce duplicate requests, allow two simultaneous model requests and store up to 256 answers in memory. The API key stays on the server.
 
 ## API
 
@@ -215,7 +224,7 @@ GET /api/coverage?section=world
 
 `GET /api/status` reports archive mode, retention, latest successful file, progress, enabled services, uptime, total requests, server errors and p95 latency in milliseconds for the last 512 completed responses. It omits client addresses and searches. `GET /healthz` remains a lightweight liveness check.
 
-`POST /api/summary` is available only when a provider is configured. Send the header `X-GDELT-Request: summary`, a `story` ID or the search parameters of an existing result, and one to eight repeated `source` parameters using the report IDs from [`idOf`](src/shared/links.ts). There is no request body. Source IDs are verified against currently available server records. The response contains `points` with `text` and an array of cited report IDs in `sources`.
+`POST /api/summary` is available only when a provider is configured. Send the header `X-GDELT-Request: summary`, a `story` ID or the search parameters of an existing result, and one to eight repeated `source` parameters using the report IDs from [`idOf`](src/shared/links.ts). There is no request body. Source IDs are verified against currently available server records. The response contains `points` with `text` and an array of cited report IDs in `sources`. Extractive results also include `kind` set to `headline` or `excerpt`.
 
 Error statuses include `400` for bad requests, `404` for unavailable resources, `429` for rate limits, `502` for an upstream failure and `503` for temporary unavailability.
 

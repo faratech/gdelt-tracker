@@ -332,6 +332,31 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       await page.locator(".watch-link", { hasText: '"New York"' }).waitFor();
     }],
 
+    ["local AI is reader initiated and rejects words missing from the displayed report", {}, async (page) => {
+      const a = article(1, { summary: "The city closed three river crossings on Friday." });
+      let calls = 0;
+      await page.route("**/api/status", (route) => route.fulfill({ json: { summaries: true, localSummaries: true, mode: "sample", retentionDays: 7 } }));
+      await page.route("**/api/news*", (route) => route.fulfill({ json: news([a]) }));
+      await page.route("**/api/summary?*", (route) => {
+        assert.equal(route.request().method(), "POST");
+        const sources = new URL(route.request().url()).searchParams.getAll("source");
+        const text = ++calls === 1 ? "The city closed six crossings." : a.summary;
+        return route.fulfill({ json: { points: [{ text, kind: "excerpt", sources }] } });
+      });
+      await open(page);
+      await page.locator(".story .summarize").first().waitFor();
+      assert.equal(calls, 0);
+      await page.locator(".story .summarize").first().click();
+      await page.getByRole("button", { name: "Retry summary" }).waitFor();
+      assert.equal(await page.locator(".brief-points li").count(), 0);
+      assert.equal(calls, 1);
+      await page.getByRole("button", { name: "Retry summary" }).click();
+      await page.locator(".citations a").waitFor();
+      assert.equal(await page.getAttribute(".citations a", "href"), a.url);
+      assert.equal(await page.locator(".brief-points li > p").textContent(), a.summary);
+      assert.equal(calls, 2);
+    }],
+
     ["requested AI briefings link only to displayed sources and render suggestions as text", {}, async (page) => {
       let calls = 0;
       const a = article(1);

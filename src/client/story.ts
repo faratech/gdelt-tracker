@@ -2,7 +2,7 @@ import { sought } from "../shared/query.ts";
 import type { Article } from "../shared/types.ts";
 import { accounts, bestAccount, type Account } from "../shared/accounts.ts";
 import { formatMoment } from "./dock.ts";
-import { openBriefing } from "./briefing.ts";
+import { summaryButton } from "./briefing.ts";
 import { byId, h, plural } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { age, marked, outletButton, Pages, picture, siteName, starButton } from "./parts.ts";
@@ -109,9 +109,9 @@ export class StoryPage {
     const analyze = button("Analyze coverage", "outline", () => byId("analytics", HTMLButtonElement).click(), "chart");
     analyze.id = "story-analysis";
     const actions = h("div", { className: "actions" }, seen.length > 0 && read,
+      state.aiAvailable && !isSaved(state) && seen.length > 0 && summaryButton(state, focus),
       focus.story.articles.length > 1 && button("Watch it spread", "outline", events.replay, "play"),
       seen.length > 0 && analyze,
-      state.aiAvailable && !isSaved(state) && seen.length > 0 && button("AI summary", "outline", () => openBriefing(state, focus)),
       seen.length > 0 && focus.story.articles.length === 1 && outletButton(lead.domain),
       starButton(sameStory(state.kept, focus.story) !== undefined, () => events.keep(focus)));
 

@@ -1,17 +1,20 @@
 import { idOf } from "../shared/links.ts";
-import { MINUTE } from "../shared/time.ts";
+import { HOUR, MINUTE } from "../shared/time.ts";
 import { BRIEFING_SOURCES, type Article, type Briefing } from "../shared/types.ts";
 import { Cache } from "./cache.ts";
+import { extract, passages } from "./extractive.ts";
 import { NewsError } from "./gdelt.ts";
 
 interface Options {
   url: URL;
   model: string;
   token?: string;
+  local: boolean;
 }
 
 export function configuredBriefing(env: NodeJS.ProcessEnv): Briefings | null {
-  if (!env.SUMMARY_URL && !env.SUMMARY_MODEL) return null;
+  if (!env.SUMMARY_URL && !env.SUMMARY_MODEL && !env.SUMMARY_MODE) return null;
+  if (env.SUMMARY_MODE && !["chat", "extractive"].includes(env.SUMMARY_MODE)) throw new Error("SUMMARY_MODE must be chat or extractive.");
   const model = env.SUMMARY_MODEL?.trim();
   if (!env.SUMMARY_URL || !URL.canParse(env.SUMMARY_URL) || !model) throw new Error("Set both SUMMARY_URL and SUMMARY_MODEL to enable AI summaries.");
   const url = new URL(env.SUMMARY_URL);
@@ -19,7 +22,9 @@ export function configuredBriefing(env: NodeJS.ProcessEnv): Briefings | null {
   if (url.username || url.password || url.hash || !(url.protocol === "https:" || (local && url.protocol === "http:"))) {
     throw new Error("SUMMARY_URL must use HTTPS or loopback HTTP with no embedded credentials or fragment.");
   }
-  return new Briefings({ url, model, ...(env.SUMMARY_API_KEY && { token: env.SUMMARY_API_KEY }) });
+  const direct = env.SUMMARY_MODE === "extractive";
+  if (direct && !local) throw new Error("Extractive summaries require a loopback service.");
+  return new Briefings({ url, model, local: direct, ...(env.SUMMARY_API_KEY && { token: env.SUMMARY_API_KEY }) });
 }
 
 const instructions = [
@@ -49,7 +54,7 @@ export function cited(content: string, sources: Article[]): Briefing {
   }) };
 }
 
-async function answer(response: Response): Promise<string> {
+async function answer(response: Response): Promise<{ scores?: unknown; choices?: { finish_reason?: string; message?: { content?: unknown } }[] }> {
   if (!response.ok || !response.body) {
     await response.body?.cancel();
     throw new NewsError("upstream_failed", "The summary service is unavailable. Try again later.");
@@ -67,23 +72,22 @@ async function answer(response: Response): Promise<string> {
     }
     chunks.push(value);
   }
-  const json = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { choices?: { message?: { content?: unknown } }[] };
-  const content = json?.choices?.[0]?.message?.content;
-  if (typeof content !== "string") throw invalid();
-  return content;
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
 export class Briefings {
   private readonly options: Options;
   private readonly pending = new Map<string, Promise<Briefing>>();
-  private readonly cache = new Cache<Briefing>(32);
+  private readonly cache = new Cache<Briefing>(256);
 
   constructor(options: Options) {
     this.options = options;
   }
 
+  get local(): boolean { return this.options.local; }
+
   /** Only server-owned, publication-safe news is allowed into the prompt. */
-  async summarize(ids: string[], allowed: Article[]): Promise<Briefing> {
+  async summarize(ids: string[], allowed: Article[], beforeGeneration?: () => void): Promise<Briefing> {
     if (!ids.length || ids.length > BRIEFING_SOURCES || ids.length !== new Set(ids).size) {
       throw new NewsError("bad_request", `Choose between 1 and ${BRIEFING_SOURCES} different reports.`);
     }
@@ -94,14 +98,15 @@ export class Briefings {
       return article;
     });
     const input = JSON.stringify(sources.map((a, i) => ({
-      number: i + 1, publisher: a.domain.slice(0, 150), headline: a.title.slice(0, 350), excerpt: a.summary.slice(0, 480),
+      number: i + 1, publisher: a.domain.slice(0, 150), headline: a.title.slice(0, this.local ? 480 : 350), excerpt: a.summary.slice(0, 480),
     })));
     const key = JSON.stringify([ids, input]);
-    const cached = this.cache.get(key, 10 * MINUTE);
+    const cached = this.cache.get(key, this.local ? 12 * HOUR : 10 * MINUTE);
     if (cached) return cached;
     const active = this.pending.get(key);
     if (active) return active;
     if (this.pending.size >= 2) throw new NewsError("upstream_busy", "The summary service is busy. Try again shortly.", 10);
+    beforeGeneration?.();
     const pending = this.generate(input, sources);
     this.pending.set(key, pending);
     try {
@@ -114,19 +119,25 @@ export class Briefings {
   }
 
   private async generate(input: string, sources: Article[]): Promise<Briefing> {
-    const { token, model, url } = this.options;
+    const { token, model, url, local } = this.options;
+    const choices = local ? passages(sources) : null;
     try {
       const response = await fetch(url, {
         method: "POST",
         redirect: "error",
-        signal: AbortSignal.timeout(25_000),
+        signal: AbortSignal.timeout(local ? 8_000 : 25_000),
         headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) },
-        body: JSON.stringify({
+        body: JSON.stringify(choices ? { model, input: choices.map((s) => s.text) } : {
           model, stream: false, max_tokens: 450, temperature: 0,
           messages: [{ role: "system", content: instructions }, { role: "user", content: input }],
         }),
       });
-      return cited(await answer(response), sources);
+      const result = await answer(response);
+      if (choices) return extract(choices, sources, result?.scores);
+      const choice = result?.choices?.[0];
+      const content = choice?.message?.content;
+      if (choice?.finish_reason === "length" || typeof content !== "string") throw invalid();
+      return cited(content, sources);
     } catch (error) {
       if (error instanceof NewsError) throw error;
       if (error instanceof SyntaxError) throw invalid();

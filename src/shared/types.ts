@@ -57,7 +57,7 @@ export interface StoryResponse {
 
 /** Citations are IDs of reports already displayed by this browser. */
 export interface Briefing {
-  points: { text: string; sources: string[] }[];
+  points: { text: string; sources: string[]; kind?: "headline" | "excerpt" }[];
 }
 
 export const BRIEFING_SOURCES = 8;
@@ -112,6 +112,8 @@ export interface ServiceStatus {
   coveredFrom: number | null;
   translations: boolean;
   summaries: boolean;
+  /** The summary service runs on this host and supports direct requests. */
+  localSummaries?: boolean;
   uptimeSeconds: number;
   requests: number;
   errors: number;

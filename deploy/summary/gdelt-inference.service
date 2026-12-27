@@ -1,0 +1,36 @@
+[Unit]
+Description=Local GDELT news summary model
+After=local-fs.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/gdelt-tracker/inference
+LoadCredential=api-key:/etc/gdelt-tracker.inference-key
+Environment=TOKENIZERS_PARALLELISM=false OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+ExecStart=/opt/gdelt-tracker/inference/runtime/bin/python -IB /opt/gdelt-tracker/inference/score.py
+Restart=on-failure
+RestartSec=8
+Nice=5
+CPUQuota=180%
+MemoryHigh=700M
+MemoryMax=960M
+MemorySwapMax=0
+TasksMax=32
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+PrivateDevices=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

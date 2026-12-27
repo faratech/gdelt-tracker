@@ -9,6 +9,7 @@ import { newArticles, reconcileNews, RESULT_LIMIT, searchChanges, topChanges } f
 import { newestSeen } from "../src/client/loader.ts";
 import { Archive } from "../src/server/archive.ts";
 import { cited, configuredBriefing } from "../src/server/briefing.ts";
+import { briefingSources } from "../src/shared/briefing.ts";
 import { idOf } from "../src/shared/links.ts";
 import { Metrics } from "../src/server/metrics.ts";
 import { RateLimiter } from "../src/server/rateLimit.ts";
@@ -83,6 +84,22 @@ describe("optional AI summaries", () => {
     assert.throws(() => configuredBriefing({ SUMMARY_URL: "http://localhost:9100" }));
     assert.throws(() => configuredBriefing({ SUMMARY_URL: "http://remote.example/model", SUMMARY_MODEL: "local" }));
     assert.ok(configuredBriefing({ SUMMARY_URL: "http://127.0.0.1:9100", SUMMARY_MODEL: "local" }));
+  });
+
+  it("requires a loopback host for direct local inference", () => {
+    const config = { SUMMARY_MODEL: "test", SUMMARY_MODE: "extractive" };
+    assert.throws(() => configuredBriefing({ ...config, SUMMARY_URL: "https://external.example/api" }));
+    assert.equal(configuredBriefing({ ...config, SUMMARY_URL: "http://127.0.0.1:8198" })?.local, true);
+    assert.equal(configuredBriefing({ SUMMARY_MODEL: "test", SUMMARY_URL: "https://external.example/api" })?.local, false);
+  });
+
+  it("chooses the lead and distinct texts and publishers ahead of headline-only copies", () => {
+    const lead = report(1, { title: "Harbour closes", summary: "The harbour is closed until further notice, an official said." });
+    const wire = report(2, { domain: "copy.example", summary: lead.summary });
+    const same = report(3, { domain: "repeat.example", title: "Harbour closes!" });
+    const other = report(4, { domain: "paper.example", summary: "A ferry was diverted." });
+    const first = report(5, { domain: "daily.example" });
+    assert.deepEqual(briefingSources(lead, [first, wire, same, other, report(6), lead]), [lead, other, first]);
   });
 
   it("accepts only non-empty statements fully attributed to supplied reports", () => {
