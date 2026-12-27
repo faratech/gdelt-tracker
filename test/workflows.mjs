@@ -489,7 +489,7 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
 
     ["live updates arrive without moving the front page, merge repeated notices and refresh on request", { viewport: { width: 1360, height: 950 } }, async (page) => {
       const fetchedAt = Date.now();
-      const stories = Array.from({ length: 14 }, (_, i) => [article(i + 10)]);
+      const stories = Array.from({ length: 14 }, (_, i) => [article(i + 10, { seenAt: fetchedAt - 3_600_000 - i })]);
       let edition = { stories, hours: 12, fetchedAt, sample: false, live: "one" };
       let fetches = 0;
       await page.route("**/api/top", (route) => {
@@ -514,7 +514,7 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       const place = await page.evaluate(() => window.scrollY);
       const first = await links(page).first().textContent();
       const newStory = article(1, { title: "Riverside schools reopen after flood", seenAt: fetchedAt + 9 });
-      const additional = article(2, { title: "Council confirms rail lines have reopened", seenAt: fetchedAt + 8 });
+      const additional = article(2, { title: "Council confirms rail lines have reopened", seenAt: fetchedAt - 900_000 });
       const priorKey = idOf(stories[0][0].url);
       edition = { ...edition, stories: [[newStory], [additional, ...stories[0]], ...stories.slice(1)], live: "two", fetchedAt: fetchedAt + 10 };
       await notify("two");
@@ -524,7 +524,8 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       assert.equal(await links(page).first().textContent(), first);
       assert.equal(await headlines.locator(".incoming").count(), 2);
       assert.match(await headlines.getByText(additional.title).locator("..").getAttribute("href"), new RegExp("^/story/" + priorKey));
-      assert.equal(await headlines.getByText("1 new report").count(), 1);
+      assert.equal(await headlines.getByText("1 report added").count(), 1);
+      assert.equal(await headlines.getByText(additional.domain, { exact: true }).count(), 1);
       const preview = { id: "river12", version: 2, updatedAt: fetchedAt + 12, headline: "Revised ferry schedule <em>today</em>", sourceCount: 3, lead: "New times." };
       edition = { ...edition, live: "three", previews: { [idOf(stories[1][0].url)]: preview } };
       await notify("two");
@@ -537,6 +538,9 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       assert.equal(await page.evaluate(() => window.scrollY), place);
       await page.click("#show-updates");
       assert.equal(await page.locator("#all-updates li").count(), 15);
+      const reports = page.locator("#all-updates li").filter({ hasText: additional.title });
+      assert.deepEqual(await reports.locator("time").evaluateAll((times) => times.map((t) => t.dateTime)),
+        [new Date(fetchedAt + 10).toISOString(), new Date(additional.seenAt).toISOString()]);
       assert.match(await page.locator("#apply-updates").textContent(), /3 updates/);
       const link = page.locator("#all-updates a").filter({ hasText: newStory.title });
       const path = await link.getAttribute("href");
@@ -661,8 +665,10 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       await page.locator(".story .summarize").waitFor();
       published = true;
       await page.clock.fastForward(121_000);
-      const notice = page.locator("#new-articles", { hasText: "Show updated AI reports" });
+      const notice = page.locator("#new-articles");
       await notice.waitFor();
+      await page.locator("#live-headlines").getByText("New AI report", { exact: true }).waitFor();
+      assert.equal(await notice.getAttribute("aria-label"), "Refresh top stories with 1 update");
       const link = page.locator(".story .report-link");
       assert.equal(await link.count(), 0);
       await notice.click();

@@ -13,23 +13,33 @@ function detail(row: EditionUpdate): string {
   switch (row.kind) {
     case "published": return row.pending ? "New AI report" : "AI report";
     case "rewritten": return "AI report updated";
-    case "new": return "New story";
-    case "more": return plural(row.count, "new report");
+    case "new": return "New to feed";
+    case "more": return `${plural(row.count, "report")} added`;
     case "revised": return "Coverage updated";
-    case "lead": return plural(row.count, "outlet");
-    case "recent": return row.count === 1 && row.domain ? siteName(row.domain) : plural(row.count, "report");
+    case "lead": return row.section ? `${SECTIONS[row.section]} lead` : plural(row.count, "outlet");
+    case "recent": return row.count === 1 && row.domain ? "" : plural(row.count, "report");
   }
 }
 
-function entry(state: State, row: EditionUpdate, today: string): HTMLLIElement {
-  const date = new Date(row.at);
-  const time = date.toDateString() === today ? clock : dated;
+function entry(state: State, row: EditionUpdate, today: string, expanded: boolean): HTMLLIElement {
+  function time(at: number, title: string) {
+    const date = new Date(at);
+    const format = date.toDateString() === today ? clock : dated;
+    return h("time", { dateTime: date.toISOString(), title: `${title} · ${date.toLocaleString()}` }, format.format(date));
+  }
   const href = row.report ? reportPath(row.report) : addressOf(state, { story: row.id, title: row.title });
+  const kind = detail(row);
+  const observed = row.addedAt !== undefined && row.addedAt - row.at >= 60_000;
+  const byline = expanded && observed;
+  const source = row.domain && siteName(row.domain);
   const link = h("a", { href },
     h("span", { className: "update-meta" },
-      h("time", { dateTime: date.toISOString(), title: date.toLocaleString() }, time.format(date)),
-      h("span", { className: "update-kind" }, detail(row))),
-    h("span", { className: "update-title", dir: "auto" }, row.title));
+      time(row.addedAt ?? row.at, row.addedAt ? "Added to feed" : row.report ? "Published" : "Source seen"),
+      kind && h("span", { className: "update-kind" }, kind),
+      source && !byline && h("span", { className: "update-source", title: source }, source)),
+    h("span", { className: "update-title", dir: "auto" }, row.title),
+    byline && h("span", { className: "update-observed" },
+      source && h("span", null, source), h("span", null, "Seen ", time(row.at, "Latest source seen"))));
   link.dataset.story = row.id;
   if (!row.report) link.dataset.go = "";
   return h("li", { className: row.pending ? "incoming" : "" }, link);
@@ -108,14 +118,14 @@ export class LiveUpdates {
     const refresh = `Refresh ${section.toLowerCase()}` + (pending ? ` with ${plural(pending, "update")}` : "");
     this.notice.title = refresh;
     this.notice.setAttribute("aria-label", refresh);
-    this.notice.replaceChildren(h("span", { className: "visually-hidden" }, label),
-      h("span", { ariaHidden: "true" }, pending ? `Refresh · ${pending}` : "Refresh"));
+    this.notice.textContent = pending ? `Refresh · ${pending}` : "Refresh";
     const message = pending ? `${plural(pending, "update")} available. ${rows[0]!.title}` : "";
     if (this.announcement.textContent !== message) this.announcement.textContent = message;
     this.apply.hidden = !label;
     this.apply.textContent = refresh;
     byId("updates-description", HTMLParagraphElement).textContent =
-      `${section} · ${state.newsDesk ? "Latest coverage and AI articles" : "Latest coverage"} in your local time.`;
+      pending ? `${section} · Changes to your feed appear first. Times are local.` :
+        `${section} · ${state.newsDesk ? "Latest coverage and AI articles" : "Latest coverage"} in your local time.`;
     this.fill(this.list, rows.slice(0, 4));
     if (this.dialog.open) this.fill(this.all, rows);
   }
@@ -124,7 +134,7 @@ export class LiveUpdates {
     const focused = document.activeElement;
     const id = focused instanceof HTMLAnchorElement && list.contains(focused) ? focused.dataset.story : null;
     const today = new Date().toDateString();
-    list.replaceChildren(...rows.map((row) => entry(this.state, row, today)));
+    list.replaceChildren(...rows.map((row) => entry(this.state, row, today, list === this.all)));
     if (id) {
       const replacement = Array.from(list.querySelectorAll("a")).find((a) => a.dataset.story === id && a.offsetHeight);
       const fallback = this.dialog.open ? this.dialog.querySelector<HTMLButtonElement>("[data-close]") : this.open;

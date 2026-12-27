@@ -350,7 +350,7 @@ export class Loader {
     const { state, next } = this;
     const before = this.visibleTop(current);
     const latest = next ? this.visibleTop(next) : before;
-    state.updates = editionUpdates(latest, next ? before : undefined, this.prefers);
+    state.updates = editionUpdates(latest, next ? before : undefined, this.prefers, state.updates);
     if (!next) return;
     const newer = next.fetchedAt > current.fetchedAt;
     const moved = newer && state.rank === "top" && !state.country && !state.window && state.at === null && (

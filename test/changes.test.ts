@@ -85,6 +85,24 @@ describe("live coverage", () => {
     assert.equal(editionUpdates({ ...before, stories: [[c], [a, b]] }, before).some((r) => r.pending), false);
   });
 
+  it("separates arrival on the feed from source time and retains it on the next refresh", () => {
+    const story = report(7 * HOUR);
+    const early = report(5 * HOUR);
+    const before = { stories: [[story]], hours: 12, fetchedAt: now - MINUTE, sample: false };
+    const next = { ...before, stories: [[early, story]], fetchedAt: now };
+    const arrived = editionUpdates(next, before);
+    assert.equal(arrived[0]!.at, early.seenAt);
+    assert.equal(arrived[0]!.addedAt, now);
+    const latest = { ...next, stories: [...next.stories, [report(6 * HOUR)]], fetchedAt: now + MINUTE };
+    const visible = editionUpdates(latest, before, undefined, arrived);
+    assert.deepEqual(visible.map((row) => row.addedAt), [now + MINUTE, now], "a different story arrived later despite having an older source");
+    const another = { ...latest, stories: [[report(0), early, story]], fetchedAt: now + 2 * MINUTE };
+    const more = editionUpdates(another, before, undefined, visible);
+    assert.equal(more[0]!.addedAt, another.fetchedAt);
+    assert.equal(more[0]!.count, 2);
+    assert.equal(editionUpdates(another)[0]!.addedAt, undefined);
+  });
+
   it("recognizes corrected text, permanent addresses, desk revisions and newly reported facts", () => {
     const a = report(10);
     const key = idOf(a.url);

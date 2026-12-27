@@ -149,6 +149,7 @@ describe("choosing the current edition", () => {
     const highlights = top.highlights(top.status!.asOf, (a) => a);
     assert.equal(highlights.length, 1);
     assert.equal(highlights[0]?.section, "health");
+    assert.ok(active.some((a) => a.domain === highlights[0]?.domain && a.title === highlights[0].title));
     assert.equal(highlights[0]?.story, idOf(active.at(-1)!.url));
     assert.deepEqual(top.highlights(top.status!.asOf - 1, (a) => a), []);
     assert.deepEqual(top.highlights(top.status!.asOf, (a) => a.slice(0, 2)), []);

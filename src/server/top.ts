@@ -313,7 +313,7 @@ export class TopStories {
       const articles = visible(group);
       if (articles.length < SECTION_OUTLETS) continue;
       const { key, lead, outlets } = toStory(articles);
-      result.push({ section, story: idOf(key), title: lead.title, seenAt: articles[0]!.seenAt, outlets });
+      result.push({ section, story: idOf(key), title: lead.title, domain: lead.domain, seenAt: articles[0]!.seenAt, outlets });
     }
     return result;
   }

@@ -49,6 +49,8 @@ export interface NewsResponse {
 
 export interface Highlight {
   preview?: ReportPreview;
+  /** Publisher of the visible headline, after source removals. */
+  domain?: string;
   section: Section;
   story: string;
   title: string;

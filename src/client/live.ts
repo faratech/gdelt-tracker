@@ -3,7 +3,7 @@ import { TIMESPANS, type Timespan } from "../shared/time.ts";
 import { idOf } from "../shared/links.ts";
 import { toStory } from "../shared/stories.ts";
 import type { ReportPreview } from "../shared/reports.ts";
-import type { Article, NewsResponse, TopResponse } from "../shared/types.ts";
+import type { Article, Highlight, NewsResponse, TopResponse } from "../shared/types.ts";
 
 /** One result page can contain both archive and upstream matches. */
 export const RESULT_LIMIT = 2000 + MAX_RECORDS;
@@ -82,11 +82,15 @@ export function topChanges(known: Article[], next: Article[][]): string {
 export interface EditionUpdate {
   id: string;
   title: string;
+  /** When the source was observed or the desk article was published. */
   at: number;
+  /** An older source can first enter this edition much later. */
+  addedAt?: number;
   pending: boolean;
   kind: "recent" | "new" | "more" | "revised" | "published" | "rewritten" | "lead";
   count: number;
   domain?: string;
+  section?: Highlight["section"];
   report?: ReportPreview;
 }
 
@@ -96,7 +100,9 @@ function storyId(top: TopResponse, key: string): string {
 
 /** One row per story. Compare against the edition still on screen, so a
  * second arrival neither loses the first one nor appends duplicate rows. */
-export function editionUpdates(top: TopResponse, before?: TopResponse, prefers?: (a: Article) => boolean): EditionUpdate[] {
+export function editionUpdates(top: TopResponse, before?: TopResponse, prefers?: (a: Article) => boolean,
+  displayed?: EditionUpdate[]): EditionUpdate[] {
+  const waiting = new Map(displayed?.filter((row) => row.pending).map((row) => [row.id, row]));
   const previous = new Map(before?.stories.flat().map((a) => [a.url, a]));
   const known = new Set(before?.stories.flatMap((g) => g.length ? [storyId(before, idOf(g.at(-1)!.url))] : []));
   const published = new Map(Object.values(before?.previews ?? {}).map((p) => [p.id, p]));
@@ -116,6 +122,14 @@ export function editionUpdates(top: TopResponse, before?: TopResponse, prefers?:
       id: preview.id, at, title: preview.headline, report: preview,
       kind: preview.version > 1 ? "rewritten" : "published", count: preview.sourceCount, pending: fresh,
     } : coverage;
+    if (row.pending && !row.report) {
+      // A subsequent batch for another story must not keep bumping this
+      // one to the top. Its first appearance stays tied to its own edition.
+      const last = waiting.get(row.id);
+      const same = last && last.kind === row.kind && last.at === row.at && last.title === row.title &&
+        last.count === row.count && last.domain === row.domain;
+      row.addedAt = same ? last.addedAt : top.fetchedAt;
+    }
     const existing = rows.get(row.id);
     if (!existing || (row.pending !== existing.pending ? row.pending : row.at > existing.at)) rows.set(row.id, row);
   }
@@ -134,16 +148,18 @@ export function editionUpdates(top: TopResponse, before?: TopResponse, prefers?:
     add({
       id, title: lead.title, pending: !!change,
       kind: change === "new" ? "new" : revised ? "revised" : extra.length ? "more" : "recent",
-      at: revised ? top.fetchedAt : recent[0]!.seenAt ?? top.fetchedAt,
+      at: recent[0]!.seenAt ?? top.fetchedAt,
       count: change === "new" ? group.length : recent.length, domain: lead.domain,
     }, top.previews?.[key]);
   }
   for (const lead of top.highlights ?? []) {
     const id = lead.preview?.id ?? lead.story;
     if (!rows.has(id)) add({
-      id, title: lead.title, pending: !!before && !known.has(id), at: lead.seenAt ?? top.fetchedAt, kind: "lead", count: lead.outlets,
+      id, title: lead.title, pending: !!before && !known.has(id), at: lead.seenAt ?? top.fetchedAt,
+      kind: "lead", count: lead.outlets, domain: lead.domain, section: lead.section,
     }, lead.preview);
   }
   // Stable ties keep the newsroom's ranking within each GDELT batch.
-  return [...rows.values()].sort((a, b) => Number(b.pending) - Number(a.pending) || b.at - a.at);
+  return [...rows.values()].sort((a, b) => Number(b.pending) - Number(a.pending) ||
+    (b.addedAt ?? b.at) - (a.addedAt ?? a.at) || b.at - a.at);
 }
