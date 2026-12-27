@@ -23,6 +23,7 @@ export class Editions {
    * invalidate on writes and always check source removals in NewsDesk. */
   private readonly cache = new Cache<Edition | null>(256);
   private generation = 0;
+  private revision = 0;
   private checkAfter = 0;
 
   constructor(filename: string) {
@@ -59,8 +60,17 @@ export class Editions {
     if (!force && now < this.checkAfter) return;
     this.checkAfter = now + 1000;
     const generation = Number(this.db.prepare("PRAGMA data_version").get()!.data_version);
-    if (generation !== this.generation) this.cache.clear();
+    if (generation !== this.generation) {
+      this.cache.clear();
+      this.revision++;
+    }
     this.generation = generation;
+  }
+
+  /** Includes operator corrections made through a second connection. */
+  publishedRevision(): number {
+    this.refresh();
+    return this.revision;
   }
 
   get(id: string, force = false): Edition | null {
@@ -102,6 +112,8 @@ export class Editions {
       );
       this.catalog.index(report);
       this.db.exec("COMMIT");
+      // Checking unchanged sources does not publish a new version.
+      if (expectedUpdate !== report.updatedAt) this.revision++;
       return true;
     } catch (error) {
       this.db.exec("ROLLBACK");

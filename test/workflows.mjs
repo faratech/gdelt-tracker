@@ -487,6 +487,165 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       assert.equal(await page.locator(".desk-return").textContent(), "Read the AI report →" + preview.headline);
     }],
 
+    ["live updates arrive without moving the front page, merge repeated notices and refresh on request", { viewport: { width: 1360, height: 950 } }, async (page) => {
+      const fetchedAt = Date.now();
+      const stories = Array.from({ length: 14 }, (_, i) => [article(i + 10)]);
+      let edition = { stories, hours: 12, fetchedAt, sample: false, live: "one" };
+      let fetches = 0;
+      await page.route("**/api/top", (route) => {
+        fetches++;
+        return route.fulfill({ json: edition });
+      });
+      await page.route("**/api/status", (route) => route.fulfill({ json: { newsDesk: true, mode: "sample" } }));
+      await page.addInitScript(() => {
+        window.EventSource = class {
+          constructor(url) { this.url = url; window.stream = this; }
+          close() { this.closed = true; }
+        };
+      });
+      const notify = (data) => page.evaluate((data) => window.stream.onmessage({ data }), data);
+      await open(page, "/");
+      assert.equal(await page.evaluate(() => window.stream.url), "/api/top/live");
+      const headlines = page.locator("#live-headlines");
+      await headlines.waitFor();
+      assert.ok((await headlines.boundingBox()).x > (await page.locator("#main").boundingBox()).width);
+      await notify("one");
+      await page.evaluate(() => window.scrollTo(0, 650));
+      const place = await page.evaluate(() => window.scrollY);
+      const first = await links(page).first().textContent();
+      const newStory = article(1, { title: "Riverside schools reopen after flood", seenAt: fetchedAt + 9 });
+      const additional = article(2, { title: "Council confirms rail lines have reopened", seenAt: fetchedAt + 8 });
+      const priorKey = idOf(stories[0][0].url);
+      edition = { ...edition, stories: [[newStory], [additional, ...stories[0]], ...stories.slice(1)], live: "two", fetchedAt: fetchedAt + 10 };
+      await notify("two");
+      await headlines.getByText(newStory.title).waitFor();
+      assert.equal(fetches, 2, "the initial stream event matching the edition made no request");
+      assert.equal(await page.evaluate(() => window.scrollY), place);
+      assert.equal(await links(page).first().textContent(), first);
+      assert.equal(await headlines.locator(".incoming").count(), 2);
+      assert.match(await headlines.getByText(additional.title).locator("..").getAttribute("href"), new RegExp("^/story/" + priorKey));
+      assert.equal(await headlines.getByText("1 new report").count(), 1);
+      const preview = { id: "river12", version: 2, updatedAt: fetchedAt + 12, headline: "Revised ferry schedule <em>today</em>", sourceCount: 3, lead: "New times." };
+      edition = { ...edition, live: "three", previews: { [idOf(stories[1][0].url)]: preview } };
+      await notify("two");
+      await notify("three");
+      await headlines.getByText(preview.headline).waitFor();
+      assert.equal(fetches, 3);
+      assert.equal(await headlines.locator(".incoming").count(), 3);
+      assert.equal(await headlines.locator("em").count(), 0);
+      assert.match(await headlines.locator("a").first().getAttribute("href"), /^\/reports\/river12\//);
+      assert.equal(await page.evaluate(() => window.scrollY), place);
+      await page.click("#show-updates");
+      assert.equal(await page.locator("#all-updates li").count(), 15);
+      assert.match(await page.locator("#apply-updates").textContent(), /3 updates/);
+      const link = page.locator("#all-updates a").filter({ hasText: newStory.title });
+      const path = await link.getAttribute("href");
+      await page.route("**/api/story?*", (route) => route.fulfill({ json: { path, articles: [newStory] } }));
+      await link.click();
+      await page.locator("#story-title").waitFor();
+      assert.equal(await page.locator("#story-title").textContent(), newStory.title);
+      assert.equal(await page.locator("#updates-dialog").isVisible(), false);
+      await page.goBack();
+      await headlines.waitFor();
+      await page.waitForFunction((y) => Math.abs(scrollY - y) < 3, place);
+      assert.equal(await headlines.locator(".incoming").count(), 3);
+      await page.click("#show-updates");
+      await page.click("#apply-updates");
+      await page.locator("#updates-dialog").waitFor({ state: "hidden" });
+      assert.equal(await page.locator("#new-articles").isVisible(), false);
+      assert.equal(await headlines.locator(".incoming").count(), 0);
+      assert.equal(await links(page).first().textContent(), newStory.title);
+      assert.equal(await page.evaluate(() => window.scrollY), 0);
+      await page.click("#view-countries");
+      await page.locator("body.globe-full #places").waitFor();
+      assert.equal(await headlines.isVisible(), false);
+      await page.click("#expand");
+      await headlines.waitFor();
+    }],
+
+    ["live updates reconnect after a short absence and keep mobile navigation and hidden outlets intact", { viewport: { width: 360, height: 760 }, hasTouch: true }, async (page) => {
+      const before = article(1);
+      const fetchedAt = Date.now();
+      let edition = { stories: [[before]], hours: 12, fetchedAt, sample: false, live: "start" };
+      await page.route("**/api/top", (route) => route.fulfill({ json: edition }));
+      await page.addInitScript(() => {
+        localStorage.setItem("outlets", JSON.stringify([["hidden.example", "hide"]]));
+        window.streams = [];
+        window.EventSource = class {
+          constructor() { streams.push(this); }
+          close() { this.closed = true; }
+        };
+        window.visible = (value) => {
+          Object.defineProperty(document, "hidden", { configurable: true, value: !value });
+          document.dispatchEvent(new Event("visibilitychange"));
+        };
+      });
+      await open(page, "/");
+      assert.equal(await page.locator("#live-latest").textContent(), before.title);
+      await page.evaluate(() => visible(false));
+      assert.equal(await page.evaluate(() => streams[0].closed), true);
+      const fresh = article(0, { title: "New flood warnings" });
+      const hidden = article(30, { domain: "hidden.example", title: "Do not show this headline", seenAt: fetchedAt + 10 });
+      edition = { ...edition, live: "back", fetchedAt: fetchedAt + 100, stories: [[hidden], [fresh], [before]] };
+      await page.evaluate(() => {
+        visible(true);
+        streams.at(-1).onmessage({ data: "back" });
+      });
+      await page.locator("#new-articles").waitFor();
+      await page.tap("#show-updates");
+      await page.locator("#all-updates").getByText(fresh.title).waitFor();
+      assert.equal(await page.locator("#all-updates li").count(), 2);
+      assert.equal(await page.getByText(hidden.title).count(), 0);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
+      await press(page, "Escape");
+      await page.tap("#new-articles");
+      await page.locator("#live-latest").getByText(fresh.title).waitFor();
+      await page.tap("#tabs a[href*='section=saved']");
+      await page.locator("#live-updates").waitFor({ state: "hidden" });
+      assert.equal(await page.evaluate(() => streams.length === 2 && streams[1].closed), true);
+    }],
+
+    ["live updates coalesce a burst during a request and fall back to polling after a dropped connection", {}, async (page) => {
+      await page.clock.install();
+      const start = Date.now();
+      const first = { stories: [[article(1)]], fetchedAt: start, sample: false, live: "one", hours: 12 };
+      let edition = first;
+      let fetches = 0;
+      const pause = Promise.withResolvers();
+      await page.route("**/api/top", async (route) => {
+        const json = edition;
+        if (++fetches === 2) await pause.promise;
+        return route.fulfill({ json });
+      });
+      await page.addInitScript(() => {
+        window.EventSource = class {
+          constructor() { window.stream = this; }
+          close() {}
+        };
+      });
+      await open(page, "/");
+      const second = article(2, { seenAt: start + 5 });
+      edition = { ...first, stories: [[second], ...first.stories], fetchedAt: start + 5, live: "two" };
+      const request = page.waitForRequest("**/api/top");
+      await page.evaluate(() => stream.onmessage({ data: "two" }));
+      await request;
+      await page.evaluate(() => {
+        for (const data of ["three", "four", "four"]) stream.onmessage({ data });
+      });
+      const latest = article(3, { seenAt: start + 10 });
+      edition = { ...first, stories: [[latest], [second], ...first.stories], fetchedAt: start + 10, live: "four" };
+      pause.resolve();
+      await page.locator("#live-headlines").getByText(latest.title).waitFor();
+      assert.equal(fetches, 3, "one follow-up request for the entire burst");
+      const final = article(4, { seenAt: start + 15 });
+      edition = { ...edition, stories: [[final], ...edition.stories], fetchedAt: start + 15, live: "five" };
+      await page.evaluate(() => stream.onerror());
+      await page.clock.fastForward(121_000);
+      await page.locator("#live-headlines").getByText(final.title).waitFor();
+      assert.equal(fetches, 4);
+      assert.equal(await links(page).first().textContent(), first.stories[0][0].title);
+    }],
+
     ["a report arriving between archive refreshes waits for the reader and respects country filters", {}, async (page) => {
       await page.clock.install();
       const fetchedAt = Date.now();

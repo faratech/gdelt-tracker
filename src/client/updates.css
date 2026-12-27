@@ -1,0 +1,220 @@
+/* The live column shares the existing sticky space with the coverage map.
+   Outside the current edition the map keeps the entire rail. */
+#right-rail, #updates-slot { display: contents; }
+#view-countries, #live-latest { display: none; }
+.live-heading, #live-title {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+.live-heading {
+  min-height: 2.6rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--ink);
+}
+#live-title {
+  margin-right: auto;
+  font: 690 1.42rem/1.1 var(--display);
+  letter-spacing: -0.035em;
+  white-space: nowrap;
+}
+#live-title::before {
+  content: "";
+  width: 0.56rem;
+  height: 0.56rem;
+  margin-left: 0.2rem;
+  border-radius: 100%;
+  background: var(--teal);
+  box-shadow: 0 0 0 4px var(--tint);
+}
+#show-updates {
+  height: 2.15rem;
+  padding: 0 0.2rem;
+  gap: 0.35rem;
+  color: var(--teal);
+  font-size: 0.855rem;
+}
+#show-updates > :last-child { font-size: 1.12rem; }
+#live-updates #new-articles {
+  position: static;
+  height: 2rem;
+  margin: 0;
+  padding-inline: 0.65rem;
+  background: var(--tint);
+  color: var(--teal);
+  border-radius: 2rem;
+  font-size: 0.8rem;
+}
+#live-updates #new-articles:hover { background: var(--teal); color: var(--paper); }
+.update-list { padding-inline-start: 0.25rem; }
+.update-list li {
+  position: relative;
+  margin-inline-start: 0.2rem;
+  padding-inline-start: 1.1rem;
+}
+.update-list li:not(:last-child)::before {
+  position: absolute;
+  content: "";
+  left: 0;
+  top: 1.42rem;
+  height: 100%;
+  width: 1px;
+  background: var(--line);
+}
+.update-list li::after {
+  content: "";
+  position: absolute;
+  left: -0.18rem;
+  top: 1.2rem;
+  width: 0.44rem;
+  height: 0.44rem;
+  border-radius: 50%;
+  background: var(--muted);
+  box-shadow: 0 0 0 0.2rem var(--paper);
+  pointer-events: none;
+}
+.update-list li:is(:first-child, .incoming)::after { background: var(--teal); }
+.update-list a {
+  display: block;
+  padding-block: 0.9rem 0.2rem;
+  color: var(--ink);
+  text-decoration: none;
+}
+.update-meta {
+  display: flex;
+  gap: 0.45rem;
+  align-items: baseline;
+  font-size: 0.78rem;
+  font-weight: 520;
+  line-height: 1.25;
+  color: var(--muted);
+}
+.update-meta time { flex: none; font-variant-numeric: tabular-nums; }
+.update-kind { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.update-kind::before { content: "·"; margin-right: 0.45rem; }
+.incoming .update-meta, .update-list li:first-child time { color: var(--teal); font-weight: 670; }
+.update-title {
+  display: block;
+  margin-top: 0.2rem;
+  font-size: 0.98rem;
+  line-height: 1.25;
+  font-weight: 610;
+  letter-spacing: -0.013em;
+  overflow-wrap: anywhere;
+}
+.update-list a:is(:hover, :focus-visible) .update-title { color: var(--teal); text-decoration: underline; }
+#live-headlines .update-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+#live-headlines li { height: 4.85rem; }
+#live-headlines li:nth-child(4) { display: none; }
+#live-headlines li:nth-child(3)::before { content: none; }
+#updates-dialog { --paper: var(--surface); max-height: min(90dvh, 52rem); }
+#updates-dialog .dialog-head { margin-bottom: 0.4rem; }
+#updates-description { color: var(--muted); font-size: 0.875rem; line-height: 1.45; }
+#apply-updates { margin-top: 0.8rem; white-space: normal; height: auto; padding-block: 0.65rem; }
+#all-updates { margin-top: 0.5rem; }
+#all-updates .update-title { font-size: 1.04rem; line-height: 1.4; }
+#all-updates a { padding-bottom: 0.55rem; }
+@media (min-width: 901px) {
+  .has-live #right-rail {
+    position: sticky;
+    top: 8.9rem;
+    display: flex;
+    flex-direction: column;
+    align-self: start;
+    height: calc(100dvh - 10.35rem);
+    max-height: 65rem;
+    min-height: 34rem;
+    gap: 1.05rem;
+  }
+  body.has-live #right-rail #side {
+    flex: 1;
+    position: relative;
+    top: auto;
+    align-self: stretch;
+    height: auto;
+    min-height: 0;
+  }
+  .has-live #side .place-heading, .has-live #side #places { display: none; }
+  .has-live .extent-line { display: flex; align-items: baseline; gap: 0.25rem; justify-content: space-between; }
+  .has-live #view-countries {
+    display: inline-flex;
+    height: 1.6rem;
+    padding-inline: 0.1rem;
+    font-size: 0.77rem;
+    color: var(--muted);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+  .has-live #side #stage { min-height: 6rem; }
+}
+@media (min-width: 901px) and (max-width: 1150px) {
+  #live-title { font-size: 1.21rem; gap: 0.5rem; }
+  .live-heading { gap: 0.3rem; }
+  #live-updates #new-articles { padding-inline: 0.45rem; font-size: 0.75rem; }
+  #show-updates { font-size: 0.78rem; }
+  #live-headlines .update-title { font-size: 0.925rem; }
+  .has-live #side #extent { font-size: 0.78rem; }
+}
+@media (min-width: 901px) and (max-height: 845px) {
+  #live-headlines li:nth-child(n+3) { display: none; }
+  #live-headlines li:nth-child(2)::before { content: none; }
+  #live-headlines li { height: 4.45rem; }
+  #live-headlines a { padding-top: 0.68rem; }
+  #live-headlines li::after { top: 0.98rem; }
+  #live-headlines .update-title { font-size: 0.925rem; }
+  .has-live #right-rail { gap: 0.85rem; }
+}
+@media (min-width: 901px) and (max-height: 710px) {
+  .has-live #right-rail { display: block; position: static; height: auto; max-height: none; align-self: stretch; }
+  .has-live #live-updates { position: sticky; top: 8rem; padding-block: 0.5rem; z-index: 1; background: var(--paper); }
+  body.has-live #right-rail #side { height: 25rem; margin-top: 0.5rem; }
+}
+@media (min-width: 901px) and (min-height: 1050px) {
+  #live-headlines li:nth-child(4) { display: list-item; }
+  #live-headlines li:nth-child(3):not(:last-child)::before { content: ""; }
+}
+@media (max-width: 900px) {
+  #live-headlines { display: none; }
+  .live-heading {
+    position: relative;
+    height: 2.85rem;
+    gap: 0.7rem;
+    padding: 0;
+    border-color: var(--line);
+  }
+  #live-title {
+    gap: 0.45rem;
+    margin-right: 0;
+    font: 670 0.81rem/1.15 "Geist Variable", system-ui, sans-serif;
+    color: var(--teal);
+    letter-spacing: -0.01em;
+  }
+  #live-title::before { width: 0.44rem; height: 0.44rem; box-shadow: 0 0 0 3px var(--tint); }
+  #show-updates { flex: 1; justify-content: space-between; height: 100%; min-width: 0; padding: 0; }
+  #live-latest {
+    display: block;
+    font-weight: 500;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.81rem;
+  }
+  #show-updates .live-link, #new-articles:not([hidden]) + #show-updates #live-latest { display: none; }
+  #new-articles:not([hidden]) + #show-updates { justify-content: flex-end; font-size: 0.8rem; }
+  #new-articles:not([hidden]) + #show-updates .live-link { display: inline; }
+  #live-updates #new-articles { position: relative; top: auto; z-index: 1; margin-left: auto; }
+  #show-updates::before { content: ""; position: absolute; inset: 0; }
+}
+@media (max-width: 360px) {
+  .live-heading { gap: 0.35rem; }
+  #live-updates #new-articles { font-size: 0.75rem; padding-inline: 0.5rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #live-headlines .incoming:first-child .update-title { animation: update-in 280ms ease-out; }
+  @keyframes update-in { from { opacity: 0.55; transform: translateY(-0.2rem); } }
+}

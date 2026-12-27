@@ -7,6 +7,7 @@ import { gzip } from "node:zlib";
 import { catalogFilter } from "./desk/catalog.ts";
 import { briefLocation } from "./desk/location.ts";
 import { coverage } from "../shared/coverage.ts";
+import { EditionStream } from "./live.ts";
 import { Metrics } from "./metrics.ts";
 import { configuredBriefing, summaryEdition } from "./briefing.ts";
 import { Unpublished } from "./desk/writer.ts";
@@ -91,6 +92,8 @@ const service = env.NEWS_DESK === "1" && !sample ? openDesk({
   days: intFromEnv("STORY_DAYS", 365),
 }) : null;
 if (service) void archiveReady.then(() => top?.get(null));
+const revision = (at: number) => `${at}-${service?.publishedRevision() ?? 0}`;
+const editions = top && new EditionStream(() => revision(top.status?.asOf ?? 0));
 const summaryLimiter = new RateLimiter(briefings?.local ? 20 : briefings?.router ? 10 : 5, MINUTE);
 const MAX_COUNTS = 20;
 const MAX_SUMMARIES = 24;
@@ -203,8 +206,15 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       }));
     case "/api/news":
       return news(req, res, url.searchParams);
+    case "/api/top/live": {
+      limit(quickLimiter, req);
+      if (editions && req.method === "GET") editions.subscribe(res);
+      else res.writeHead(204).end();
+      return;
+    }
     case "/api/top": {
       const data = await topNews(req, url.searchParams);
+      if (editions) data.live = revision(data.fetchedAt);
       if (service) {
         data.previews = service.editor.previews(data.stories);
         data.storyIds = service.editor.storyIds(data.stories);

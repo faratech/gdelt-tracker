@@ -6,6 +6,7 @@ import type { Section } from "../shared/sections.ts";
 import { reach, type Story } from "../shared/stories.ts";
 import { DAY, HOUR, TIMESPANS } from "../shared/time.ts";
 import type { Article, NewsResponse, TopResponse } from "../shared/types.ts";
+import type { EditionUpdate } from "./live.ts";
 import type { Failure } from "./api.ts";
 import type { ReadStories } from "./prefs.ts";
 
@@ -79,6 +80,7 @@ export interface State {
   aiRouter: boolean;
   aiLocal: boolean;
   newsDesk: boolean;
+  updates?: EditionUpdate[];
   storyIds?: TopResponse["storyIds"];
   pageId?: string | null;
   /** Public article leads, kept separate from saved stories and publisher text. */

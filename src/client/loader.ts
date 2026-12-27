@@ -2,11 +2,11 @@ import type { Section } from "../shared/sections.ts";
 import { groupStories, toStory, type Story } from "../shared/stories.ts";
 import type { Article, NewsResponse, StoryResponse, TopResponse } from "../shared/types.ts";
 import { ApiError, fetchNews, fetchQuick, fetchStory, fetchTop, fetchTranslations } from "./api.ts";
-import { reconcileNews, searchChanges, topChanges } from "./live.ts";
+import { editionUpdates, reconcileNews, REPORT_CHANGES, searchChanges, topChanges } from "./live.ts";
 export { newArticles } from "./live.ts";
 import { idOf, storyIn } from "../shared/links.ts";
 import type { Outlets } from "./prefs.ts";
-import { candidates, isForeign, sameStory, showPreviews, type State } from "./state.ts";
+import { candidates, isForeign, sameStory, type State } from "./state.ts";
 
 const AUTO_RETRIES = 3;
 const LIVE_MS = 2 * 60_000;
@@ -35,7 +35,11 @@ export class Loader {
   /** Only in-flight requests. Successful translations live with the active articles. */
   private asked = new Set<string>();
   private translating: AbortController | null = null;
-  private checking = false;
+  private checking?: AbortController;
+  private stream?: EventSource;
+  private ping = 0;
+  private signalled?: string;
+  private next?: TopResponse;
   private active = new Map<string, Article>();
   private showWaiting: (() => void) | null = null;
   private readonly outlets: Outlets;
@@ -48,18 +52,32 @@ export class Loader {
     this.state = state;
     this.outlets = outlets;
     this.events = events;
-    setInterval(() => void this.check(), LIVE_MS);
-    let checked = Date.now();
+    // The stream sends a heartbeat every 20 seconds. Keep polling on
+    // older browsers, in search, and if an intermediary buffers the stream.
+    setInterval(() => {
+      if (!this.stream || Date.now() - this.ping > 45_000) void this.check();
+    }, LIVE_MS);
+    let away = Date.now();
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) checked = Date.now();
-      else if (Date.now() - checked > LIVE_MS) void this.check();
+      if (document.hidden) {
+        away = Date.now();
+        this.disconnect();
+      } else {
+        this.watch();
+        if (Date.now() - away > LIVE_MS) void this.check();
+      }
     });
+    window.addEventListener("pagehide", () => this.disconnect());
+    window.addEventListener("pageshow", () => this.watch());
   }
 
   async load({ refresh = false, keep = false, attempt = 0 } = {}): Promise<void> {
     const { state } = this;
     clearTimeout(this.retryTimer);
     // A newer search replaces one still running.
+    this.disconnect();
+    this.next = undefined;
+    state.updates = undefined;
     this.current?.abort();
     this.translating?.abort();
     const controller = new AbortController();
@@ -189,11 +207,13 @@ export class Loader {
   private showTop(top: TopResponse, keepPlace: boolean): void {
     const { state } = this;
     this.received = { top };
+    this.next = undefined;
     state.at = null;
     state.hours = top.hours;
     state.loading = false;
     this.regroup();
     this.events.render(keepPlace);
+    this.watch();
   }
 
   private setData(news: NewsResponse | null): void {
@@ -235,6 +255,7 @@ export class Loader {
       state.stories = stories.map((articles) => toStory(articles, this.prefers));
       const rest = { stale: false, translates: false, pending: false, capped: false, coveredFrom: null };
       state.data = { query: { q: "", timespan: "", country: null }, fetchedAt, sample, ...rest, articles: stories.flat() };
+      this.updateEdition(received.top);
     } else {
       const news = received?.news;
       state.data = news ? { ...news, articles: this.visible(news.articles) } : null;
@@ -276,30 +297,89 @@ export class Loader {
 
   // ---- Live updates --------------------------------------------------------
 
-  /** Look for newer articles. They wait for a click, so that nothing moves while someone reads. */
+  private disconnect(): void {
+    this.stream?.close();
+    this.stream = undefined;
+    this.signalled = undefined;
+    this.ping = 0;
+  }
+
+  private version(): string | undefined {
+    return this.next?.live ?? (this.received && "top" in this.received ? this.received.top.live : undefined);
+  }
+
+  private watch(): void {
+    if (document.hidden || this.stream || this.state.loading || !this.version() ||
+        this.state.tab === "saved" || typeof EventSource === "undefined") return;
+    let stream: EventSource;
+    try {
+      stream = this.stream = new EventSource("/api/top/live");
+    } catch {
+      // Some embedded browsers expose EventSource but disallow connections.
+      return;
+    }
+    stream.onmessage = ({ data }) => {
+      if (stream !== this.stream || !data) return;
+      this.ping = Date.now();
+      if (data === this.version()) return;
+      if (this.checking === this.current) this.signalled = data;
+      else void this.check();
+    };
+    stream.onerror = () => {
+      if (stream === this.stream) this.ping = 0;
+    };
+  }
+
+  /** Keep each permanent story address, but omit previews and section
+   * highlights that could include reporting from a hidden publisher. */
+  private visibleTop(top: TopResponse): TopResponse {
+    if (!this.outlets.all("hide").length) return top;
+    const stories: Article[][] = [];
+    const storyIds: Record<string, string> = {};
+    for (const group of top.stories) {
+      const visible = this.visible(group);
+      if (!visible.length) continue;
+      const key = idOf(group.at(-1)!.url);
+      storyIds[idOf(visible.at(-1)!.url)] = top.storyIds?.[key] ?? top.previews?.[key]?.id ?? key;
+      stories.push(visible);
+    }
+    return { ...top, stories, storyIds, previews: undefined, highlights: undefined };
+  }
+
+  private updateEdition(current: TopResponse): void {
+    const { state, next } = this;
+    const before = this.visibleTop(current);
+    const latest = next ? this.visibleTop(next) : before;
+    state.updates = editionUpdates(latest, next ? before : undefined, this.prefers);
+    if (!next) return;
+    const newer = next.fetchedAt > current.fetchedAt;
+    const moved = newer && state.rank === "top" && !state.country && !state.window && state.at === null && (
+      latest.stories.slice(0, 5).some((group, i) => group.at(-1)?.url !== state.stories[i]?.key) ||
+      latest.highlights?.some((lead, i) => lead.story !== state.highlights?.[i]?.story)
+    );
+    const reports = state.updates.some((row) => row.pending && row.report);
+    const addedLead = state.updates.some((row) => row.pending && row.kind === "lead");
+    const changes = newer ? topChanges(before.stories.flat(), latest.stories) : "";
+    const label = changes || (moved || addedLead ? "Show the latest edition" : reports ? REPORT_CHANGES : "");
+    this.setWaiting(label, () => this.showTop(next, false));
+  }
+
+  /** Refresh the live column, leaving the main list under the reader's control. */
   async check(): Promise<void> {
     const { state, current } = this;
-    if (this.checking || document.hidden || state.loading || state.adding || !state.data || !current || (state.view === "search" && state.query.range)) return;
-    this.checking = true;
+    if (!current || this.checking === current || document.hidden || state.loading || state.adding || !state.data ||
+        (state.view === "search" && state.query.range)) return;
+    this.checking = current;
     try {
       if (state.view === "home") {
-        const top = await fetchTop(this.section(), current.signal);
-        if (current.signal.aborted || top.fetchedAt < state.data.fetchedAt) return;
-        // A report can be published between two GDELT file arrivals.
-        const reports = showPreviews(state) && !this.outlets.all("hide").length &&
-          (Object.entries(top.previews ?? {}).some(([key, p]) => p.id !== state.previews?.[key]?.id || p.version !== state.previews[key]?.version)
-          || (state.rank === "top" && top.highlights?.some(({ preview }, i) =>
-            preview && (preview.id !== state.highlights?.[i]?.preview?.id || preview.version !== state.highlights[i]?.preview?.version))));
-        const newer = top.fetchedAt > state.data.fetchedAt;
-        const visible = newer ? top.stories.map(this.visible).filter((group) => group.length) : [];
-        const moved = newer && state.rank === "top" && !state.country && !state.window && state.at === null && (
-          visible.slice(0, 5).some((group, i) => group.at(-1)?.url !== state.stories[i]?.key) ||
-          (state.highlights && top.highlights?.some((lead, i) => lead.story !== state.highlights?.[i]?.story))
-        );
-        const label = newer ? topChanges(state.data.articles, visible) || (moved ? "Show the latest edition" : "") : "";
-        if (!label && reports) return this.setWaiting("Show updated AI reports", () => this.showTop(top, false));
-        if (top.fetchedAt === state.data.fetchedAt) return;
-        this.setWaiting(label, () => this.showTop(top, false));
+        const signal = AbortSignal.any([current.signal, AbortSignal.timeout(20_000)]);
+        const top = await fetchTop(this.section(), signal);
+        if (signal.aborted || !this.received || !("top" in this.received) ||
+            top.fetchedAt < (this.next?.fetchedAt ?? state.data.fetchedAt)) return;
+        if (top.live && top.live === this.version()) return;
+        this.next = top;
+        this.updateEdition(this.received.top);
+        this.watch();
         return;
       }
       const latest = await fetchQuick(state.query, current.signal);
@@ -311,9 +391,14 @@ export class Loader {
       const next = this.visible(reconcile().articles);
       this.setWaiting(searchChanges(state.data.articles, next), () => this.show(reconcile(), false));
     } catch {
-      // It is tried again in two minutes, and what is on the page still holds.
+      // A heartbeat or fallback poll will try again. Leave the current list intact.
     } finally {
-      this.checking = false;
+      if (this.checking === current) {
+        this.checking = undefined;
+        const version = this.signalled;
+        this.signalled = undefined;
+        if (version && version !== this.version() && !current.signal.aborted) void this.check();
+      }
     }
   }
 

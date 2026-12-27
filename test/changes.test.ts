@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
-import { newArticles, reconcileNews, RESULT_LIMIT, searchChanges, topChanges } from "../src/client/live.ts";
+import { editionUpdates, newArticles, reconcileNews, RESULT_LIMIT, searchChanges, topChanges } from "../src/client/live.ts";
 import { newestSeen } from "../src/client/loader.ts";
 import { Archive } from "../src/server/archive.ts";
 import { cited, configuredBriefing } from "../src/server/briefing.ts";
@@ -68,6 +68,43 @@ describe("live coverage", () => {
     assert.equal(searchChanges([a], [{ ...a, url: "https://press.example/new" }]), "Show updated articles");
     assert.equal(searchChanges([a], [a, b]), "Show 1 new article");
     assert.equal(topChanges([a], [[{ ...a, summary: "Updated account" }]]), "Show 1 updated story");
+  });
+
+  it("shows recent coverage in time order and folds arrivals into one row per story", () => {
+    const [a, b, c] = [report(10), report(11), report(1)] as const;
+    const before = { hours: 12, sample: false, fetchedAt: now - 1, stories: [[a, b], [c]] };
+    const initial = editionUpdates(before);
+    assert.deepEqual(initial.map((r) => [r.title, r.pending]), [[c.title, false], [a.title, false]]);
+    const latest = { ...before, fetchedAt: now, stories: [[report(2), report(3), a, b], [c], [report(0)]] };
+    const rows = editionUpdates(latest, before);
+    assert.deepEqual(rows.map((r) => [r.id, r.kind, r.count, r.pending]), [
+      [idOf(report(0).url), "new", 1, true], [idOf(b.url), "more", 2, true], [idOf(c.url), "recent", 1, false],
+    ]);
+    assert.equal(rows[1]!.title, report(2).title);
+    assert.equal(editionUpdates(latest, latest).some((r) => r.pending), false);
+    assert.equal(editionUpdates({ ...before, stories: [[c], [a, b]] }, before).some((r) => r.pending), false);
+  });
+
+  it("recognizes corrected text, permanent addresses, desk revisions and newly reported facts", () => {
+    const a = report(10);
+    const key = idOf(a.url);
+    const current = { hours: 12, sample: false, fetchedAt: now, stories: [[a]], storyIds: { [key]: "river12" } };
+    const changed = editionUpdates({ ...current, stories: [[{ ...a, title: "Revised ferry schedule" }]] }, current);
+    assert.deepEqual([changed[0]!.kind, changed[0]!.title], ["revised", "Revised ferry schedule"]);
+    const preview = { id: "river12", version: 1, headline: "Ferries resume", lead: "The service reopened.", updatedAt: now - 5, sourceCount: 2 };
+    const published = { ...current, previews: { [key]: preview } };
+    assert.equal(editionUpdates(published, current)[0]!.kind, "published");
+    const updated = { ...published, previews: { [key]: { ...preview, version: 2, updatedAt: now } } };
+    assert.equal(editionUpdates(updated, published)[0]!.kind, "rewritten");
+    const newer = report(1);
+    const arrived = { ...published, stories: [[newer, a]] };
+    assert.equal(editionUpdates(arrived, current)[0]!.kind, "more", "coverage after an unseen article takes priority");
+    const row = editionUpdates(arrived, published)[0]!;
+    assert.deepEqual([row.id, row.kind, row.report, row.pending], ["river12", "more", undefined, true]);
+    const swapped = { ...published, stories: [[newer]], storyIds: { [idOf(newer.url)]: "river12" }, previews: { [idOf(newer.url)]: preview } };
+    assert.equal(editionUpdates(swapped, published)[0]!.kind, "more");
+    const highlight = { section: "world" as const, story: key, preview, title: a.title, seenAt: a.seenAt, outlets: 2 };
+    assert.equal(editionUpdates({ ...updated, highlights: [highlight] }, published).length, 1);
   });
 
   it("only advances a country watchlist to the newest report in that country", () => {

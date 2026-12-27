@@ -1,9 +1,13 @@
 import { MAX_RECORDS } from "../shared/query.ts";
 import { TIMESPANS, type Timespan } from "../shared/time.ts";
-import type { Article, NewsResponse } from "../shared/types.ts";
+import { idOf } from "../shared/links.ts";
+import { toStory } from "../shared/stories.ts";
+import type { ReportPreview } from "../shared/reports.ts";
+import type { Article, NewsResponse, TopResponse } from "../shared/types.ts";
 
 /** One result page can contain both archive and upstream matches. */
 export const RESULT_LIMIT = 2000 + MAX_RECORDS;
+export const REPORT_CHANGES = "Show updated AI reports";
 
 const identity = (a: Article): string => `${a.domain} ${a.title.toLowerCase()}`;
 
@@ -52,6 +56,11 @@ export function reconcileNews(previous: NewsResponse, latest: NewsResponse, span
   };
 }
 
+function coverageChange(previous: Map<string, Article>, group: Article[], known = false) {
+  if (!known && !group.some((a) => previous.has(a.url))) return "new";
+  return group.some((a) => changed(previous.get(a.url), a)) ? "updated" : null;
+}
+
 /** Count a story as updated when a new outlet joins, even if the headline stays the same. */
 export function topChanges(known: Article[], next: Article[][]): string {
   const previous = new Map(known.map((a) => [a.url, a]));
@@ -59,12 +68,82 @@ export function topChanges(known: Article[], next: Article[][]): string {
   let updated = 0;
   for (const story of next) {
     if (story.length === 0) continue;
-    if (!story.some((a) => previous.has(a.url))) added++;
-    else if (story.some((a) => changed(previous.get(a.url), a))) updated++;
+    const change = coverageChange(previous, story);
+    if (change === "new") added++;
+    if (change === "updated") updated++;
   }
   const parts = [];
   if (added) parts.push(`${added} new ${added === 1 ? "story" : "stories"}`);
   if (updated) parts.push(`${updated} updated ${updated === 1 ? "story" : "stories"}`);
   if (parts.length) return `Show ${parts.join(" and ")}`;
   return next.reduce((count, story) => count + story.length, 0) < known.length ? "Update results for this period" : "";
+}
+
+export interface EditionUpdate {
+  id: string;
+  title: string;
+  at: number;
+  pending: boolean;
+  kind: "recent" | "new" | "more" | "revised" | "published" | "rewritten" | "lead";
+  count: number;
+  domain?: string;
+  report?: ReportPreview;
+}
+
+function storyId(top: TopResponse, key: string): string {
+  return top.storyIds?.[key] ?? top.previews?.[key]?.id ?? key;
+}
+
+/** One row per story. Compare against the edition still on screen, so a
+ * second arrival neither loses the first one nor appends duplicate rows. */
+export function editionUpdates(top: TopResponse, before?: TopResponse, prefers?: (a: Article) => boolean): EditionUpdate[] {
+  const previous = new Map(before?.stories.flat().map((a) => [a.url, a]));
+  const known = new Set(before?.stories.flatMap((g) => g.length ? [storyId(before, idOf(g.at(-1)!.url))] : []));
+  const published = new Map(Object.values(before?.previews ?? {}).map((p) => [p.id, p]));
+  for (const lead of before?.highlights ?? []) {
+    known.add(lead.preview?.id ?? lead.story);
+    if (lead.preview) published.set(lead.preview.id, lead.preview);
+  }
+  const rows = new Map<string, EditionUpdate>();
+  function add(coverage: EditionUpdate, preview?: ReportPreview): void {
+    const old = preview && published.get(preview.id);
+    const fresh = !!before && !!preview && (!old || preview.version !== old.version || preview.updatedAt !== old.updatedAt);
+    // A desk article can arrive between GDELT batches. A newer source,
+    // in turn, must link to the live coverage even if a desk article exists.
+    const at = preview?.updatedAt ?? top.fetchedAt;
+    const preferReport = coverage.pending ? fresh && at >= coverage.at : fresh || at >= coverage.at;
+    const row: EditionUpdate = preview && preferReport ? {
+      id: preview.id, at, title: preview.headline, report: preview,
+      kind: preview.version > 1 ? "rewritten" : "published", count: preview.sourceCount, pending: fresh,
+    } : coverage;
+    const existing = rows.get(row.id);
+    if (!existing || (row.pending !== existing.pending ? row.pending : row.at > existing.at)) rows.set(row.id, row);
+  }
+
+  for (const group of top.stories) {
+    if (!group.length) continue;
+    const key = idOf(group.at(-1)!.url);
+    const id = storyId(top, key);
+    const change = before && coverageChange(previous, group, known.has(id));
+    const extra = change === "updated" ? group.filter((a) => !previous.has(a.url)) : [];
+    const revised = change === "updated" && !extra.length;
+    const latest = group[0]!.seenAt;
+    const recent = revised ? group.filter((a) => changed(previous.get(a.url), a)) :
+      extra.length ? extra : group.filter((a) => a.seenAt === latest);
+    const lead = toStory(recent, prefers).lead;
+    add({
+      id, title: lead.title, pending: !!change,
+      kind: change === "new" ? "new" : revised ? "revised" : extra.length ? "more" : "recent",
+      at: revised ? top.fetchedAt : recent[0]!.seenAt ?? top.fetchedAt,
+      count: change === "new" ? group.length : recent.length, domain: lead.domain,
+    }, top.previews?.[key]);
+  }
+  for (const lead of top.highlights ?? []) {
+    const id = lead.preview?.id ?? lead.story;
+    if (!rows.has(id)) add({
+      id, title: lead.title, pending: !!before && !known.has(id), at: lead.seenAt ?? top.fetchedAt, kind: "lead", count: lead.outlets,
+    }, lead.preview);
+  }
+  // Stable ties keep the newsroom's ranking within each GDELT batch.
+  return [...rows.values()].sort((a, b) => Number(b.pending) - Number(a.pending) || b.at - a.at);
 }

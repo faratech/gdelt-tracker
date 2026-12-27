@@ -3,6 +3,7 @@
 @import "@fontsource-variable/newsreader/standard.css";
 @import "./illustrations.css";
 @import "./desk.css";
+@import "./updates.css";
 
 :root {
   color-scheme: light dark;
@@ -2739,7 +2740,7 @@ body:has(dialog[open]) { overflow: hidden; }
 }
 @media (max-width: 345px) {
   .home-feed .edition-date { font-size: 0.7rem; }
-  .home-feed .edition-info #refresh { width: 1.4rem; }
+  .home-feed .edition-info #refresh { width: 1.65rem; }
   .home-feed .editions #sort-mobile { max-width: 8rem; font-size: 0.71rem; }
   .home-feed .story .byline { max-width: 7.4rem; }
   #q::placeholder { font-size: 0.85rem; }

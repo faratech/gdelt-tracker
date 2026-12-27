@@ -50,7 +50,7 @@ export function openDesk(options: {
   const editor = new Editor({ desk, editions, quota: briefings.quota, perHour, days, idFor: (name) => pages.currentId(name) });
   top.onEdition = (stories, count, leads) => editor.accept(stories.map((group) => shown(group, site, removals)), count, leads);
   return {
-    desk, editor,
+    desk, editor, publishedRevision: () => editions.publishedRevision(),
     close() {
       editor.close();
       reader.close();

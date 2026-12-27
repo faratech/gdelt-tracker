@@ -94,7 +94,7 @@
           <button id="clear" class="link" type="button" hidden>Clear filters</button>
         </div>
         </div>
-        <button id="new-articles" class="solid" type="button" hidden></button>
+        <div id="updates-slot"><button id="new-articles" class="solid" type="button" hidden></button></div>
         <p id="missing" hidden>The story in this link is no longer available.</p>
         <div id="notice" hidden></div>
         <ol id="list"></ol>
@@ -103,6 +103,17 @@
       <!-- story --><article id="story" aria-labelledby="story-title" hidden></article><!-- /story -->
     </main>
 
+    <div id="right-rail">
+      <section id="live-updates" aria-labelledby="live-title" hidden>
+        <div class="live-heading">
+          <h2 id="live-title">Live updates</h2>
+          <button id="show-updates" type="button" aria-haspopup="dialog" aria-controls="updates-dialog">
+            <span class="live-link">View all</span><span id="live-latest" dir="auto"></span><span aria-hidden="true">→</span>
+          </button>
+        </div>
+        <ol id="live-headlines" class="update-list"></ol>
+        <span id="live-announcement" class="visually-hidden" role="status" aria-atomic="true"></span>
+      </section>
     <aside id="side" aria-label="Where and when">
       <div class="side-head">
         <div class="coverage-controls"><strong>Coverage</strong>
@@ -112,7 +123,10 @@
         </div>
         </div>
         <h2 id="shown"></h2>
-        <p id="extent"></p>
+        <div class="extent-line">
+          <p id="extent"></p>
+          <button id="view-countries" type="button" aria-label="Show publisher countries on the full map">Countries ↗</button>
+        </div>
         <div class="actions" id="globe-actions">
           <button id="replay" class="solid" type="button" data-icon="play">Watch it spread</button>
           <button id="read-shown" class="outline" type="button">Read the story</button>
@@ -135,6 +149,7 @@
         </ul>
       </section>
     </aside>
+    </div>
   </div>
 
   <footer>
@@ -196,6 +211,12 @@
   <dialog id="range-dialog" aria-labelledby="range-title" class="panel">
     <div class="dialog-head"><h2 id="range-title">Select a time range</h2><button class="plain" type="button" data-close data-icon="close" aria-label="Close"></button></div>
     <div id="range-content"></div>
+  </dialog>
+  <dialog id="updates-dialog" aria-labelledby="updates-title" class="panel">
+    <div class="dialog-head"><h2 id="updates-title">Live updates</h2><button class="plain" data-icon="close" type="button" data-close aria-label="Close"></button></div>
+    <p id="updates-description"></p>
+    <button id="apply-updates" type="button" class="solid" hidden></button>
+    <ol id="all-updates" class="update-list"></ol>
   </dialog>
   <dialog id="status-dialog" aria-labelledby="data-title" class="panel">
     <div class="dialog-head"><h2 id="data-title">Data status</h2><button class="plain" data-icon="close" type="button" data-close aria-label="Close"></button></div>

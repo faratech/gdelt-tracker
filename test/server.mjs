@@ -40,6 +40,7 @@ const summary = { method: "POST", headers: { "X-GDELT-Request": "summary" } };
 
 test("each HTML response provides a fresh script nonce for the reverse proxy", async (t) => {
   const get = await start(t, { GDELT_FIXTURE: "1", PUBLIC_SITE: "1", TRUST_PROXY: "1" });
+  assert.equal((await get("/api/top/live")).status, 204);
   const top = await get("/api/top");
   assert.equal(top.headers.has("content-security-policy"), false);
   const article = (await top.json()).stories[0][0];
@@ -217,6 +218,7 @@ test("historical queries, coverage, alerts and AI share the same publication-saf
 
 test("a search-only installation has no archive or model and never substitutes live news for history", async (t) => {
   const get = await start(t, { ARCHIVE: "0" });
+  assert.equal((await get("/api/top/live")).status, 204);
   assert.equal((await get("/api/summary?story=test", summary)).status, 404);
   assert.equal((await get("/api/news?q=flood&language=English")).status, 400);
   assert.equal((await get("/api/coverage?q=flood")).status, 400);
@@ -325,4 +327,39 @@ test("the public news desk serves escaped, linkable reports without inferring fr
   assert.equal((await get("/api/report?story=missing", summary)).status, 404);
   assert.equal((await get("/reports/missing")).status, 404);
   assert.equal((await get("/desk.html")).status, 404);
+
+  // Only a revision is pushed. A visible tab gets an immediate snapshot
+  // even when it missed a correction made by a different process.
+  const initial = await (await get("/api/top")).json();
+  assert.match(initial.live, /^\d+-\d+$/);
+  assert.equal((await get("/api/top/live", { method: "HEAD" })).status, 204);
+  const stream = await get("/api/top/live");
+  assert.match(stream.headers.get("content-type"), /text\/event-stream/);
+  assert.match(stream.headers.get("cache-control"), /no-store/);
+  const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+  const event = async () => {
+    let text = "";
+    while (!text.includes("\n\n")) {
+      const chunk = await reader.read();
+      assert.ok(!chunk.done);
+      text += chunk.value;
+    }
+    assert.match(text, /^(?:retry: \d+\n)?data: \d+-\d+\n\n$/);
+    return /data: (\S+)/.exec(text)[1];
+  };
+  try {
+    assert.equal(await event(), initial.live);
+    const operator = new Editions(join(folder, "reports.db"));
+    try {
+      const updated = { ...report, updatedAt: Date.now(), version: report.version + 1, headline: "Corrected ferry timetable" };
+      assert.ok(operator.save({ report: updated, fingerprints: {}, key: "records" }, report.updatedAt));
+    } finally {
+      operator.close();
+    }
+    const current = await event();
+    assert.notEqual(current, initial.live);
+    assert.equal((await (await get("/api/top?section=business")).json()).live, current);
+  } finally {
+    await reader.cancel();
+  }
 });

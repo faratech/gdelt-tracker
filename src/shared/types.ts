@@ -58,6 +58,8 @@ export interface Highlight {
 
 /** The ranked edition. Each story is a list of reports, newest first. */
 export interface TopResponse {
+  /** Opaque revision also sent by the live edition stream, when available. */
+  live?: string;
   /** How far back the stories go. */
   hours: number;
   fetchedAt: number;

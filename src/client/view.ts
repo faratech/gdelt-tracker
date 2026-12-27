@@ -16,6 +16,7 @@ import { age, siteName } from "./parts.ts";
 import { toPlaces } from "../shared/places.ts";
 import type { Saved, SavedSearches } from "./saved.ts";
 import { coverageId, asked, candidates, countBy, everywhere, extent, headline, isSaved, look, passes, visibleStory, type Moment, type Rank, type Standing, type State, type Tab } from "./state.ts";
+import { LiveUpdates } from "./updates.ts";
 import { StoryPage } from "./story.ts";
 
 export const el = {
@@ -105,6 +106,7 @@ export interface Actions {
 export class PageView {
   readonly globe: Globe;
   readonly list: StoryList;
+  readonly updates: LiveUpdates;
   moment: Moment;
   private readonly page: StoryPage;
   private readonly dock: Dock;
@@ -118,6 +120,7 @@ export class PageView {
     this.saved = saved;
     this.actions = actions;
     this.moment = look(state);
+    this.updates = new LiveUpdates(state);
     this.globe = new Globe(byId("globe", HTMLCanvasElement), byId("stage", HTMLDivElement), actions.selectCountry, (free) => {
       el.follow.hidden = !free;
     });
@@ -173,6 +176,7 @@ export class PageView {
       this.renderTopics();
       this.list.update(state, moment, home && state.tab === "top" && !state.country && state.at === null ? this.topics : null);
     }
+    this.updates.render();
     this.renderStatus();
     this.renderSaved();
     this.renderSide(moment);

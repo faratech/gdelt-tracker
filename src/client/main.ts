@@ -347,10 +347,7 @@ const loader = new Loader(state, outlets, {
     });
   },
   opened: useAddress,
-  waiting: (label) => {
-    el.newArticles.hidden = label === "";
-    el.newArticles.textContent = label;
-  },
+  waiting: (label) => view.updates.waiting(label),
   shown: () => {
     if (state.view === "search") saved.markSeen(asked(state), newestSeen(state));
   },
