@@ -187,9 +187,9 @@ LoadCredential=openrouter-api-key:/etc/gdelt-tracker.openrouter-key
 
 Keep secrets out of the source tree, build, client code and logs. The browser sends report IDs to the tracker. Only the server calls the [free router](https://openrouter.ai/docs/guides/routing/routers/free-models-router), with publisher names, headlines and available excerpts. The router can choose different free models. The server [prioritizes low latency](https://openrouter.ai/docs/guides/routing/provider-selection) and caps input, output and request prices at zero. Model availability and response times vary.
 
-Summaries use fresh wording with links to the supporting reports. The server drops copied passages, checks citation numbers and screens numerical claims against the cited reports. It can retry once within an 18-second deadline. If there is only a headline, readers are directed to the original report. AI can still make mistakes.
+Summaries use fresh wording with links to the supporting reports. The server filters copied and lightly edited passages, checks citation numbers and compares figures against the cited reports. It can link an additional selected report when it contains a matching phrase missing from the model’s citations. These checks help readers trace a claim and cannot prove it. If a response is slow or unusable, the server can retry once within an 18-second deadline. If there is only a headline, readers are directed to the original report. AI can still make mistakes.
 
-Identical requests share an answer for up to 12 hours while the selected reports and supplied text stay the same. Each client may request ten new summaries per minute. The server allows up to 18 OpenRouter attempts per minute including retries. Free provider quotas also apply. The five-story briefing uses the same cache as individual summaries.
+Identical requests share an answer for up to 12 hours while the selected reports and supplied text stay the same. Each client may request ten new summaries per minute. The server allows up to 18 OpenRouter attempts per minute including retries. Free provider quotas also apply. The five-story briefing uses the same cache as individual summaries. It loads up to two stories at once. Readers can retry a single failed item without repeating successful requests.
 
 ### Local AI summaries
 

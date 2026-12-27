@@ -3,6 +3,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { Archive } from "../src/server/archive.ts";
+import { Store } from "../src/server/store.ts";
+import { TopStories } from "../src/server/top.ts";
 import { configuredBriefing, summaryEdition } from "../src/server/briefing.ts";
 import { material, synthesis } from "../src/server/openrouter.ts";
 import { briefingSources } from "../src/shared/briefing.ts";
@@ -47,6 +50,29 @@ describe("OpenRouter news summaries", () => {
     } finally {
       rmSync(folder, { recursive: true });
     }
+  });
+
+  it("resolves every report in a live group and removes it from the index on refresh", async (t) => {
+    const now = Date.UTC(2026, 11, 1, 12);
+    const store = new Store(":memory:");
+    t.after(() => store.close());
+    const reports = ["France", "Kenya", "Japan", "Peru", "Chile", "India"].map((country, i) => ({
+      ...ferry, domain: `news${i}.test`, url: `https://news${i}.test/port`, country,
+    }));
+    store.add(now - 900_000, reports);
+    const archive = new Archive(store, () => now);
+    const removed = new Set<string>();
+    const edition = new TopStories(archive, (a) => !removed.has(a.url));
+    const first = idOf(reports[0]!.url);
+    const second = idOf(reports[1]!.url);
+    const group = await edition.reportsFor(first);
+    assert.equal(group.length, reports.length);
+    assert.deepEqual(group, (await edition.get(null))?.stories[0]);
+    assert.deepEqual(await edition.reportsFor(second), group);
+    removed.add(reports[0]!.url);
+    await edition.refresh();
+    assert.deepEqual(await edition.reportsFor(first), []);
+    assert.equal((await edition.reportsFor(second)).length, reports.length - 1);
   });
 
   it("uses the reader’s live edition or the archived selection without mixing separate stories", async () => {
@@ -98,6 +124,33 @@ describe("OpenRouter news summaries", () => {
     ]) assert.throws(() => synthesis({ points: [{ text, sources: [first] }] }, reports));
     assert.deepEqual(synthesis({ points: [sentence, sentence, school.summary].map((text) => ({ text, sources: [first] })) }, reports).points,
       [{ text: sentence, sources: [first] }]);
+  });
+
+  it("discards station descriptions while preserving dated updates and dropping unfinished trailing clauses", () => {
+    const dated = "LONDON, Dec. 26 (Wire) -- Ferry crossings will resume on Friday, while officials…";
+    const promo = "ABC provides local news, weather forecasts and alerts, traffic updates, and sports.";
+    const [one, two] = material([{ ...ferry, summary: dated }, { ...school, summary: promo }]);
+    assert.equal(one?.summary, dated.split(", while")[0]);
+    assert.equal(two?.summary, "");
+  });
+
+  it("checks written quantities and suppresses conflicting totals from separate points", () => {
+    const reports = [
+      { ...ferry, summary: "Rescuers found at least one person dead and 14 injured." },
+      { ...school, title: "Harbour latest", summary: "Two passengers died when the harbour flooded." },
+    ];
+    const text = "The harbour flood killed at least 1 person and left another 14 with injuries.";
+    const extra = "The flooding at the port killed two ferry passengers.";
+    const points = [{ text, sources: [first] }, { text: extra, sources: [second] }];
+    assert.deepEqual(synthesis({ points }, reports).points.map((p) => p.text), [text]);
+    assert.throws(() => synthesis({ points: [{ text: extra, sources: [first] }] }, reports));
+  });
+
+  it("links to the report that supplied an additional detail absent from the main citation", () => {
+    const reports = [ferry, { ...school, summary: "Engineers identified serious structural damage near the dock." }];
+    const text = "Ferries will stay in port through the week following structural damage at the dock.";
+    const result = synthesis({ points: [{ text, sources: [first] }] }, reports);
+    assert.deepEqual(result.points[0]?.sources, [first, second]);
   });
 
   it("rejects lightly edited copies even when spelling and connecting words differ", () => {

@@ -5,10 +5,11 @@ const fingerprint = (text: string): string => text.toLowerCase().replace(/[^\p{L
 // Publisher boilerplate, relative update labels and captions can look like
 // sentences to the model. Leave these in the source, outside the takeaways.
 const promotion = /^(?:(?:live updates?[: -]+)?(?:follow (?:along|our|us)|see (?:the |our )?(?:final score|live updates)|watch (?:live|the video)|sign up|subscribe|click here|read (?:more|the full)|stay tuned|keep up with)|(?:the |your )?official (?:source|home|website) (?:for|of))\b/iu;
+const stationPromo = /\bprovides (?:local )?news, weather (?:forecasts|updates|alerts)\b/iu;
 const updateLabel = /\b(?:the (?:development|story) was (?:first )?reported (?:about )?\d+ (?:minute|hour)s? ago|(?:first |last )?updated \d+ (?:minute|hour)s? ago|(?:report|source) was \.)/iu;
 const caption = /^(?:file photo|photo (?:by|credit)|pictured|in this (?:file )?(?:photo|image)|(?:a person|people) (?:walks?|stands?|waits?) .{5,120}\b(?:on|in)\b.{0,28}\b20\d\d\b)/iu;
 
-export const publisherFiller = (text: string): boolean => promotion.test(text) || updateLabel.test(text) || caption.test(text);
+export const publisherFiller = (text: string): boolean => promotion.test(text) || stationPromo.test(text) || updateLabel.test(text) || caption.test(text);
 
 const complete = /[.?!。！？।۔]["'’”»)]?(?:\s|$)/u;
 
