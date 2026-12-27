@@ -5,7 +5,7 @@ import { Cache } from "./cache.ts";
 import { extract, passages } from "./extractive.ts";
 import { NewsError } from "./gdelt.ts";
 import { freeOptions, freeRequest, freeRouter, material, synthesis } from "./openrouter.ts";
-import { RateLimiter } from "./rateLimit.ts";
+import { FreeQuota } from "./freeQuota.ts";
 
 interface Options {
   url: URL;
@@ -98,12 +98,20 @@ export class Briefings {
   private readonly options: Options;
   private readonly pending = new Map<string, Promise<Briefing>>();
   private readonly cache = new Cache<Briefing>(256);
-  private readonly freeCalls = new RateLimiter(18, MINUTE);
+  readonly quota: FreeQuota;
   private running = 0;
   private readonly waiting: (() => void)[] = [];
 
   constructor(options: Options) {
     this.options = options;
+    this.quota = new FreeQuota(async () => {
+      if (!this.router || !this.options.token) return null;
+      const response = await fetch("https://openrouter.ai/api/v1/key", {
+        method: "GET", redirect: "error", signal: AbortSignal.timeout(4500),
+        headers: { Authorization: `Bearer ${this.options.token}` },
+      });
+      return answer(response);
+    });
   }
 
   get local(): boolean { return this.options.local; }
@@ -164,7 +172,7 @@ export class Briefings {
       // A second draw can recover from a slow model, malformed JSON or a
       // headline echo. Never retry a quota error or fall back to paid usage.
       for (const retry of [false, true]) {
-        this.reserveFreeCall();
+        this.quota.take();
         try {
           const attempt = retry ? signal : AbortSignal.any([signal, AbortSignal.timeout(6_500)]);
           return await this.generate(input, sources, attempt, retry);
@@ -180,16 +188,11 @@ export class Briefings {
     }
   }
 
-  private reserveFreeCall(): void {
-    const wait = this.freeCalls.hit("openrouter");
-    if (wait) throw new NewsError("upstream_busy", "The free models are busy. Please try again in a minute.", wait);
-  }
-
   /** Report generation has its own work queue but shares the provider quota
    * and the same bounded transport with on-demand summaries. */
   async writeArticle(input: Record<string, unknown>, signal: AbortSignal): Promise<string> {
     if (!this.router) throw invalid();
-    this.reserveFreeCall();
+    this.quota.take();
     // Keep routing, prices and credentials server-owned even if a future
     // writer accidentally supplies provider options or a paid model name.
     const { messages, response_format, max_tokens, temperature } = input;
@@ -215,8 +218,9 @@ export class Briefings {
         body: JSON.stringify(body),
       });
       if (this.router && [401, 402, 403, 429].includes(response.status)) {
+        const wait = this.quota.pause(response);
         await response.body?.cancel();
-        throw new NewsError("upstream_busy", "Free AI summaries are temporarily unavailable. Please try again later.", 60);
+        throw new NewsError("upstream_busy", "Free AI summaries are temporarily unavailable. Please try again later.", wait);
       }
       return await answer(response);
     } catch (error) {

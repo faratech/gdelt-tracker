@@ -256,7 +256,11 @@ test("the public news desk serves escaped, linkable reports without inferring fr
     OPENROUTER_API_KEY: "test-only-do-not-forward", NEWS_DESK: "1", NEWS_DESK_PER_HOUR: "0",
   });
   t.after(() => rm(folder, { recursive: true, force: true }));
-  assert.equal((await (await get("/api/status")).json()).newsDesk, true);
+  const serviceStatus = await (await get("/api/status")).json();
+  assert.equal(serviceStatus.newsDesk, true);
+  const { top, published, checking, queued, waiting } = serviceStatus.newsDeskCoverage;
+  assert.equal(top, published + checking + queued + waiting);
+  assert.doesNotMatch(JSON.stringify(serviceStatus), /test-only-do-not-forward|remaining|free_model_daily_requests/);
   const page = await get("/reports/abcd123/old-slug");
   assert.match(page.headers.get("content-security-policy"), /script-src 'self' 'nonce-/);
   assert.equal(page.status, 200);

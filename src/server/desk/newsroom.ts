@@ -54,7 +54,7 @@ export class NewsDesk {
 
   /** Background scheduling and article requests must compare the same set. */
   sources(articles: Article[]): Article[] {
-    return candidates(articles.filter((a) => this.options.allowed(a) && publication(a.url)));
+    return candidates(articles.filter((a) => this.options.allowed(a) && publication(a.url)), 24);
   }
 
   /** Give the reader a published edition immediately while a newer set of
@@ -71,7 +71,7 @@ export class NewsDesk {
 
   /** An unfiltered story has a stable public ID. Search results and any
    * reader-specific selections only share an ephemeral, content-keyed cache. */
-  async request(id: string | null, articles: Article[], before?: () => void): Promise<NewsReport | null> {
+  async request(id: string | null, articles: Article[], before?: () => void, round = 0): Promise<NewsReport | null> {
     const selected = this.sources(articles);
     const key = editionKey(selected);
     const lock = id ?? `selection:${key}`;
@@ -97,6 +97,12 @@ export class NewsDesk {
       throw busy();
     }
     before?.();
+    // On a retry, keep the lead and newest report but sample other outlets
+    // before repeating the same failed mix. The selection key stays stable.
+    if (round && selected.length > 6) {
+      const shift = (round * 4) % (selected.length - 2);
+      selected.push(...selected.splice(2, shift));
+    }
     const task = this.prepare(id, key, selected, last).catch((error: unknown) => {
       this.options.rejected?.(error instanceof Unpublished ? error.category : error instanceof NewsError ? error.code : "internal");
       this.unavailable.set(key, error instanceof NewsError && error.code === "upstream_busy" ? "busy" : "failed");
@@ -108,7 +114,7 @@ export class NewsDesk {
   }
 
   private async prepare(id: string | null, key: string, selected: Article[], last: Edition | null): Promise<NewsReport | null> {
-    if (this.active >= 2) await new Promise<void>((resolve) => this.waiting.push(resolve));
+    if (this.active >= 3) await new Promise<void>((resolve) => this.waiting.push(resolve));
     else this.active++;
     try {
       const { read, write, allowed, editions } = this.options;

@@ -99,6 +99,8 @@ describe("source-grounded news writing", () => {
     const retry = JSON.stringify(requests[2]!.messages);
     assert.ok(retry.includes("outlet2.example") && !retry.includes("outlet1.example") && !retry.includes(old));
     assert.ok(retry.includes(erroneous));
+    assert.ok(retry.includes("clock:12:00"));
+    assert.ok(JSON.stringify(requests[1]!.messages).includes("clock:12:00"));
     await assert.rejects(sequence(draft, approval, { paragraphs: [replacement + " Sailings will commence at midday."] }).write(material, previous, fresh));
     const mixed = { ...draft, next: submission().next, change: { ...draft.change, sources: [1, 2] } };
     assert.throws(() => parseDraft(JSON.stringify(mixed), material, previous, new Set([material[1]!.source.id])));
@@ -153,6 +155,8 @@ describe("source-grounded news writing", () => {
     assert.deepEqual(result?.body.happened[1]?.sources, [material[1]!.source.id]);
     assert.equal(requests.length, 3);
     assert.equal(requests[2]!.model, "openrouter/free");
+    assert.ok(JSON.stringify(requests[1]!.messages).includes("avoidPhrase"));
+    assert.ok(JSON.stringify(requests[2]!.messages).includes("avoidPhrase"));
     assert.ok(!JSON.stringify(requests[2]!.messages).includes("sea wall"));
     await assert.rejects(sequence(draft, approval, { paragraphs: [draft.happened[1]!.text] }).write(material, null, fresh));
   });
@@ -165,6 +169,21 @@ describe("source-grounded news writing", () => {
     const withheld = sequence(submission(), { ...approval, decision: "withhold" }, approval);
     await assert.rejects(withheld.write(material, null, fresh), (error) => error instanceof Unpublished && error.category === "withheld");
     assert.equal(withheld.requests.length, 2);
+  });
+
+  it("recovers a missing section or a review that dropped the second article, within three calls", async () => {
+    const missing = sequence({ ...submission(), happened: [] }, submission(), approval);
+    assert.ok(await missing.write(material, null, fresh));
+    assert.equal(missing.requests.length, 3);
+    const fixes = [submission().happened[0]!, submission().happened[1]!, submission().matters[0]!, submission().next[0]!]
+      .map((p, i) => ({ paragraph: i + 1, text: p.text, sources: [1] }));
+    const recovered = sequence(submission(), { ...approval, fixes }, approval);
+    assert.ok(await recovered.write(material, null, fresh));
+    assert.equal(recovered.requests.length, 3);
+    assert.match(JSON.stringify(recovered.requests[2]?.messages), /different full articles/);
+    const denied = sequence(submission(), { ...approval, fixes }, { ...approval, decision: "withhold" });
+    await assert.rejects(denied.write(material, null, fresh), Unpublished);
+    assert.equal(denied.requests.length, 3);
   });
 
   it("does not retry exhausted quota or consume extra calls for a confirmed repeat", async () => {

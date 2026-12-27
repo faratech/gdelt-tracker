@@ -1,7 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 import type { NewsReport } from "../../shared/reports.ts";
-import { HOUR } from "../../shared/time.ts";
+import { DAY, HOUR } from "../../shared/time.ts";
 import { Cache } from "../cache.ts";
+
+export type DelayReason = "sources" | "review" | "provider";
 
 export interface Edition {
   report: NewsReport;
@@ -34,6 +36,11 @@ export class Editions {
       CREATE TABLE IF NOT EXISTS background_sources (
         story TEXT PRIMARY KEY, selection TEXT NOT NULL, started INTEGER NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS retry (
+        story TEXT PRIMARY KEY, failures INTEGER NOT NULL, reason TEXT NOT NULL, retry_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS free_calls (at INTEGER NOT NULL) STRICT;
+      CREATE INDEX IF NOT EXISTS by_call ON free_calls(at);
     `);
   }
 
@@ -65,18 +72,40 @@ export class Editions {
     return rows.map((r) => JSON.parse(String(r.report)) as NewsReport);
   }
 
-  /** Last selection tried per story, even if the sources were unavailable.
-   * Separate from the budget so a new selection still costs a check. */
-  attempted(now: number): Map<string, { at: number; key: string }> {
-    const rows = this.db.prepare("SELECT story, selection, started FROM background_sources WHERE started > ?").all(now - HOUR);
-    return new Map(rows.map((r) => [String(r.story), { at: Number(r.started), key: String(r.selection) }]));
+  callsSince(since: number): number[] {
+    return this.db.prepare("SELECT at FROM free_calls WHERE at >= ? ORDER BY at").all(since).map((r) => Number(r.at));
   }
 
-  /** Bound automatic work across restarts. Interactive requests have a separate allowance. */
-  reserve(now: number, limit: number, id: string, key: string): boolean {
+  recordCall(at: number): void {
+    this.db.prepare("DELETE FROM free_calls WHERE at < ?").run(at - DAY);
+    this.db.prepare("INSERT INTO free_calls VALUES (?)").run(at);
+  }
+
+  /** Last selection tried per story, even if the sources were unavailable.
+   * Separate from the budget so a new selection still costs a check. */
+  attempted(now: number) {
+    const rows = this.db.prepare(`
+      SELECT story, selection, started, failures, reason, retry_at
+      FROM background_sources LEFT JOIN retry USING (story) WHERE started > ?
+    `).all(now - HOUR);
+    return new Map(rows.map((r) => [String(r.story), {
+      at: Number(r.started), key: String(r.selection), failures: Number(r.failures),
+      reason: r.reason as DelayReason | null, retryAt: Number(r.retry_at ?? (Number(r.started) + HOUR)),
+    }]));
+  }
+
+  defer(id: string, failures: number, reason: DelayReason, retryAt: number): void {
+    this.db.prepare("INSERT OR REPLACE INTO retry VALUES (?, ?, ?, ?)").run(id, failures, reason, retryAt);
+  }
+
+  /** The rolling hourly cap is optional. Only real model calls count toward
+   * the provider limits, including calls made by readers and reviewers. */
+  reserve(now: number, limit: number | null, id: string, key: string): boolean {
     this.db.prepare("DELETE FROM background WHERE started <= ?").run(now - HOUR);
-    if (!this.db.prepare("INSERT INTO background SELECT ? WHERE (SELECT count(*) FROM background) < ?").run(now, limit).changes) return false;
+    if (limit !== null && Number(this.db.prepare("SELECT count(*) AS n FROM background").get()!.n) >= limit) return false;
+    this.db.prepare("INSERT INTO background VALUES (?)").run(now);
     this.db.prepare("DELETE FROM background_sources WHERE started <= ?").run(now - HOUR);
+    this.db.prepare("DELETE FROM retry WHERE story = ? OR retry_at < ?").run(id, now - HOUR);
     this.db.prepare("INSERT OR REPLACE INTO background_sources VALUES (?, ?, ?)").run(id, key, now);
     return true;
   }

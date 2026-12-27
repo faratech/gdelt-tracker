@@ -23,7 +23,7 @@ export class ArticleReader {
     if (this.failures.get(key, 10 * MINUTE)) return null;
     const shared = this.pending.get(key);
     if (shared) return shared;
-    if (this.pending.size >= 12) return null;
+    if (this.pending.size >= 18) return null;
     const pending = this.fetch(article);
     this.pending.set(key, pending);
     try {

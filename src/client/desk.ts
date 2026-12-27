@@ -1,3 +1,4 @@
+import type { ServiceStatus } from "../shared/types.ts";
 import { watchReport } from "./revisions.ts";
 
 const entry = document.querySelector<HTMLElement>("[data-report]");
@@ -25,4 +26,26 @@ if (share && (nativeShare || navigator.clipboard)) {
       if (!(error instanceof DOMException && error.name === "AbortError")) window.prompt("Copy article link", url);
     }
   };
+}
+
+// Announce newly published editions without moving the reader's place.
+// The status endpoint contains only public counts and timestamps.
+const board = document.querySelector<HTMLElement>(".desk-coverage");
+const refresh = board?.querySelector("a");
+if (board && refresh) {
+  const check = async () => {
+    if (document.hidden) return;
+    try {
+      const response = await fetch("/api/status", { signal: AbortSignal.timeout(8000) });
+      if (!response.ok) return;
+      const { newsDeskCoverage: live } = await response.json() as ServiceStatus;
+      if (live && (live.latest > Number(board.dataset.latest) || live.published > Number(board.dataset.count))) {
+        refresh.hidden = false;
+        clearInterval(timer);
+        document.removeEventListener("visibilitychange", check);
+      }
+    } catch { /* Keep the current edition available offline. */ }
+  };
+  const timer = setInterval(() => void check(), 60_000);
+  document.addEventListener("visibilitychange", check);
 }

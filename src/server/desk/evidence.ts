@@ -37,7 +37,7 @@ function copy(a: Set<string>, b: Set<string>): boolean {
 
 /** One candidate per publisher site. Give recent reporting a chance even
  * when the longest-running outlet still supplies the lead headline. */
-export function candidates(articles: Article[]): Article[] {
+export function candidates(articles: Article[], limit = 12): Article[] {
   if (!articles.length) return [];
   const lead = toStory(articles).lead;
   const anchor = headlineWords(lead.title);
@@ -53,7 +53,7 @@ export function candidates(articles: Article[]): Article[] {
     if (a !== lead && anchor.size >= 3 && words.size >= 3 && ![...words].some((w) => anchor.has(w))) continue;
     seen.add(site);
     ordered.push(a);
-    if (ordered.length >= 12) break;
+    if (ordered.length >= limit) break;
   }
   return ordered;
 }
@@ -92,6 +92,9 @@ export async function collectEvidence(selected: Article[], read: Read): Promise<
   const complete: { a: Article; doc: Reading; text: string; phrases: Set<string> }[] = [];
   const copies = new Set<string>();
   for (let start = 0; start < selected.length && complete.length < 3; start += 6) {
+    // Look further down the list only if the first two batches didn't
+    // yield two distinct articles. Respect each publisher's access policy.
+    if (start >= 12 && complete.length >= 2) break;
     const batch = selected.slice(start, start + 6);
     const results = await Promise.all(batch.map((a) => read(a).catch(() => null)));
     for (const [i, a] of batch.entries()) {
@@ -125,6 +128,9 @@ export async function collectEvidence(selected: Article[], read: Read): Promise<
   }
   if (!evidence.length) return [];
   evidence.sort((a, b) => (b.source.seenAt ?? 0) - (a.source.seenAt ?? 0));
+  // With multiple full texts, don't dilute the evidence with headlines
+  // or encourage citations to a teaser instead of the underlying story.
+  if (evidence.length >= 2) return evidence;
   // Keep brief evidence labelled. A blocked page never becomes a full read.
   const titles = new Set(evidence.map((v) => plain(v.source.title)));
   const additional = new Set<string>();

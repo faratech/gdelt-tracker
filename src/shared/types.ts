@@ -109,6 +109,16 @@ export interface ErrorResponse {
   error: { code: ErrorCode; message: string; retryAfter?: number };
 }
 
+export interface DeskCoverage {
+  top: number;
+  published: number;
+  checking: number;
+  queued: number;
+  waiting: number;
+  updating: number;
+  latest: number;
+}
+
 /** Operational information without visitor identifiers, search terms or paths. */
 export interface ServiceStatus {
   mode: "sample" | "archive" | "search";
@@ -122,6 +132,7 @@ export interface ServiceStatus {
   localSummaries?: boolean;
   openRouterSummaries?: boolean;
   newsDesk?: boolean;
+  newsDeskCoverage?: DeskCoverage;
   uptimeSeconds: number;
   requests: number;
   errors: number;

@@ -3,6 +3,7 @@ import { readingTime, reportMarkup, stamp } from "../../shared/reportMarkup.ts";
 import { basisOf, reportPath, type NewsReport } from "../../shared/reports.ts";
 import { SECTIONS, sectionsOf } from "../../shared/sections.ts";
 import { illustrationFor, themeFor, type Illustration } from "../../shared/themes.ts";
+import type { DeskCoverage } from "../../shared/types.ts";
 import type { Site } from "../site.ts";
 import { meta } from "../storyPage.ts";
 
@@ -11,11 +12,11 @@ const method = `<section id="method" class="desk-method">
   <h2>How the news desk works</h2>
   <div><p>We group headlines from GDELT by story, look for public articles from different publishers and filter out repeat copies. It skips pages it cannot access and does not sign in or bypass paywalls.</p>
   <p>Free models on OpenRouter write each article from the available reporting. Source labels distinguish full articles from selected passages, excerpts and headlines. The numbers after a paragraph link to its sources. A single source can be wrong, and AI can misread even several accounts.</p>
-  <p>While a story is in the news, we check for new coverage. Substantive developments appear in the same article with a dated note and links. Rechecking alone does not change the publication time.</p>
+  <p>We check the top stories automatically as new coverage arrives. We hold articles that lack readable sources or fail review. Substantive developments appear in the same article with a dated note and links. Rechecking alone does not change the publication time.</p>
   <p>Publishers can set rules for <b>GDELTTracker</b> in robots.txt. We also check for restrictions on snippets and AI input.</p></div>
 </section>`;
 
-function index(reports: NewsReport[]): string {
+function index(reports: NewsReport[], coverage?: DeskCoverage): string {
   const recent = new Map<Illustration, number>();
   const rows = reports.map((r, i) => {
     const section = sectionsOf(r.sources).find((s) => s !== "world") ?? "world";
@@ -26,7 +27,8 @@ function index(reports: NewsReport[]): string {
     const href = reportPath(r);
     const lead = r.happened[0]!.text;
     const excerpt = lead.length > 305 ? lead.slice(0, 305).replace(/\s+\S*$/u, "") + "…" : lead;
-    return `<article class="desk-entry${i ? "" : " desk-lead"}">
+    const divider = i === coverage?.published && i > 0 ? '<h2 class="desk-more">More coverage</h2>' : "";
+    return `${divider}<article class="desk-entry${i ? "" : " desk-lead"}">
       ${picture}<div>
         <div class="story-stamp"><span>${escaped(label)}</span> ${stamp(r.updatedAt)}</div>
         <h2><a href="${href}">${escaped(r.headline)}</a></h2>
@@ -35,8 +37,11 @@ function index(reports: NewsReport[]): string {
       </div>
     </article>`;
   }).join("");
+  const progress = coverage?.top ? `<div class="desk-coverage" data-latest="${coverage.latest}" data-count="${coverage.published}">
+    <span>Covering ${coverage.published} of ${coverage.top} top stories</span>
+    <a hidden href="/reports">Show new reports</a></div>` : "";
   return `<div class="desk-title"><h1>News desk</h1><a href="/reports.xml">RSS feed</a></div>
-    <div class="desk-intro"><p>AI reports on what happened, why it matters and what’s next. <a href="#method">How it works</a></p></div>
+    <div class="desk-intro"><p>AI reports on what happened, why it matters and what’s next. <a href="#method">How it works</a></p>${progress}</div>
     <div class="desk-grid">${rows || '<p class="desk-empty">The first reports are being prepared. <a href="/">Browse today’s coverage</a></p>'}</div>${method}`;
 }
 
@@ -53,7 +58,7 @@ function article(report: NewsReport, related: NewsReport[]): string {
     ${reportMarkup(report)}${more}`;
 }
 
-export function deskPage(template: string, site: Site, origin: string, recent: NewsReport[], report: NewsReport | null = null): string {
+export function deskPage(template: string, site: Site, origin: string, recent: NewsReport[], report: NewsReport | null = null, coverage?: DeskCoverage): string {
   const title = escaped(report?.headline ?? "News desk");
   const description = escaped(report?.happened[0]?.text.slice(0, 315) ?? about);
   const path = report ? reportPath(report) : "/reports";
@@ -72,7 +77,7 @@ export function deskPage(template: string, site: Site, origin: string, recent: N
   return template.replace(/<title>.*?<\/title>/u, () => `<title>${title} · ${escaped(site.name)}</title>`)
     .replace('<meta name="description" content="">', () => meta("description", description))
     .replace("<!-- head -->", () => tags.join("\n  "))
-    .replace("<!-- reports -->", () => report ? article(report, recent) : index(recent));
+    .replace("<!-- reports -->", () => report ? article(report, recent) : index(recent, coverage));
 }
 
 export function reportsFeed(reports: NewsReport[], origin: string, site: Site): string {

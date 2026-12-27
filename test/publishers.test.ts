@@ -113,6 +113,20 @@ describe("selecting material for a story", () => {
     assert.equal(await collectEvidence(selected, async () => null).then((x) => x.length), 0);
   });
 
+  it("tries later publishers on thin coverage and favors articles over supplementary headlines", async () => {
+    const pool = candidates(Array.from({ length: 28 }, (_, i) => record(i)), 24);
+    assert.equal(pool.length, 24);
+    let count = 0;
+    const evidence = await collectEvidence(pool, async (a) => {
+      count++;
+      if (a === pool[2]) return { paragraphs: [start, middle, end], published: null };
+      if (a === pool[15]) return { paragraphs: ["The port authority published the schedule for this crossing. ".repeat(15)], published: null };
+      return null;
+    });
+    assert.equal(count, 18);
+    assert.deepEqual(evidence.map((e) => e.source.access), ["article", "article"]);
+  });
+
   it("budgets long articles by paragraph and keeps short supplementary material labelled", async () => {
     const long = Array.from({ length: 340 }, (_, i) => `At station ${i}, the ferry manager said maintenance work has filled this local inspection report for another month.`);
     const notes = [

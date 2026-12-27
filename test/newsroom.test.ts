@@ -7,7 +7,9 @@ import { Editions } from "../src/server/desk/editions.ts";
 import { Editor } from "../src/server/desk/editor.ts";
 import { NewsDesk } from "../src/server/desk/newsroom.ts";
 import { selection } from "../src/server/desk/service.ts";
-import type { WriteReport } from "../src/server/desk/writer.ts";
+import { FreeQuota } from "../src/server/freeQuota.ts";
+import { NewsError } from "../src/server/gdelt.ts";
+import { Unpublished, type WriteReport } from "../src/server/desk/writer.ts";
 import { Removals } from "../src/server/site.ts";
 import { idOf } from "../src/shared/links.ts";
 import { reportPath } from "../src/shared/reports.ts";
@@ -260,5 +262,126 @@ describe("developing reports", () => {
     assert.deepEqual([...editions.attempted(time + HOUR).keys()], ["charlie"]);
     editor.accept([]);
     assert.equal(editor.articles("alpha"), undefined);
+  });
+});
+
+describe("automatic Top stories coverage", () => {
+  const groups = Array.from({ length: 34 }, (_, i) => [article(i * 100 + 2), article(i * 100 + 1)]);
+  const names = new Map(groups.flatMap((g, i) => g.map((a) => [idOf(a.url), "s" + i] as const)));
+  const idFor = (name: string) => names.get(name) ?? null;
+
+  it("prepares all thirty top stories without a reader, then spends spare capacity on sections", async (t) => {
+    const editions = new Editions(":memory:");
+    let time = at, generations = 0;
+    const now = () => time;
+    const quota = new FreeQuota(async () => ({ data: { free_model_daily_requests: { limit: 1000, remaining: 940 } } }), now);
+    quota.persist(editions);
+    const desk = new NewsDesk({ editions, read, allowed, now, write: async (...args) => {
+      generations++;
+      quota.take();
+      quota.take();
+      return write(...args);
+    } });
+    const editor = new Editor({ desk, editions, quota, perHour: null, days: 7, idFor, now });
+    t.after(() => { editor.close(); editions.close(); });
+    editor.accept(groups, 30);
+    assert.deepEqual(editor.coverage(), { top: 30, published: 0, queued: 30, checking: 0, waiting: 0, updating: 0, latest: 0 });
+    for (let i = 0; i < 30; i++) {
+      await editor.work();
+      time += 7500;
+    }
+    assert.deepEqual(editor.coverage(), { top: 30, published: 30, queued: 0, checking: 0, waiting: 0, updating: 0, latest: time - 7500 });
+    assert.equal(Object.keys(editor.previews(groups)).length, 30);
+    assert.equal(desk.get("s30"), null);
+    assert.equal(editions.callsSince(at).length, 60);
+    await editor.work();
+    assert.ok(desk.get("s30"));
+    assert.deepEqual(editor.frontPage().map((r) => r.id), groups.slice(0, 31).map((_, i) => "s" + i));
+    // A changed story jumps ahead of the sections without a 10-minute hold.
+    const extra = article(90);
+    const changed = [[...groups[0]!, extra], ...groups.slice(1)];
+    editor.accept(changed, 30);
+    await editor.work();
+    assert.equal(desk.get("s0")?.version, 2);
+    assert.equal(desk.get("s31"), null);
+    editor.accept(changed.slice(0, 30));
+    await editor.work();
+    assert.equal(generations, 32);
+    time += HOUR;
+    await editor.work();
+    assert.equal(generations, 32);
+    assert.equal(editions.callsSince(at).length, 64);
+  });
+
+  it("keeps two background slots, avoids duplicate work, and discards stale queued stories", async (t) => {
+    const editions = new Editions(":memory:");
+    const started = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<void>();
+    let count = 0, active = 0;
+    const desk = new NewsDesk({ editions, read, allowed, write: async (...args) => {
+      assert.ok(++active <= 2);
+      if (++count === 2) started.resolve();
+      await ready.promise;
+      active--;
+      return write(...args);
+    } });
+    const editor = new Editor({ desk, editions, perHour: null, days: 7, idFor });
+    t.after(() => { editor.close(); editions.close(); });
+    editor.accept(groups);
+    const jobs = Promise.all([editor.work(), editor.work(), editor.work()]);
+    await started.promise;
+    assert.equal(editor.coverage().checking, 2);
+    editor.accept([groups[9]!]);
+    ready.resolve();
+    await jobs;
+    await editor.work();
+    assert.equal(count, 3);
+    assert.ok(desk.get("s0") && desk.get("s1") && desk.get("s9"));
+    assert.equal(desk.get("s2"), null);
+    assert.equal(editor.coverage().published, 1);
+  });
+
+  it("backs off held drafts and busy providers separately but new sources can start immediately", async (t) => {
+    const editions = new Editions(":memory:");
+    let time = at, generations = 0;
+    const now = () => time;
+    const desk = new NewsDesk({ editions, read, allowed, now, write: async (...args) => {
+      if (++generations === 1) throw new Unpublished("withheld");
+      if (generations === 2) throw new NewsError("upstream_busy", "Busy", 60);
+      return write(...args);
+    } });
+    const editor = new Editor({ desk, editions, perHour: null, days: 7, now, idFor });
+    t.after(() => { editor.close(); editions.close(); });
+    editor.accept(groups.slice(0, 2));
+    await editor.work();
+    await editor.work();
+    assert.equal(editor.coverage().waiting, 2);
+    assert.equal(editions.attempted(time).get("s0")?.reason, "review");
+    assert.equal(editions.attempted(time).get("s1")?.reason, "provider");
+    time += MINUTE + 1;
+    await editor.work();
+    assert.ok(desk.get("s1"));
+    await editor.work();
+    assert.equal(generations, 3);
+    editor.accept([[...groups[0]!, article(3)], groups[1]!]);
+    await editor.work();
+    assert.ok(desk.get("s0"));
+    assert.equal(generations, 4);
+    assert.equal(editor.coverage().waiting, 0);
+  });
+
+  it("suspends automatic work on exhaustion and preserves the on-demand-only setting", async (t) => {
+    const editions = new Editions(":memory:");
+    const quota = new FreeQuota(async () => ({ data: { free_model_daily_requests: { limit: 50, remaining: 0 } } }));
+    const desk = new NewsDesk({ editions, read, allowed, write });
+    t.after(() => editions.close());
+    for (const options of [{ perHour: null, quota }, { perHour: 0 }]) {
+      const editor = new Editor({ desk, editions, days: 7, idFor, ...options });
+      editor.accept(groups);
+      await editor.work();
+      editor.close();
+      assert.equal(editions.attempted(Date.now()).size, 0);
+      assert.equal(desk.latest(10).length, 0);
+    }
   });
 });

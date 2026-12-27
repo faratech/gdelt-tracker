@@ -28,11 +28,12 @@ export function selection(ids: string[], articles: Article[], search: boolean): 
 
 export function openDesk(options: {
   briefings: Briefings | null; folder: string; site: Site; removals: Removals;
-  pages: Pages | null; top: TopStories | null; perHour: number; days: number;
+  pages: Pages | null; top: TopStories | null; perHour: number | null; days: number;
 }) {
   const { briefings, folder, site, removals, pages, top, perHour, days } = options;
   if (!briefings?.router || !folder || !pages || !top) throw new Error("NEWS_DESK requires the live archive and SUMMARY_MODE=openrouter.");
   const editions = new Editions(join(folder, "reports.db"));
+  briefings.quota.persist(editions);
   const reader = new ArticleReader();
   const desk = new NewsDesk({
     editions, read: (a) => reader.read(a), allowed: (a) => !removals.has(a),
@@ -41,8 +42,8 @@ export function openDesk(options: {
     // responses or request bodies.
     rejected: (category) => console.warn(`News desk held an article (${category}).`),
   });
-  const editor = new Editor({ desk, editions, perHour, days, idFor: (name) => pages.idFor(name) });
-  top.onEdition = (stories) => editor.accept(stories.map((group) => shown(group, site, removals)));
+  const editor = new Editor({ desk, editions, quota: briefings.quota, perHour, days, idFor: (name) => pages.idFor(name) });
+  top.onEdition = (stories, count) => editor.accept(stories.map((group) => shown(group, site, removals)), count);
   return {
     desk, editor,
     close() {

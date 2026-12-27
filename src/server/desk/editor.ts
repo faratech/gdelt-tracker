@@ -1,8 +1,11 @@
 import { idOf } from "../../shared/links.ts";
 import type { ReportPreview } from "../../shared/reports.ts";
 import { DAY, HOUR, MINUTE } from "../../shared/time.ts";
-import type { Article } from "../../shared/types.ts";
-import type { Editions } from "./editions.ts";
+import type { Article, DeskCoverage } from "../../shared/types.ts";
+import type { FreeQuota, Priority } from "../freeQuota.ts";
+import { NewsError } from "../gdelt.ts";
+import { Unpublished } from "./writer.ts";
+import type { DelayReason, Editions } from "./editions.ts";
 import { editionKey } from "./evidence.ts";
 import type { NewsDesk } from "./newsroom.ts";
 
@@ -10,21 +13,43 @@ interface Options {
   desk: NewsDesk;
   editions: Editions;
   idFor: (name: string) => string | null;
-  perHour: number;
+  perHour: number | null;
+  quota?: FreeQuota;
   days: number;
   now?: () => number;
 }
+
+interface Story {
+  id: string;
+  articles: Article[];
+  top: boolean;
+  key?: string;
+}
+interface Job {
+  story: Story;
+  key: string;
+  priority: Priority;
+  failures: number;
+  rank: number;
+}
+
+const SLOTS = 2;
+const retryMinutes: Record<DelayReason, number[]> = {
+  provider: [1, 3, 10, 20, 60], review: [3, 12, 30, 60], sources: [60],
+};
 
 /** Follow the current front page and sections. A refresh replaces any stale
  * queued jobs. Alternate updates and new stories so neither can starve. */
 export class Editor {
   private readonly options: Options;
   private readonly now: () => number;
-  private readonly active = new Map<string, Article[]>();
+  private readonly active = new Map<string, Story>();
   private readonly ids = new Map<string, string>();
   private timer?: NodeJS.Timeout;
   private preferUpdate = true;
-  private running = false;
+  private readonly running = new Set<string>();
+  private wakeAt = Infinity;
+  private front = 0;
   private closed = false;
 
   constructor(options: Options) {
@@ -32,25 +57,28 @@ export class Editor {
     this.now = options.now ?? Date.now;
   }
 
-  accept(stories: Article[][]): void {
+  accept(stories: Article[][], topCount = stories.length): void {
     this.active.clear();
     this.ids.clear();
-    for (const group of stories) {
+    this.front = 0;
+    for (const [index, group] of stories.entries()) {
       if (!group.length) continue;
       const id = this.options.idFor(idOf(group[0]!.url));
       if (!id || this.active.has(id)) continue;
-      this.active.set(id, group);
+      const top = index < topCount;
+      if (top) this.front++;
+      this.active.set(id, { id, articles: group, top });
       // Like toStory(), use the oldest visible report for the list link.
       const key = idOf(group.at(-1)!.url);
       if (this.options.idFor(key) === id) this.ids.set(key, id);
     }
     const now = this.now();
     if (this.options.days) this.options.editions.expire(now - this.options.days * DAY);
-    if (!this.running && !this.timer) this.schedule(5000);
+    this.schedule(250);
   }
 
   articles(id: string): Article[] | undefined {
-    return this.active.get(id);
+    return this.active.get(id)?.articles;
   }
 
   /** This read never fetches a publisher page or schedules a model request. */
@@ -68,48 +96,119 @@ export class Editor {
     return result;
   }
 
+  /** Only aggregate public progress. Never expose account details, private
+   * selections, draft contents, or individual publisher failures. */
+  coverage(): DeskCoverage {
+    let published = 0, checking = 0, queued = 0, waiting = 0, updating = 0, latest = 0;
+    const now = this.now();
+    const attempts = this.options.editions.attempted(now);
+    for (const { id, top, key } of this.active.values()) {
+      if (!top) continue;
+      const report = this.options.desk.get(id);
+      if (report) {
+        published++;
+        latest = Math.max(latest, report.updatedAt);
+        if (this.running.has(id)) updating++;
+      } else if (this.running.has(id)) checking++;
+      else {
+        const last = attempts.get(id);
+        if (this.options.perHour === 0 || key === "" || (last && last.key === key && last.retryAt > now)) waiting++;
+        else queued++;
+      }
+    }
+    return { top: this.front, published, checking, queued, waiting, updating, latest };
+  }
+
+  /** Match the order on the home page. Section articles and stories no
+   * longer on the front page remain accessible below current coverage. */
+  frontPage() {
+    const { desk } = this.options;
+    const front = [...this.active.values()].flatMap(({ id, top }) => top ? desk.get(id) ?? [] : []);
+    const present = new Set(front.map((report) => report.id));
+    const more = desk.latest(front.length + 12).filter((r) => !present.has(r.id)).slice(0, 12);
+    return [...front, ...more];
+  }
+
   private schedule(delay: number): void {
-    if (this.closed || !this.options.perHour) return;
+    if (this.closed || this.options.perHour === 0 || this.running.size >= SLOTS || !this.active.size) return;
+    const at = this.now() + delay;
+    if (at >= this.wakeAt) return;
+    this.wakeAt = at;
+    clearTimeout(this.timer);
     this.timer = setTimeout(() => {
-      this.timer = undefined;
-      void this.work().catch(() => console.warn("The latest edition could not be prepared."))
-        .finally(() => this.schedule(Math.max(MINUTE, Math.floor(HOUR / this.options.perHour))));
+      this.wakeAt = Infinity;
+      void this.work().catch(() => {
+        console.warn("The latest edition could not be prepared.");
+        this.schedule(MINUTE);
+      });
     }, delay).unref();
   }
 
-  async work(): Promise<void> {
-    const { editions, desk, perHour } = this.options;
-    if (this.closed || this.running || !perHour) return;
-    const now = this.now();
+  /** Every top story gets a first pass before repeats or section-only work.
+   * A changed selection bypasses an old failure's cooldown immediately. */
+  private jobs(now: number): Job[] {
+    const { editions, desk } = this.options;
     const current = editions.recent(now - 7 * DAY);
     const attempts = editions.attempted(now);
-    type Job = { id: string; key: string; articles: Article[] };
-    let fresh: Job | undefined;
-    let changed: Job | undefined;
-    for (const [id, articles] of this.active) {
-      const last = attempts.get(id);
-      if (last && now - last.at < 10 * MINUTE) continue;
+    const jobs: Job[] = [];
+    for (const story of this.active.values()) {
+      const { id, articles, top } = story;
+      if (this.running.has(id)) continue;
+      if (story.key === undefined) {
+        const selected = desk.sources(articles);
+        story.key = selected.length ? editionKey(selected) : "";
+      }
+      const key = story.key;
+      if (!key) continue;
       const previous = current.get(id);
-      if (previous && (changed || now - previous.checked < 5 * MINUTE)) continue;
-      if (!previous && (fresh || articles.length < 3)) continue;
-      const selected = desk.sources(articles);
-      if (!selected.length) continue;
-      const key = editionKey(selected);
-      // Do not let the same few unreadable or withheld stories take turns
-      // exhausting the free allowance while other stories wait.
-      if (previous?.key === key || last?.key === key) continue;
-      if (previous) changed = { id, key, articles };
-      else fresh = { id, key, articles };
-      if (fresh && changed) break;
+      const reread = previous?.key === key;
+      if (reread && (!top || now - previous.checked < HOUR)) continue;
+      const last = attempts.get(id);
+      const same = last?.key === key;
+      if (same && now < last.retryAt) continue;
+      const failures = same ? last.failures : 0;
+      const priority = !top ? "section" : previous ? "update" : "front";
+      const rank = !top ? 10 + failures : reread ? 8 : failures ? 2 + failures : Number(!!previous !== this.preferUpdate);
+      jobs.push({ story, key, priority, failures, rank });
     }
-    const job = this.preferUpdate ? changed ?? fresh : fresh ?? changed;
-    if (!job || !editions.reserve(now, perHour, job.id, job.key)) return;
-    this.preferUpdate = job !== changed;
-    this.running = true;
+    return jobs.sort((a, b) => a.rank - b.rank);
+  }
+
+  async work(): Promise<void> {
+    const { editions, desk, perHour, quota } = this.options;
+    if (this.closed || this.running.size >= SLOTS || perHour === 0 || !this.active.size) return;
+    await quota?.refresh();
+    // An edition, another worker, or shutdown may have arrived during I/O.
+    if (this.closed || this.running.size >= SLOTS) return;
+    const now = this.now();
+    let delay = MINUTE;
+    const job = this.jobs(now).find(({ priority }) => {
+      const wait = quota?.wait(priority, this.front, this.running.size) ?? 0;
+      if (wait > 0) delay = Math.min(delay, wait);
+      return !wait;
+    });
+    if (!job) return this.schedule(Math.max(250, delay));
+    const { story: { id, articles }, key, failures, priority } = job;
+    if (!editions.reserve(now, perHour, id, key)) return this.schedule(MINUTE);
+    if (priority !== "section") this.preferUpdate = priority === "front";
+    this.running.add(id);
+    this.schedule(500);
+    let issue: DelayReason | undefined;
     try {
-      await desk.request(job.id, job.articles);
+      const result = await desk.request(id, articles, undefined, failures);
+      if (!result) issue = "sources";
+      else if (result.checkedAt < now || (!this.closed && editions.get(id)?.key !== key)) issue = "review";
+    } catch (error) {
+      if (!(error instanceof NewsError)) throw error;
+      issue = error instanceof Unpublished ? "review" : "provider";
     } finally {
-      this.running = false;
+      this.running.delete(id);
+      if (!this.closed && issue) {
+        const intervals = retryMinutes[issue];
+        const minutes = intervals[Math.min(failures, intervals.length - 1)]!;
+        editions.defer(id, failures + 1, issue, this.now() + minutes * MINUTE);
+      }
+      this.schedule(250);
     }
   }
 

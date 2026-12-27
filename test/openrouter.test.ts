@@ -29,6 +29,22 @@ const reply = (text: string, sources = [1]) => Response.json({ choices: [
 ] });
 
 describe("OpenRouter news summaries", () => {
+  it("checks only the fixed private key endpoint and blocks automatic and reader calls on exhaustion", async (t) => {
+    const calls: string[] = [];
+    t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+      calls.push(String(url));
+      assert.equal(options.method, "GET");
+      assert.equal(options.redirect, "error");
+      assert.equal(new Headers(options.headers).get("Authorization"), "Bearer " + config.OPENROUTER_API_KEY);
+      return Response.json({ data: { free_model_daily_requests: { limit: 1000, remaining: 0 }, label: "private" } });
+    });
+    const service = configuredBriefing(config)!;
+    await service.quota.refresh();
+    assert.ok(service.quota.wait("front", 30, 0) > 0);
+    await assert.rejects(service.writeArticle({}, AbortSignal.timeout(1000)), /temporarily unavailable/);
+    assert.deepEqual(calls, ["https://openrouter.ai/api/v1/key"]);
+  });
+
   it("can add a useful excerpt from a publisher with the same wire headline", () => {
     const lead = { ...ferry, summary: "" };
     const detail = { ...school, title: lead.title, summary: ferry.summary };

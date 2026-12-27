@@ -83,7 +83,8 @@ const countLimiter = new RateLimiter(20, MINUTE);
 const briefings = configuredBriefing(env);
 const service = env.NEWS_DESK === "1" && !sample ? openDesk({
   briefings, folder: newsFolder, site, removals, pages, top,
-  perHour: intFromEnv("NEWS_DESK_PER_HOUR", 8), days: intFromEnv("STORY_DAYS", 365),
+  perHour: !env.NEWS_DESK_PER_HOUR || env.NEWS_DESK_PER_HOUR === "auto" ? null : intFromEnv("NEWS_DESK_PER_HOUR", 0),
+  days: intFromEnv("STORY_DAYS", 365),
 }) : null;
 if (service) void archiveReady.then(() => top?.get(null));
 const summaryLimiter = new RateLimiter(briefings?.local ? 20 : briefings?.router ? 10 : 5, MINUTE);
@@ -225,6 +226,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         localSummaries: briefings?.local ?? false,
         openRouterSummaries: briefings?.router ?? false,
         newsDesk: !!service,
+        ...(service && { newsDeskCoverage: service.editor.coverage() }),
         ...metrics.snapshot(),
       };
       return sendJson(req, res, 200, status);
@@ -266,8 +268,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     if (id && !report) throw new NewsError("not_found", "This report is no longer available.");
     const { html = "", policy = "" } = assets.get("/desk.html") ?? {};
     setPagePolicy(res, policy);
-    const recent = service.desk.latest(report ? 4 : 31);
-    return sendText(req, res, 200, "text/html; charset=utf-8", deskPage(html, site, originOf(req, site, trustProxy), recent, report));
+    const recent = report ? service.desk.latest(4) : service.editor.frontPage();
+    return sendText(req, res, 200, "text/html; charset=utf-8", deskPage(
+      html, site, originOf(req, site, trustProxy), recent, report, report ? undefined : service.editor.coverage(),
+    ));
   }
   const name = storyIn(url.pathname);
   if (name) return storyHtml(req, res, name);

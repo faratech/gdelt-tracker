@@ -42,7 +42,10 @@ body.desk-page main { max-width: calc(72rem + var(--edge) * 2); padding-top: 2.1
 }
 .desk-nav #share-report { height: auto; padding: 0; width: auto; }
 .news-report a:hover, .desk-page main a:hover, .desk-nav #share-report:hover { text-decoration: underline; }
-.desk-intro { margin: 0.6rem 0 1.4rem; color: var(--text); }
+.desk-intro { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.55rem 1rem; margin: 0.6rem 0 1.4rem; color: var(--text); }
+.desk-coverage { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 1.1rem; font-size: 0.88rem; font-weight: 560; font-variant-numeric: tabular-nums; }
+.desk-coverage span::before { content: ""; display: inline-block; width: 0.5rem; height: 0.5rem; margin: 0 0.5rem 0.1rem 0; background: var(--teal); border-radius: 50%; }
+.desk-more { grid-column: 1 / -1; margin-top: 1.5rem; padding: 1rem 0; border-top: 2px solid var(--ink); font: 710 1.5rem/1.2 var(--display); letter-spacing: -0.035em; }
 .desk-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 3rem; border-top: 2px solid var(--ink); }
 .desk-empty { grid-column: 1 / -1; padding: 3.5rem 0; }
 .desk-entry {
