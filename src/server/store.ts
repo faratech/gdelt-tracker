@@ -80,6 +80,14 @@ export class Store {
     return statement;
   }
 
+  private write(text: string): StatementSync {
+    const statement = this.sql(text);
+    // run() reports the connection's last insert ID even for DELETE and
+    // ignored inserts. FTS5 deletions can leave a 64-bit internal ID there.
+    statement.setReadBigInts(true);
+    return statement;
+  }
+
   /** The times of the files that need not be asked for again. */
   files(): Set<number> {
     return new Set(this.sql("SELECT time FROM files").all().map((row) => Number(row.time)));
@@ -95,10 +103,10 @@ export class Store {
   add(time: number, entries: Entry[] | null): void {
     this.together(() => {
       // Another server may share this folder.
-      const added = this.sql("INSERT OR IGNORE INTO files VALUES (?, ?)").run(time, entries ? 1 : 0);
-      if (added.changes === 0 || !entries) return;
-      const article = this.sql("INSERT INTO articles VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-      const words = this.sql("INSERT INTO words (rowid, title, summary, place) VALUES (?, ?, ?, ?)");
+      const added = this.write("INSERT OR IGNORE INTO files VALUES (?, ?)").run(time, entries ? 1 : 0);
+      if (!added.changes || !entries) return;
+      const article = this.write("INSERT INTO articles VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+      const words = this.write("INSERT INTO words (rowid, title, summary, place) VALUES (?, ?, ?, ?)");
       let id = idFrom(time);
       // Last first, so that the newest-first order keeps the order of the file.
       for (const { url, title, image, domain, language, country, summary } of entries.slice(0, PER_MINUTE).reverse()) {
@@ -117,9 +125,9 @@ export class Store {
       const from = Number(row.time);
       this.together(() => {
         const range = [idFrom(from), idFrom(from) + PER_MINUTE] as const;
-        this.sql("DELETE FROM words WHERE rowid IN (SELECT id FROM articles WHERE id >= ? AND id < ?)").run(...range);
-        this.sql("DELETE FROM articles WHERE id >= ? AND id < ?").run(...range);
-        this.sql("DELETE FROM files WHERE time = ?").run(from);
+        this.write("DELETE FROM words WHERE rowid IN (SELECT id FROM articles WHERE id >= ? AND id < ?)").run(...range);
+        this.write("DELETE FROM articles WHERE id >= ? AND id < ?").run(...range);
+        this.write("DELETE FROM files WHERE time = ?").run(from);
       });
     }
   }
@@ -129,7 +137,7 @@ export class Store {
   }
 
   setNote(name: string, value: Uint8Array): void {
-    this.sql("INSERT OR REPLACE INTO notes VALUES (?, ?)").run(name, value);
+    this.write("INSERT OR REPLACE INTO notes VALUES (?, ?)").run(name, value);
   }
 
   /** Matches in the index's own syntax (see toMatch), newest first. */

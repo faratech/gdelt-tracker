@@ -160,6 +160,28 @@ describe("Archive", () => {
     assert.deepEqual(find("flood", "7d"), ["New flood"]);
   });
 
+  it("expires a populated full-text index and keeps accepting duplicate and new files", () => {
+    const store = new Store(":memory:");
+    const old = NOW - 7 * DAY;
+    const article = (title: string) => ({
+      url: `https://news.example/${encodeURIComponent(title)}`, title, summary: "A report on flooding.",
+      image: null, domain: "news.example", language: "English", country: "France",
+    });
+    try {
+      // A single row can be discarded without writing an FTS5 tombstone.
+      store.add(old, Array.from({ length: 32 }, (_, i) => article(`Old flood ${i}`)));
+      store.add(NOW, [article("Recent flood")]);
+      store.dropBefore(old + 1);
+      assert.deepEqual([...store.files()], [NOW]);
+      assert.deepEqual([...store.search('"flood"', 0, null)].map((a) => a.title), ["Recent flood"]);
+      store.add(NOW, [article("Duplicate flood")]);
+      store.add(NOW + HOUR, [article("New flood")]);
+      assert.deepEqual([...store.search('"flood"', 0, null)].map((a) => a.title), ["New flood", "Recent flood"]);
+    } finally {
+      store.close();
+    }
+  });
+
   it("keeps its articles across restarts, and starts again if the file is damaged", () => {
     const folder = mkdtempSync(join(tmpdir(), "news-test-"));
     try {
