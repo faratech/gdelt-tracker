@@ -128,6 +128,9 @@ export async function review(complete: Complete, context: object, raw: string, p
     messages: [
       { role: "system", content: [
         brief,
+        ...("disputedTiming" in context ? [
+          "The same journey has conflicting dates. Omit disputed weekdays from the headline, alternative, summary, opening and change note. In one paragraph explain the differing accounts with specific attribution to both sources and citations to both. Do not infer the date of one stop from another.",
+        ] : []),
         ...(thin.length && words < 290 ? [
           `The body has ${words} words. Paragraphs ${thin.join(", ")} are brief. If the evidence is substantial, use fixes to add the most useful missing facts there, with precise sources. Aim for 35–55 words in developed paragraphs. Preserve specific timelines, responses, differences in accounts and the effect on people. Skip any expansion not substantiated by the reports.`,
         ] : []),

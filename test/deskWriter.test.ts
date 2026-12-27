@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { disputedDays, disputedTiming } from "../src/server/desk/timing.ts";
 import { copyNotes } from "../src/server/desk/copy.ts";
 import { unsupportedAttribution } from "../src/server/desk/attribution.ts";
 import { parseDraft, reporter, Unpublished, type Complete } from "../src/server/desk/writer.ts";
@@ -9,6 +10,7 @@ import { article, evidence, headline, sampleReport, submission } from "./deskFix
 const material = [evidence(article(1)), evidence(article(2))];
 const fresh = new Set(material.map((m) => m.source.id));
 const approval = { decision: "publish", headline, fixes: [] };
+const repair = (full: string, short = full) => ({ edit_1: { full, short } });
 const parse = (input: unknown) => parseDraft(JSON.stringify(input), material, null, fresh);
 const sequence = (...responses: unknown[]) => {
   const requests: Record<string, unknown>[] = [];
@@ -284,6 +286,38 @@ describe("source-grounded news writing", () => {
     assert.throws(() => check("The number of ferry crossings fell by 10 percent."));
   });
 
+  it("ties conflicting dates to the same person and journey and requires both accounts", async () => {
+    const reports = [
+      "Pat Gale is expected to arrive in Port Mass on Saturday before another leg of the trip.",
+      "Organizers say Pat Gale will reach Port Mass on Sunday. Gale will visit Bedford on Monday.",
+    ];
+    const discrepancies = disputedTiming(reports);
+    assert.deepEqual(discrepancies, [{ subject: "Gale", action: "arrival", place: "Port Mass", days: { saturday: [1], sunday: [2] } }]);
+    assert.deepEqual(disputedTiming([reports.join(" ")]), []);
+    assert.deepEqual(disputedTiming([reports[0]!, "Pat Gale is expected to leave Port Mass on Sunday."]), []);
+    assert.deepEqual(disputedDays("Gale is set to depart from Port Mass on Saturday.", discrepancies), []);
+    assert.deepEqual(disputedDays("Gale is due to reach Bedford on Sunday.", discrepancies), []);
+    assert.deepEqual(disputedDays("Pat Wood will arrive in Port Mass on Saturday.", discrepancies), []);
+    assert.deepEqual(disputedDays("Gale expected in Port Mass on Sunday", discrepancies), ["weekday:sunday"]);
+    const comparison = "The operator said Gale would reach Port Mass on Saturday, while the organizers gave Sunday as the expected arrival date.";
+    assert.deepEqual(disputedDays(comparison, discrepancies, [1, 2]), []);
+    assert.ok(disputedDays(comparison, discrepancies, [2]).length);
+    const inputs = structuredClone(material);
+    for (const [i, source] of inputs.entries()) source.text += " " + reports[i];
+    const draft = submission();
+    draft.headline = "Gale expected to arrive in Port Mass on Sunday";
+    const alternative = "Visitor plans a stop at the reopened harbour";
+    const check = () => parseDraft(JSON.stringify({ ...draft, alternative }), inputs, null, fresh);
+    assert.equal(check()?.body.headline, alternative);
+    draft.happened[1]!.text += " Pat Gale is expected to reach Port Mass on Saturday.";
+    draft.happened[1]!.sources = [1, 2];
+    assert.throws(check);
+    const attempt = sequence(draft, { ...approval, fixes: [{ paragraph: 2, text: comparison, sources: [1, 2] }] });
+    const result = await attempt.write(inputs, null, fresh);
+    assert.equal(result?.body.happened[1]?.text, comparison);
+    for (const request of attempt.requests) assert.match(JSON.stringify(request.messages), /disputedTiming/);
+  });
+
   it("requires the claimed start of a time interval in the same piece of evidence", () => {
     const sources = structuredClone(material);
     sources[0]!.text += " The route opened in 2007 and ran for three seasons. It returned 11 years later.";
@@ -320,7 +354,7 @@ describe("source-grounded news writing", () => {
     const draft = { ...submission(), change: { text: "The repair crew has arranged a follow-up inspection.", sources: [2] } };
     draft.next[0]!.text += " " + erroneous;
     const replacement = "Officials have announced a follow-up inspection of the harbour facilities. Engineers will check the sea wall before the harbour authority decides whether the temporary restrictions on smaller boats can be lifted.";
-    const { write, requests } = sequence(draft, approval, { paragraphs: [replacement] });
+    const { write, requests } = sequence(draft, approval, repair(replacement));
     const result = await write(material, previous, new Set([material[1]!.source.id]));
     assert.equal(result?.body.next[0]?.text, replacement);
     assert.ok(JSON.stringify(requests[0]!.messages).includes(old));
@@ -330,7 +364,7 @@ describe("source-grounded news writing", () => {
     assert.ok(retry.includes(erroneous));
     assert.ok(retry.includes("clock:12:00"));
     assert.ok(JSON.stringify(requests[1]!.messages).includes("clock:12:00"));
-    await assert.rejects(sequence(draft, approval, { paragraphs: [replacement + " Sailings will commence at midday."] }).write(material, previous, fresh));
+    await assert.rejects(sequence(draft, approval, repair(replacement + " Sailings will commence at midday.")).write(material, previous, fresh));
     const mixed = { ...draft, next: submission().next, change: { ...draft.change, sources: [1, 2] } };
     assert.throws(() => parseDraft(JSON.stringify(mixed), material, previous, new Set([material[1]!.source.id])));
   });
@@ -378,7 +412,7 @@ describe("source-grounded news writing", () => {
     const draft = submission();
     const corrected = draft.happened[1]!.text;
     draft.happened[1]!.text = material[1]!.text.split("\n")[0]!;
-    const { requests, write } = sequence(draft, approval, { paragraphs: [corrected] });
+    const { requests, write } = sequence(draft, approval, repair(corrected));
     const result = await write(material, null, fresh);
     assert.equal(result?.body.happened[1]?.text, corrected);
     assert.deepEqual(result?.body.happened[1]?.sources, [material[1]!.source.id]);
@@ -387,7 +421,28 @@ describe("source-grounded news writing", () => {
     assert.ok(JSON.stringify(requests[1]!.messages).includes("avoidPhrase"));
     assert.ok(JSON.stringify(requests[2]!.messages).includes("avoidPhrase"));
     assert.ok(!JSON.stringify(requests[2]!.messages).includes("sea wall"));
-    await assert.rejects(sequence(draft, approval, { paragraphs: [draft.happened[1]!.text] }).write(material, null, fresh));
+    await assert.rejects(sequence(draft, approval, repair(draft.happened[1]!.text)).write(material, null, fresh));
+  });
+
+  it("keeps unrelated edits in their own sections even if the provider changes the key order", async () => {
+    const draft = submission();
+    const first = draft.happened[1]!.text;
+    const second = draft.matters[0]!.text;
+    draft.happened[1]!.text += " The detour affected 9321 sailings.";
+    draft.matters[0]!.text += " More than 9600 passengers were stranded.";
+    const edits = { edit_2: { full: second, short: second }, edit_1: { full: first, short: first } };
+    const test = sequence(draft, approval, edits);
+    const written = await test.write(material, null, fresh);
+    assert.equal(written?.body.happened[1]?.text, first);
+    assert.equal(written?.body.matters[0]?.text, second);
+    const request = JSON.stringify(test.requests[2]!.messages);
+    assert.match(request, /edit_2/);
+    assert.doesNotMatch(request, /Shipyard officials|Crews are due back/);
+    const swapped = { edit_1: edits.edit_2, edit_2: edits.edit_1 };
+    await assert.rejects(sequence(draft, approval, swapped).write(material, null, fresh), Unpublished);
+    await assert.rejects(sequence(draft, approval, { edit_1: edits.edit_1 }).write(material, null, fresh), Unpublished);
+    const dupe = { ...edits, edit_1: edits.edit_2 };
+    await assert.rejects(sequence(draft, approval, dupe).write(material, null, fresh), Unpublished);
   });
 
   it("recovers a malformed review but respects a decision to withhold the article", async () => {
@@ -441,10 +496,10 @@ describe("source-grounded news writing", () => {
     const original = draft.happened[1]!.text;
     const copy = material[1]!.text.split("\n")[0]!;
     draft.happened[1]!.text = copy;
-    const recover = sequence(draft, approval, { paragraphs: [copy], alternatives: [original] });
+    const recover = sequence(draft, approval, repair(copy, original));
     assert.equal((await recover.write(material, null, fresh))?.body.happened[1]?.text, original);
     assert.equal(recover.requests.length, 3);
-    const invalid = sequence(draft, approval, { paragraphs: [copy], alternatives: [original + " There are 9700 passengers."] });
+    const invalid = sequence(draft, approval, repair(copy, original + " There are 9700 passengers."));
     await assert.rejects(invalid.write(material, null, fresh), Unpublished);
   });
 
@@ -457,14 +512,14 @@ describe("source-grounded news writing", () => {
     draft.matters[0]!.text += " Under the temporary timetable, the last direct ferry leaves before the evening shift at the port ends.";
     const asserted = "According to engineers, the closure affected 12 passenger vessels.";
     const cautious = "Engineers said the stop could disrupt service for at least 12 ferries.";
-    const shortened = sequence(draft, approval, { paragraphs: [asserted], alternatives: [cautious] });
+    const shortened = sequence(draft, approval, repair(asserted, cautious));
     const r = await shortened.write(e, null, fresh);
     assert.equal(r?.body.happened[1]?.text, cautious);
     const edit = JSON.stringify(shortened.requests[2]?.messages);
     assert.match(edit, /avoidEnd/u);
     assert.match(edit, /alternatives/u);
     assert.match(edit, /list/u);
-    const bad = sequence(draft, approval, { paragraphs: [asserted], alternatives: [cautious.replace("at least ", "")] });
+    const bad = sequence(draft, approval, repair(asserted, cautious.replace("at least ", "")));
     await assert.rejects(bad.write(e, null, fresh), Unpublished);
   });
 

@@ -183,6 +183,14 @@ describe("OpenRouter news summaries", () => {
     assert.ok(check("At least 3 people died in the accident, according to the port."));
   });
 
+  it("does not pick a disputed day from a single citation for a standalone summary", () => {
+    const sources = [{ ...ferry, summary: "Pat Gale will reach Halifax on Tuesday." },
+      { ...school, summary: "Pat Gale is expected to arrive in Halifax on Wednesday." }];
+    const run = (text: string) => synthesis({ points: [{ text, sources: [first] }] }, sources);
+    assert.throws(() => run("Gale plans a Tuesday arrival in Halifax to see the port."));
+    assert.ok(run("Gale plans to travel to Halifax during the visit."));
+  });
+
   it("checks written quantities and suppresses conflicting totals from separate points", () => {
     const reports = [
       { ...ferry, summary: "Rescuers found at least one person dead and 14 injured." },
