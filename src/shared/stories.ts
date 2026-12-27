@@ -1,3 +1,4 @@
+import { COUNTRIES } from "./countries.ts";
 import { HOUR } from "./time.ts";
 import type { Article } from "./types.ts";
 
@@ -93,7 +94,18 @@ function split(text: string): Set<string> {
   return words;
 }
 
+// A publisher's own country says nothing about where an event occurred.
+// For local incidents, use only a place explicitly named in a headline.
+const INCIDENT = /\b(?:crush|stampede|earthquake|quake|landslide|cyclone|tornado|hurricane|typhoon|eruption|explosion|crash|derailment|shooting|stabbing|building collapse|floods?|flooding|wildfire|blaze|fire|blast|shipwreck|bombing|bus accident)\b/iu;
+const places = COUNTRIES.map(({ name }) => name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).sort((a, b) => b.length - a.length);
+const location = new RegExp(String.raw`\b(?:in|across|hits?|strikes?|rocks?|shakes?) (?:the )?(?:(?:(?:north|south)?(?:east|west)ern|northern|southern|central|coastal) )?(${places.join("|")})\b`, "iu");
+
+export function incidentCountry(title: string): string | undefined {
+  return INCIDENT.test(title) ? location.exec(title)?.[1]?.toLowerCase() : undefined;
+}
+
 interface Headline {
+  place?: string;
   words: Set<string>;
   /** Those of the words that are names of people, places and so on. */
   names: Set<string>;
@@ -106,6 +118,7 @@ interface Headline {
  * common is not enough: the same names must come with the same happening.
  */
 function compatible(a: Headline, b: Headline, shared: string[], apart: boolean): boolean {
+  if (a.place && b.place && a.place !== b.place) return false;
   const covered = shared.length / Math.min(a.words.size, b.words.size);
   if (shared.length < 2 || (shared.length < 3 && covered < 0.6)) return false;
   const sharedNames = shared.filter((w) => a.names.has(w)).length;
@@ -150,7 +163,7 @@ export function* grouping(articles: Iterable<Article>, translations?: ReadonlyMa
     let group = byTitle.get(title);
     let weight = 0;
     for (const word of words) weight += weigh(word);
-    const headline: Headline = { words, weight, names: new Set([...words].filter((w) => names.has(w))), figures: figures(title) };
+    const headline: Headline = { words, weight, place: incidentCountry(title), names: new Set([...words].filter((w) => names.has(w))), figures: figures(title) };
     const listing = LISTING.test(title);
     const at = time(article);
     if (!group && !listing && words.size >= MIN_WORDS) {
@@ -177,6 +190,7 @@ export function* grouping(articles: Iterable<Article>, translations?: ReadonlyMa
     }
     if (group) {
       group.articles.push(article);
+      group.place ??= headline.place;
       group.from = Math.min(group.from, at);
       group.to = Math.max(group.to, at);
     } else {

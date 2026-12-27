@@ -1,5 +1,5 @@
 import { idOf } from "../shared/links.ts";
-import { grouping, headlineWords, reach, toStory, type Story } from "../shared/stories.ts";
+import { grouping, headlineWords, incidentCountry, reach, toStory, type Story } from "../shared/stories.ts";
 import { SECTIONS, type Section } from "../shared/sections.ts";
 import { HOUR } from "../shared/time.ts";
 import type { Article, Highlight, NewsroomStatus, Topic, TopResponse } from "../shared/types.ts";
@@ -97,7 +97,7 @@ function widest(stories: Story[]): Story[] {
     .map(({ story }) => story);
 }
 
-const ROUTINE = /horoscope|crossword|wordle|lottery|obituar|weather (forecast|statement|advisory|alert)|last.minute|\bhints?\b.*\banswers?\b|\banswers?\b.*\bhints?\b|spangram|net worth|how to watch|viewing options|live stream|\bpreview\b|\bodds\b|predictions?\b|\binactives\b/i;
+const ROUTINE = /\b(?:year in review|review of the year|year[- ]end (?:roundup|review)|(?:looking |a look )back (?:on|at) 20\d\d)\b|horoscope|crossword|wordle|lottery|obituar|weather (forecast|statement|advisory|alert)|last.minute|\bhints?\b.*\banswers?\b|\banswers?\b.*\bhints?\b|spangram|net worth|how to watch|viewing options|live stream|\bpreview\b|\bodds\b|predictions?\b|\binactives\b/i;
 // A replicated invitation to join a lawsuit can resemble independent reporting
 // on several different companies. These notices remain searchable in the archive.
 const SOLICITATION = /\b(investors?|shareholders?) (have|has) (an? |the )?opportunity to lead\b.{1,180}\b(lawsuit|class action)\b|\bsecurities lawsuit alert\b/i;
@@ -127,6 +127,7 @@ function* merge(stories: Story[]): Generator<void, Story[]> {
   // An inverted index gives exactly the non-zero contributions to cosine
   // similarity. Compare only with retained groups so chains cannot form.
   const kept: Article[][] = [];
+  const locations: (string | undefined)[] = [];
   const postings = new Map<string, { index: number; weight: number }[]>();
   for (const [i, story] of stories.entries()) {
     yield;
@@ -144,8 +145,14 @@ function* merge(stories: Story[]): Generator<void, Story[]> {
         scores.set(item.index, (scores.get(item.index) ?? 0) + item.weight * weight / norm);
       }
     }
+    let place: string | undefined;
+    for (const article of story.articles) {
+      place = incidentCountry(article.title);
+      if (place) break;
+    }
     let best = -1, high = SAME_STORY;
     for (const [index, score] of scores) {
+      if (place && locations[index] && locations[index] !== place) continue;
       if (score > high || (score === high && (best === -1 || index < best))) {
         best = index;
         high = score;
@@ -153,10 +160,12 @@ function* merge(stories: Story[]): Generator<void, Story[]> {
     }
     if (best !== -1) {
       kept[best]!.push(...story.articles);
+      locations[best] ??= place;
       continue;
     }
     const index = kept.length;
     kept.push([...story.articles]);
+    locations.push(place);
     for (const [word, weight] of vector) {
       const entries = postings.get(word) ?? [];
       entries.push({ index, weight: weight / norm });

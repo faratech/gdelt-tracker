@@ -78,6 +78,22 @@ describe("top stories", () => {
   const spread = (titles: string[], countries = places): Article[] =>
     places.map((_, i) => report(titles[i % titles.length] ?? "", { country: countries[i % countries.length] ?? "" }));
 
+  it("separates similar local incidents in different countries in both grouping passes", async () => {
+    const a = "Several killed in crowd crush in northern Nigeria, local officials confirm";
+    const b = "Several killed in crowd crush in Cameroon, local officials confirm";
+    const articles = [...spread([a]), ...spread([b])];
+    assert.deepEqual(groupStories(articles).map((s) => s.articles.length), [6, 6]);
+    const { top } = await topStories(articles);
+    assert.equal(top.length, 2);
+    for (const group of top) assert.equal(new Set(group.map((r) => r.title)).size, 1);
+    assert.deepEqual((await topStories([...spread([a]).slice(0, 3), ...spread([b]).slice(0, 4)])).top, []);
+  });
+
+  it("leaves unrelated annual recaps out of current coverage", async () => {
+    const { top } = await topStories(spread(["County political review of the year part two", "January 2026 year in review"]));
+    assert.deepEqual(top, []);
+  });
+
   it("puts wide coverage first, and leaves out what only one country or site prints", async () => {
     const { top } = await topStories([
       ...spread(["Governor opens new county library downtown"], ["Peru"]),
