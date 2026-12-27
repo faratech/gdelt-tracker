@@ -167,6 +167,17 @@ function openBriefing(state: State, focus: Standing): void {
           status.textContent = "Article ready. Each paragraph links to its sources.";
           area.replaceChildren(status, notice, template.content);
           dialog.scrollTop = 0;
+          // An in-dialog jump must not change the feed URL or create a Back
+          // entry. Opening the link in a new tab still goes to the article.
+          const link = area.querySelector<HTMLAnchorElement>(".update-link");
+          const log = area.querySelector<HTMLElement>("#updates");
+          if (link && log) link.onclick = (event) => {
+            if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+            event.preventDefault();
+            log.tabIndex = -1;
+            log.focus({ preventScroll: true });
+            log.scrollIntoView({ block: "start" });
+          };
           if (report.id) watchReport(report.id, report.updatedAt, notice, controller.signal, report.checking);
           return;
         }

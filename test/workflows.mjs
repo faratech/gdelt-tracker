@@ -492,6 +492,8 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
 
     ["the news desk reader links paragraphs, escapes text and offers new editions without changing scroll position", { viewport: { width: 390, height: 820 } }, async (page) => {
       const report = sampleReport("river12");
+      report.version = 2;
+      report.updates = [{ at: report.updatedAt, text: "A new departure was announced.", sources: [report.sources[0]] }];
       report.happened[0].text += " <img src=x onerror=alert(1)>";
       const group = report.sources.map((a, i) => article(i, a));
       const calls = [];
@@ -505,7 +507,7 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
         if (request.method() === "GET") {
           assert.equal(url.searchParams.get("story"), report.id);
           assert.equal(url.searchParams.get("since"), String(report.updatedAt));
-          return route.fulfill({ json: { report: { ...report, updatedAt: report.updatedAt + 1, version: 2 } } });
+          return route.fulfill({ json: { report: { ...report, updatedAt: report.updatedAt + 1, version: 3 } } });
         }
         assert.equal(request.headers()["x-gdelt-request"], "summary");
         assert.equal(request.postData(), null);
@@ -526,6 +528,13 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       assert.match(await dialog.locator(".open-report").getAttribute("href"), /^\/reports\/river12\//);
       assert.equal(await dialog.locator(".bibliography li").count(), 2);
       assert.equal(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+      const address = page.url();
+      const jump = dialog.locator(".update-link");
+      assert.match(await jump.getAttribute("href"), /^\/reports\/river12\/[^#]+#updates$/);
+      await jump.click();
+      assert.equal(page.url(), address);
+      assert.equal(await page.evaluate(() => document.activeElement.id), "updates");
+      assert.equal(await dialog.locator("#updates .citations a").getAttribute("href"), group[0].url);
       await dialog.evaluate((el) => { el.scrollTop = 310; document.dispatchEvent(new Event("visibilitychange")); });
       await dialog.getByText("Read the new edition", { exact: false }).waitFor();
       assert.ok(await dialog.evaluate((el) => el.scrollTop > 250));

@@ -266,6 +266,7 @@ test("the public news desk serves escaped, linkable reports without inferring fr
   assert.match(body, /Why it matters/);
   assert.match(body, /What’s next/);
   assert.match(body, /What changed/);
+  assert.match(body, /aria-label="outlet1\.example — A [^"]+">outlet1\.example<\/a>/);
   assert.match(body, /Full article/);
   assert.match(body, /&#60;script&#62;fragment/);
   assert.doesNotMatch(body, /<img src=x|<script>void|test-only-do-not-forward|fingerprints|\{\{\w+\}\}/);

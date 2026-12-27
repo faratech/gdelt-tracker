@@ -45,7 +45,7 @@ function bibliography(report: NewsReport): string {
 function historyOf(report: NewsReport): string {
   if (!report.updates.length) return "";
   const updates = report.updates.map((entry) => {
-    const links = entry.sources.map((s) => link(s, escaped(s.domain), s.title)).join(" ");
+    const links = entry.sources.map((s) => link(s, escaped(s.domain), `${s.domain} — ${s.title}`)).join(" ");
     return `<li>${stamp(entry.at)}<p>${escaped(entry.text)}</p><div class="citations">${links}</div></li>`;
   }).join("");
   return `<section class="revision-log" id="updates"><h2>What changed</h2><ol>${updates}</ol></section>`;
@@ -70,7 +70,7 @@ export function reportMarkup(report: NewsReport, dialog = false): string {
     `<section class="story-section"><${headingTag}>${sections[key]}</${headingTag}>${report[key].map(paragraph).join("")}</section>`).join("");
   const updated = report.version > 1;
   const dateLine = `${updated ? "Updated" : "Published"} ${stamp(report.updatedAt)}`;
-  const edition = updated ? `<a href="#updates" class="update-link">Edition ${report.version} · What changed ↓</a>` : "";
+  const edition = updated && report.updates.length ? `<a href="${dialog && report.id ? reportPath(report) : ""}#updates" class="update-link">Edition ${report.version} · What changed ↓</a>` : "";
   const action = dialog && report.id ? `<a class="open-report" href="${reportPath(report)}">Open full page <span aria-hidden="true">↗</span></a>` : "";
   const previous = updated ? `<p>First published ${stamp(report.publishedAt)}</p>` : "";
   const checked = report.checkedAt > report.updatedAt ? `<p>Last checked for updates ${stamp(report.checkedAt)}</p>` : "";
