@@ -102,6 +102,14 @@ describe("optional AI summaries", () => {
     assert.deepEqual(briefingSources(lead, [first, wire, same, other, report(6), lead]), [lead, other, first]);
   });
 
+  it("gives complete passages priority over clipped excerpts and outlet boilerplate", () => {
+    const lead = report(1, { title: "Flooding closes roads" });
+    const cut = report(2, { domain: "partial.test", title: "Roads are closed", summary: "Residents have been asked to stay…" });
+    const ad = report(3, { domain: "promo.test", title: "Road closures", summary: "Follow along as new details emerge." });
+    const full = report(4, { domain: "news.test", title: "City hall reports flooding", summary: "Buses have been rerouted through the city." });
+    assert.deepEqual(briefingSources(lead, [cut, ad, full]), [lead, full, cut, ad]);
+  });
+
   it("accepts only non-empty statements fully attributed to supplied reports", () => {
     const a = report(1), b = report(2);
     const read = (sources: unknown, text = "A flood.") => cited(JSON.stringify({ points: [{ text, sources }] }), [a, b]);

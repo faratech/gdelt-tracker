@@ -2186,7 +2186,7 @@ body:has(dialog[open]) { overflow: hidden; }
 .brief-points li > p { line-height: 1.6; font-size: 1rem; }
 .brief-points li { position: relative; }
 .brief-points .citations { align-items: center; }
-.citations span { font-size: 0.8rem; line-height: 1.45; color: var(--muted); }
+.citations :is(span, time) { font-size: 0.8rem; line-height: 1.45; color: var(--muted); }
 #briefing-content .citations a { color: var(--teal); font-weight: 600; }
 #briefing-content details { margin-bottom: 0; }
 .brief-points .citations a { font-weight: 550; font-size: 0.8125rem; }

@@ -144,6 +144,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
 
   switch (url.pathname) {
+    case "/cover.png":
+      return preview(req, res, null);
     case "/manifest.webmanifest":
       return sendText(req, res, 200, "application/manifest+json; charset=utf-8", JSON.stringify({
         name: site.name, short_name: site.name, id: "/", start_url: "/", scope: "/", display: "standalone",
@@ -332,11 +334,13 @@ function eachDay(pages: Pages, origin: string): string {
   return dailyFeed(over.flatMap((day) => ({ day, stories: days?.of(day) ?? [] })).filter((d) => d.stories.length > 0), site, origin);
 }
 
-async function preview(req: IncomingMessage, res: ServerResponse, name: string) {
+async function preview(req: IncomingMessage, res: ServerResponse, name: string | null) {
   limit(quickLimiter, req);
-  const page = await pageOf(name);
-  if (!page) throw new NewsError("not_found", "This story is not available.");
-  const png = await previews.get(`${page.id} ${page.changedAt} ${page.articles.length}`, page.articles);
+  const page = name ? await pageOf(name) : null;
+  if (name && !page) throw new NewsError("not_found", "This story is not available.");
+  const png = page
+    ? await previews.get(`${page.id} ${page.changedAt} ${page.articles.length}`, page.articles)
+    : await previews.get("cover", []);
   if (res.destroyed) return;
   res.writeHead(200, { "Content-Type": "image/png", "Content-Length": png.length, "Cache-Control": "public, max-age=3600" });
   res.end(req.method === "HEAD" ? undefined : png);

@@ -75,10 +75,16 @@ async function answer(response: Response): Promise<{ scores?: unknown; choices?:
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
+const CONCURRENT = 2;
+const LOCAL_WAITING = 10;
+const busy = () => new NewsError("upstream_busy", "The summary service is busy. Try again shortly.", 10);
+
 export class Briefings {
   private readonly options: Options;
   private readonly pending = new Map<string, Promise<Briefing>>();
   private readonly cache = new Cache<Briefing>(256);
+  private running = 0;
+  private readonly waiting: (() => void)[] = [];
 
   constructor(options: Options) {
     this.options = options;
@@ -105,9 +111,9 @@ export class Briefings {
     if (cached) return cached;
     const active = this.pending.get(key);
     if (active) return active;
-    if (this.pending.size >= 2) throw new NewsError("upstream_busy", "The summary service is busy. Try again shortly.", 10);
+    if (this.pending.size >= CONCURRENT + (this.local ? LOCAL_WAITING : 0)) throw busy();
     beforeGeneration?.();
-    const pending = this.generate(input, sources);
+    const pending = this.schedule(input, sources);
     this.pending.set(key, pending);
     try {
       const result = await pending;
@@ -118,14 +124,39 @@ export class Briefings {
     }
   }
 
-  private async generate(input: string, sources: Article[]): Promise<Briefing> {
+  /** Absorb a brief rush of readers on the local model without increasing
+   * simultaneous work. Identical requests share their place in line. */
+  private async schedule(input: string, sources: Article[]): Promise<Briefing> {
+    const signal = AbortSignal.timeout(this.local ? 8_000 : 25_000);
+    if (this.running < CONCURRENT) this.running++;
+    else await new Promise<void>((resolve, reject) => {
+      const start = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        this.waiting.splice(this.waiting.indexOf(start), 1);
+        reject(busy());
+      }, 3_000);
+      this.waiting.push(start);
+    });
+    try {
+      return await this.generate(input, sources, signal);
+    } finally {
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.running--;
+    }
+  }
+
+  private async generate(input: string, sources: Article[], signal: AbortSignal): Promise<Briefing> {
     const { token, model, url, local } = this.options;
     const choices = local ? passages(sources) : null;
     try {
       const response = await fetch(url, {
         method: "POST",
         redirect: "error",
-        signal: AbortSignal.timeout(local ? 8_000 : 25_000),
+        signal,
         headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) },
         body: JSON.stringify(choices ? { model, input: choices.map((s) => s.text) } : {
           model, stream: false, max_tokens: 450, temperature: 0,

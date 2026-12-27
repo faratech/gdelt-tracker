@@ -177,7 +177,7 @@ AI is off on an unconfigured installation. With a provider enabled, **AI summary
 
 ### Local AI summaries
 
-For a free public edition, the [local service](deploy/summary/README.md) uses a multilingual sentence transformer to compare passages. Clicking **AI summary** returns up to three representative excerpts or headlines in their original language, each linked to the article. The model ranks the text. Publishers supply the wording. The tracker checks that each passage appears in the displayed sources. Set `SUMMARY_MODE=extractive` with a loopback URL. The **AI briefing** button sends up to five of these requests in sequence. Closing the briefing stops further requests. This mode allows 20 new summaries per client per minute, times out after eight seconds and reuses identical results for up to 12 hours.
+For a free public edition, the [local service](deploy/summary/README.md) uses a multilingual sentence transformer to compare passages. Clicking **AI summary** returns up to three representative excerpts or headlines in their original language, each linked to the article. The model ranks the text. Publishers supply the wording. The tracker checks that each passage appears in the displayed sources. Set `SUMMARY_MODE=extractive` with a loopback URL. The **AI briefing** button sends up to five of these requests in sequence. Closing the briefing stops further requests. Short bursts of up to ten additional local requests can wait for up to three seconds while both model slots are busy. This mode allows 20 new summaries per client per minute, times out after eight seconds and reuses identical results for up to 12 hours.
 
 ### Chat completion providers
 

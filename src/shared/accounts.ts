@@ -1,3 +1,4 @@
+import { publisherFiller } from "./briefing.ts";
 import { headlineWords, type Story } from "./stories.ts";
 import type { Article } from "./types.ts";
 
@@ -49,7 +50,7 @@ export function bestAccount({ lead, articles }: Story, prefers: (a: Article) => 
   let best: Article | null = null;
   let top = 0;
   for (const article of articles) {
-    if (!article.summary) continue;
+    if (!article.summary || publisherFiller(article.summary)) continue;
     const words = headlineWords(article.summary);
     let shared = 0;
     for (const word of subject) if (words.has(word)) shared++;

@@ -1,4 +1,5 @@
 import { briefingSources } from "../shared/briefing.ts";
+import { formatAge } from "../shared/time.ts";
 import { idOf } from "../shared/links.ts";
 import { paramsFromQuery } from "../shared/query.ts";
 import type { Article, Briefing, ErrorResponse } from "../shared/types.ts";
@@ -52,13 +53,18 @@ function prepare(state: State, focus: Standing) {
   return { sources, request };
 }
 
-function citations(point: Point): HTMLElement {
+function citations(point: Point, timestamp = false): HTMLElement {
   const links = point.sources.map((source) => {
     const link = sourceLink(source, source.domain);
     link.title = source.title;
     return link;
   });
-  return h("div", { className: "citations" }, ...links, point.kind && h("span", null, point.kind === "headline" ? "Headline" : "Excerpt"));
+  const seenAt = point.sources[0]?.seenAt;
+  const time = timestamp && point.sources.length === 1 && seenAt ? new Date(seenAt) : null;
+  return h("div", { className: "citations" }, ...links,
+    point.kind && h("span", null, point.kind === "headline" ? "Headline" : "Excerpt"),
+    time && h("time", { dateTime: time.toISOString(), title: `First seen by GDELT on ${time.toLocaleString()}` },
+      `Seen ${formatAge(time.getTime(), Date.now()).toLowerCase()}`));
 }
 
 function openBriefing(state: State, focus: Standing): void {
@@ -92,8 +98,14 @@ function openBriefing(state: State, focus: Standing): void {
     }, 10_000);
     try {
       const points = await request(controller.signal);
+      if (controller.signal.aborted) return;
+      if (local && points.every((p) => p.kind === "headline")) {
+        note.textContent = sources.length === 1
+          ? "The summary uses this publisher’s headline. Open the source for more detail."
+          : `AI compared ${plural(sources.length, "report")} and selected representative headlines. Check the sources for context.`;
+      }
       const title = area.querySelector("h3")!;
-      const rows = points.map((point) => h("li", null, h("p", { dir: "auto" }, point.text), citations(point)));
+      const rows = points.map((point) => h("li", null, h("p", { dir: "auto" }, point.text), citations(point, true)));
       if (points.some((p) => p.text === title.textContent)) title.hidden = true;
       output.replaceChildren(...rows);
       status.classList.add("visually-hidden");
@@ -110,6 +122,7 @@ function openBriefing(state: State, focus: Standing): void {
     }
   };
   dialog.showModal();
+  dialog.scrollTop = 0;
   // Only the reader's explicit click starts inference. External providers
   // retain the additional disclosure and confirmation inside the dialog.
   if (local) run.click();
@@ -144,7 +157,9 @@ export async function readDigest(state: State, listed: Standing[]): Promise<void
     list.replaceChildren();
   }, { once: true });
   dialog.showModal();
+  dialog.scrollTop = 0;
   let count = 0;
+  let completed = 0;
   for (const entry of stories) {
     if (controller.signal.aborted) return;
     try {
@@ -152,11 +167,12 @@ export async function readDigest(state: State, listed: Standing[]): Promise<void
       const point = points.find((p) => p.text !== entry.title && p.kind === "excerpt") ?? points.find((p) => p.text !== entry.title) ?? points[0]!;
       entry.output.replaceChildren(...(point.text === entry.title ? [] : [h("p", { dir: "auto" }, point.text)]), citations(point));
       count += entry.sources.length;
+      completed++;
     } catch {
       entry.output.replaceChildren(h("p", { className: "caption" }, "Summary unavailable. ", sourceLink(entry.lead, `Read at ${entry.lead.domain}`)));
     }
   }
   if (!controller.signal.aborted) status.textContent = count
-    ? `${plural(stories.length, "story", "stories")} · AI selected passages from ${plural(count, "report")} in the publishers’ own words.`
+    ? `${plural(completed, "story", "stories")} · AI reviewed ${plural(count, "report")}. Each passage uses the publisher’s own words.`
     : "Summaries are unavailable. Open a headline for full coverage.";
 }

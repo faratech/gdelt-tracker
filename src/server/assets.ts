@@ -4,7 +4,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
-import { fillPage, type Site } from "./site.ts";
+import { escaped, fillPage, type Site } from "./site.ts";
+import { meta } from "./storyPage.ts";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -48,6 +49,22 @@ interface Asset {
 
 export type Assets = Map<string, Asset>;
 
+/** The generic edition card contains no reader data. A direct story link
+ * gets its own title, canonical URL and preview from the unmodified template. */
+function editionPage(template: string, site: Site): string {
+  const tags = [
+    meta("og:type", "website"),
+    meta("og:site_name", escaped(site.name)),
+    meta("og:title", escaped(site.name)),
+    meta("og:description", "Compare how publishers around the world cover a story and explore the news on a live globe."),
+  ];
+  if (site.address) tags.push(
+    meta("og:image", escaped(`${site.address}/cover.png`)), meta("og:image:width", "1200"), meta("og:image:height", "630"),
+    meta("og:image:alt", `${escaped(site.name)} — How the world covers the news`), meta("twitter:card", "summary_large_image"),
+  );
+  return template.replace("<!-- head -->", () => tags.join("\n  "));
+}
+
 /** Read the built files once and compress them, so requests only copy memory. */
 export function loadAssets(directory: URL, site: Site, feeds: boolean): Assets {
   const root = fileURLToPath(directory);
@@ -57,8 +74,9 @@ export function loadAssets(directory: URL, site: Site, feeds: boolean): Assets {
     const path = join(file.parentPath, file.name);
     const extension = extname(file.name);
     const page = extension === ".html";
-    const body = page ? Buffer.from(fillPage(readFileSync(path, "utf8"), site, feeds)) : readFileSync(path);
-    const asset: Asset = { type: TYPES[extension] ?? "application/octet-stream", body, ...(page && { html: body.toString(), policy: policy(site.photos) }) };
+    const html = page ? fillPage(readFileSync(path, "utf8"), site, feeds) : undefined;
+    const body = html === undefined ? readFileSync(path) : Buffer.from(file.name === "index.html" ? editionPage(html, site) : html);
+    const asset: Asset = { type: TYPES[extension] ?? "application/octet-stream", body, ...(html !== undefined && { html, policy: policy(site.photos) }) };
     if (COMPRESSIBLE.has(extension)) {
       asset.gzip = gzipSync(body);
       asset.brotli = brotliCompressSync(body, {

@@ -9,7 +9,7 @@ import { previewOf } from "./preview.ts";
 for (const [name, [lng, lat]] of shapes.countries) middles.set(name, [lng / 10, lat / 10]);
 const file = (name: string): Uint8Array => new Uint8Array(readFileSync(new URL(`./preview/${name}`, import.meta.url)));
 const ready = initWasm(file("resvg.wasm"));
-const fontBuffers = ["title.woff2", "text.woff2"].map(file);
+const fontBuffers = ["title.woff2", "text.woff2", "editorial.woff2"].map(file);
 
 parentPort?.on("message", async ({ number, articles, name }: { number: number; articles: Article[]; name: string }) => {
   let png: Uint8Array | null = null;

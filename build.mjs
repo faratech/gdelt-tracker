@@ -118,6 +118,7 @@ for (const [from, to] of [
   ["@resvg/resvg-wasm/index_bg.wasm", "resvg.wasm"],
   ["@fontsource/bricolage-grotesque/files/bricolage-grotesque-latin-800-normal.woff2", "title.woff2"],
   ["@fontsource/geist/files/geist-latin-600-normal.woff2", "text.woff2"],
+  ["@fontsource-variable/newsreader/files/newsreader-latin-standard-normal.woff2", "editorial.woff2"],
 ]) {
   await cp(`node_modules/${from}`, `dist/preview/${to}`);
 }

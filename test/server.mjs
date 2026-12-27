@@ -58,11 +58,23 @@ test("each HTML response provides a fresh script nonce for the reverse proxy", a
 });
 
 test("the installable reader uses the configured brand, local icons and a revalidated worker", async (t) => {
-  const get = await start(t, { GDELT_FIXTURE: "1", PUBLIC_SITE: "1", SITE_NAME: "City & Coast" });
+  const get = await start(t, { GDELT_FIXTURE: "1", PUBLIC_SITE: "1", SITE_NAME: "City & Coast", SITE_URL: "https://paper.example" });
   assert.match((await get("/")).headers.get("link"), /<\/api\/top>; rel=preload; as=fetch; crossorigin/);
   for (const page of ["/?q=harbour", "/?section=saved", "/?section=business"]) {
     assert.equal((await get(page)).headers.has("link"), false);
   }
+  const home = await (await get("/?q=harbour")).text();
+  assert.match(home, /property="og:title" content="City &#38; Coast"/);
+  assert.match(home, /property="og:image" content="https:\/\/paper\.example\/cover\.png"/);
+  const cover = await get("/cover.png");
+  assert.equal(cover.headers.get("content-type"), "image/png");
+  const image = Buffer.from(await cover.arrayBuffer());
+  assert.deepEqual([image.readUInt32BE(16), image.readUInt32BE(20)], [1200, 630]);
+  const first = (await (await get("/api/top")).json()).stories[0][0];
+  const detail = await (await get(`/story/${idOf(first.url)}`)).text();
+  assert.match(detail, /property="og:image" content="https:\/\/paper\.example\/preview\//);
+  assert.equal(detail.match(/property="og:image"/g).length, 1);
+  assert.doesNotMatch(detail, /\/cover\.png/);
   const response = await get("/manifest.webmanifest");
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type"), /^application\/manifest\+json/);

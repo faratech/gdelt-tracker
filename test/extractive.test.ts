@@ -24,6 +24,39 @@ describe("source-preserving summaries", () => {
     assert.throws(() => extract(passages([article("wire.test", "Officials announced…")]), [source], [[1]]));
   });
 
+  it("omits publisher prompts, photo captions, relative update labels and teaser questions", () => {
+    const title = "The bridge will open tomorrow";
+    for (const summary of [
+      "Follow along as we bring you live updates on the opening.",
+      "The official source of news, photos and videos of the new bridge.",
+      "Bridge news: The development was reported about 8 minutes ago.",
+      "A person walks along a riverside path in Rome on July 1, 2026.",
+      "Got a gift card for Christmas?",
+    ]) {
+      assert.deepEqual(passages([article("press.test", title, summary)]).map((p) => p.text), [title]);
+    }
+  });
+
+  it("keeps adjacent relevant sentences verbatim and never joins across an omission", () => {
+    const first = "Ferry operators have suspended crossings.";
+    const last = "The port will reopen on Tuesday.";
+    const result = (between: string) => {
+      const a = article("press.test", "Ferry service suspended", first + between + last);
+      const candidates = passages([a]);
+      return extract(candidates, [a], matrix(candidates.length)).points[0]?.text;
+    };
+    assert.equal(result(" "), first + " " + last);
+    assert.equal(result(" Subscribe for local announcements. "), first);
+  });
+
+  it("offers a related detail in place of an almost identical headline", () => {
+    const lead = article("press.test", "Rescuers evacuate nearby villages");
+    const other = article("daily.test", "Rescuers evacuate nearby villages amid flood", "Volunteers coordinated the evacuation by boat.");
+    const similarity = [[1, 0.97, 0.4], [0.97, 1, 0.42], [0.4, 0.42, 1]];
+    const { points } = extract(passages([lead, other]), [lead, other], similarity);
+    assert.deepEqual(points, [{ text: other.summary, kind: "excerpt", sources: [idOf(other.url)] }]);
+  });
+
   it("uses real passages, omits close paraphrases and rejects malformed model output", () => {
     const a = article("press.test", "Bridge opens to traffic", "The bridge opened to traffic on Monday.");
     const b = article("daily.test", "New crossing welcomes cars");
@@ -38,6 +71,42 @@ describe("source-preserving summaries", () => {
     for (const malformed of [undefined, [], [1], { scores }, scores.slice(1), [null, ...scores.slice(1)], [[1, 0, 1, "0"], ...scores.slice(1)]]) {
       assert.throws(() => extract(candidates, [a, b, c], malformed));
     }
+  });
+
+  it("queues short local bursts, shares waiting work and recovers a slot after a failure", async (t) => {
+    let calls = 0, peak = 0, active = 0;
+    const server = createServer(async (req, res) => {
+      const first = ++calls === 1;
+      peak = Math.max(peak, ++active);
+      req.resume();
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      active--;
+      if (first) res.writeHead(503).end();
+      else res.end(JSON.stringify({ scores: [[1]] }));
+    });
+    t.after(() => { server.close(); });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const service = configuredBriefing({
+      SUMMARY_URL: `http://127.0.0.1:${address.port}`, SUMMARY_MODE: "extractive", SUMMARY_MODEL: "test",
+    })!;
+    const run = (index: number) => {
+      const a = article(`outlet-${index}.test`, `Public works programme number ${index}`);
+      return service.summarize([idOf(a.url)], [a]);
+    };
+    const burst = Array.from({ length: 12 }, (_, i) => run(i));
+    const repeated = run(11);
+    const overflow = run(12);
+    const settled = await Promise.allSettled([...burst, repeated, overflow]);
+    assert.equal(settled.filter((s) => s.status === "fulfilled").length, 12);
+    assert.equal(settled.at(-1)?.status, "rejected");
+    await assert.rejects(overflow, /busy/);
+    assert.deepEqual(await repeated, await burst[11]);
+    assert.equal(calls, 12);
+    assert.equal(peak, 2);
+    assert.equal((await run(12)).points.length, 1);
   });
 
   it("deduplicates in-flight inference, rechecks access and invalidates corrected articles", async (t) => {

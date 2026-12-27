@@ -193,11 +193,16 @@ const checks = [
     await page.click("#play");
     assert.equal(await page.locator("#play").getAttribute("aria-label"), "Pause");
     await page.clock.runFor(2500);
-    const some = await articles(page);
-    assert.ok(some < all);
     await page.click("#play");
+    // The live clock can tick while Playwright moves the pointer. Compare
+    // the position at the actual pause with the position after more time.
+    assert.equal(await page.locator("#play").getAttribute("aria-label"), "Play");
+    const some = await articles(page);
+    const position = await page.inputValue("#scrub");
+    assert.ok(some > 0 && some < all);
     await page.clock.runFor(2500);
-    assert.equal(await articles(page), some, "paused");
+    assert.equal(await page.inputValue("#scrub"), position, "paused timeline");
+    assert.equal(await articles(page), some, "paused articles");
     await page.click("#play");
     await page.clock.runFor(15_000);
     assert.equal(await articles(page), all);
