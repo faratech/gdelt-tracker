@@ -197,8 +197,11 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       }));
     case "/api/news":
       return news(req, res, url.searchParams);
-    case "/api/top":
-      return sendJson(req, res, 200, await topNews(req, url.searchParams));
+    case "/api/top": {
+      const data = await topNews(req, url.searchParams);
+      if (service) data.previews = service.editor.previews(data.stories);
+      return sendJson(req, res, 200, data);
+    }
     case "/api/coverage":
       return coverageStats(req, res, url.searchParams);
     case "/api/story":

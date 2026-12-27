@@ -1,4 +1,5 @@
 import { idOf } from "../../shared/links.ts";
+import type { ReportPreview } from "../../shared/reports.ts";
 import { DAY, HOUR, MINUTE } from "../../shared/time.ts";
 import type { Article } from "../../shared/types.ts";
 import type { Editions } from "./editions.ts";
@@ -20,6 +21,7 @@ export class Editor {
   private readonly options: Options;
   private readonly now: () => number;
   private readonly active = new Map<string, Article[]>();
+  private readonly ids = new Map<string, string>();
   private readonly attempted = new Map<string, number>();
   private timer?: NodeJS.Timeout;
   private preferUpdate = true;
@@ -33,10 +35,15 @@ export class Editor {
 
   accept(stories: Article[][]): void {
     this.active.clear();
+    this.ids.clear();
     for (const group of stories) {
       if (!group.length) continue;
       const id = this.options.idFor(idOf(group[0]!.url));
-      if (id && !this.active.has(id)) this.active.set(id, group);
+      if (!id || this.active.has(id)) continue;
+      this.active.set(id, group);
+      // Like toStory(), use the oldest visible report for the list link.
+      const key = idOf(group.at(-1)!.url);
+      if (this.options.idFor(key) === id) this.ids.set(key, id);
     }
     const now = this.now();
     if (this.options.days) this.options.editions.expire(now - this.options.days * DAY);
@@ -46,6 +53,21 @@ export class Editor {
 
   articles(id: string): Article[] | undefined {
     return this.active.get(id);
+  }
+
+  /** This read never fetches a publisher page or schedules a model request. */
+  previews(stories: Article[][]): Record<string, ReportPreview> {
+    const result: Record<string, ReportPreview> = {};
+    for (const group of stories) {
+      if (!group.length) continue;
+      const key = idOf(group.at(-1)!.url);
+      const id = this.ids.get(key);
+      if (!id) continue;
+      const report = this.options.desk.get(id);
+      const lead = report?.happened[0]?.text;
+      if (report && lead) result[key] = { id, slug: report.slug, headline: report.headline, lead, version: report.version };
+    }
+    return result;
   }
 
   private schedule(delay: number): void {

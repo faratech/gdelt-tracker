@@ -65,6 +65,45 @@ describe("source-grounded news writing", () => {
     assert.throws(() => check("The number of ferry crossings fell by 10 percent."));
   });
 
+  it("checks clock times, weekdays and calendar days against the cited report", () => {
+    const supported = structuredClone(material);
+    supported[0]!.text += " The port will close on Sunday, May 3, from 6:30 a.m. to 12:00 p.m. local time.";
+    supported[1]!.text += " Crews will work on Sunday and have booked 12 seats on the ferry.";
+    const draft = submission();
+    const check = (claim: string, source = 1) => parseDraft(JSON.stringify({
+      ...draft, next: [{ text: draft.next[0]!.text + " " + claim, sources: [source] }],
+    }), supported, null, fresh);
+    assert.ok(check("Service will stop at 06:30 and resume at noon on Sunday, 3 May."));
+    assert.ok(check("The last closure ends at midday on Sunday."));
+    assert.throws(() => check("The last closure ends at midnight on Sunday."));
+    assert.throws(() => check("The last closure ends at noon on Sunday.", 2));
+    assert.throws(() => check("The port closes at 6:30 pm on Sunday."));
+    assert.throws(() => check("The port closes at 06:30 on Thursday."));
+    assert.throws(() => check("The port closes at 06:30 on June 3."));
+    assert.throws(() => check("The port closes at 06:30 on Sunday.", 2));
+  });
+
+  it("keeps dropped sources out of review and repairs an unsupported deadline using only the cited reporting", async () => {
+    const previous = sampleReport();
+    const old = "The original operator announced departures would restart in the afternoon.";
+    previous.next = [{ text: old, sources: ["lost"] }];
+    const erroneous = "Commuters have been told that sailing will resume at noon.";
+    const draft = { ...submission(), change: { text: "The repair crew has arranged a follow-up inspection.", sources: [2] } };
+    draft.next[0]!.text += " " + erroneous;
+    const replacement = "Officials have announced a follow-up inspection of the harbour facilities. Engineers will check the sea wall before the harbour authority decides whether the temporary restrictions on smaller boats can be lifted.";
+    const { write, requests } = sequence(draft, approval, { paragraphs: [replacement] });
+    const result = await write(material, previous, new Set([material[1]!.source.id]));
+    assert.equal(result?.body.next[0]?.text, replacement);
+    assert.ok(JSON.stringify(requests[0]!.messages).includes(old));
+    assert.ok(!JSON.stringify(requests[1]!.messages).includes(old));
+    const retry = JSON.stringify(requests[2]!.messages);
+    assert.ok(retry.includes("outlet2.example") && !retry.includes("outlet1.example") && !retry.includes(old));
+    assert.ok(retry.includes(erroneous));
+    await assert.rejects(sequence(draft, approval, { paragraphs: [replacement + " Sailings will commence at midday."] }).write(material, previous, fresh));
+    const mixed = { ...draft, next: submission().next, change: { ...draft.change, sources: [1, 2] } };
+    assert.throws(() => parseDraft(JSON.stringify(mixed), material, previous, new Set([material[1]!.source.id])));
+  });
+
   it("ties updates to new reporting and leaves an unchanged edition alone", () => {
     const previous = sampleReport();
     const next = { ...submission(), change: { text: "The ferry operator has confirmed its reopening date.", sources: [1] } };

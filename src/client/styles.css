@@ -873,7 +873,12 @@ body:not(.home-feed) #days { display: none; }
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
 }
+
+.story .report-link { position: relative; z-index: 1; text-decoration: none; }
+.story .report-link strong { color: var(--teal); font-size: 0.91em; font-weight: 680; white-space: nowrap; }
+.story .report-link:hover strong { text-decoration: underline; text-underline-offset: 0.16em; }
 
 .is-read h3,
 .is-read .story-summary {
@@ -1113,6 +1118,7 @@ figcaption {
 
 #story {
   max-width: 46rem;
+  overflow-wrap: anywhere;
 }
 
 .story-nav {
@@ -1165,7 +1171,8 @@ figcaption {
 #story #read { overflow-wrap: anywhere; }
 #story .facts { margin-block: 0.8rem 1rem; font-size: 0.88rem; }
 @media (max-width: 600px) {
-  #story > .reader-actions { gap: 0.5rem; }
+  #story > .reader-actions { gap: 0.5rem; flex-wrap: nowrap; }
+  .reader-actions #read { min-width: 0; flex-shrink: 1; }
   .reader-actions .button, .reader-actions .summarize { font-size: 0.81rem; min-height: 2.4rem; height: auto; padding-inline: 0.65rem; }
   .story-nav button { font-size: 0.875rem; }
   #story .facts { gap: 0.2rem 0.8rem; font-size: 0.79rem; }

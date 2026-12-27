@@ -7,6 +7,25 @@ const periods: Record<string, string> = {
   hourly: "hour", daily: "day", weekly: "week", monthly: "month", yearly: "year", annual: "year", annually: "year",
 };
 
+// Checking digits alone lets an old deadline become "noon", or turns
+// 6 a.m. into 6 p.m. Treat a clock reading as a unit, including its minutes.
+const clocks = /\b(?:(noon|midday|midnight)|(1[0-2]|0?[1-9]|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?::([0-5]\d))?[ \t]*([ap])\.?m|([01]?\d|2[0-3]):([0-5]\d))\b/giu;
+const weekdays = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\b/giu;
+const calendar = /\b(?:(3[01]|[12]\d|0?[1-9])(?:st|nd|rd|th)?[ \t]+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b(?:\.?[ \t]+(3[01]|[12]\d|0?[1-9])(?:st|nd|rd|th)?\b)?/giu;
+
+function times(text: string, values: string[]): string {
+  for (const [, day] of text.matchAll(weekdays)) values.push("weekday:" + day!.toLowerCase());
+  for (const [, before, month, after] of text.matchAll(calendar)) {
+    if (before || after) values.push("date:" + month!.slice(0, 3).toLowerCase() + ":" + Number(before ?? after));
+  }
+  return text.replace(clocks, (_, name?: string, hour?: string, minute?: string, period?: string, h24?: string, m24?: string) => {
+    const hours = name ? (name.toLowerCase() === "midnight" ? 0 : 12) : h24 ? Number(h24)
+      : Number(figures(hour!)[0]) % 12 + (period!.toLowerCase() === "p" ? 12 : 0);
+    values.push("clock:" + hours + ":" + (minute ?? m24 ?? "00"));
+    return " ";
+  });
+}
+
 function unit(phrase: string): string {
   if (/€|\b(?:eur|euros?)\b/iu.test(phrase)) return "eur";
   if (/\$|\b(?:usd|dollars?)\b/iu.test(phrase)) return "dollar";
@@ -20,7 +39,9 @@ function unit(phrase: string): string {
 /** Extra keys for explicit amounts and rates. Never perform exchange-rate,
  * time-period or magnitude conversions on the model's behalf. */
 export function quantities(text: string): string[] {
-  const values = figures(text);
+  const values: string[] = [];
+  const rest = times(text, values);
+  values.push(...figures(rest));
   const normalized = text.toLowerCase().replace(/(\d),(?=\d{3}\b)/gu, "$1");
   let previous = 0;
   for (const match of normalized.matchAll(amount)) {

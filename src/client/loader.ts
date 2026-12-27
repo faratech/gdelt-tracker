@@ -6,7 +6,7 @@ import { reconcileNews, searchChanges, topChanges } from "./live.ts";
 export { newArticles } from "./live.ts";
 import { idOf } from "../shared/links.ts";
 import type { Outlets } from "./prefs.ts";
-import { candidates, isForeign, sameStory, type State } from "./state.ts";
+import { candidates, isForeign, sameStory, showPreviews, type State } from "./state.ts";
 
 const AUTO_RETRIES = 3;
 const LIVE_MS = 2 * 60_000;
@@ -211,8 +211,10 @@ export class Loader {
     const chosen = candidates(state).find((s) => s.key === state.focus);
     const own = this.visible(this.page?.articles ?? []);
     state.page = own.length > 0 ? toStory(own, this.prefers) : null;
+    state.previews = undefined;
     if (received && "top" in received) {
       const { fetchedAt, sample } = received.top;
+      if (!this.outlets.all("hide").length) state.previews = received.top.previews;
       const stories = received.top.stories.map(this.visible).filter((articles) => articles.length > 0);
       state.stories = stories.map((articles) => toStory(articles, this.prefers));
       const rest = { stale: false, translates: false, pending: false, capped: false, coveredFrom: null };
@@ -262,8 +264,13 @@ export class Loader {
     try {
       if (state.view === "home") {
         const top = await fetchTop(this.section(), current.signal);
-        if (current.signal.aborted || top.fetchedAt <= state.data.fetchedAt) return;
-        const label = topChanges(state.data.articles, top.stories.map(this.visible));
+        if (current.signal.aborted || top.fetchedAt < state.data.fetchedAt) return;
+        // A report can be published between two GDELT file arrivals.
+        const reports = showPreviews(state) && !this.outlets.all("hide").length &&
+          Object.entries(top.previews ?? {}).some(([key, p]) => p.id !== state.previews?.[key]?.id || p.version !== state.previews[key]?.version);
+        const label = top.fetchedAt > state.data.fetchedAt ? topChanges(state.data.articles, top.stories.map(this.visible)) : "";
+        if (!label && reports) return this.setWaiting("Show updated AI reports", () => this.showTop(top, false));
+        if (top.fetchedAt === state.data.fetchedAt) return;
         this.setWaiting(label, () => this.showTop(top, false));
         return;
       }

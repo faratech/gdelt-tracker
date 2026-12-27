@@ -43,6 +43,15 @@ export interface NewsReport extends ReportBody {
   updates: ReportUpdate[];
 }
 
+/** Public list cards need only the lead, title and permanent address. */
+export interface ReportPreview {
+  id: string;
+  slug?: string;
+  headline: string;
+  lead: string;
+  version: number;
+}
+
 export const reportPath = (report: Pick<NewsReport, "id" | "headline" | "slug">): string =>
   report.id ? `/reports/${report.id}/${slugOf(report.slug ?? report.headline)}`.replace(/\/$/u, "") : "/reports";
 

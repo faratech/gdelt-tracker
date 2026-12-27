@@ -429,6 +429,67 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       assert.equal(calls, 0);
     }],
 
+    ["published AI reports appear on unfiltered cards, respect hidden outlets and fit a narrow phone", { viewport: { width: 320, height: 720 } }, async (page) => {
+      const domain = "internationalnewspaperforaverysmallregionalcommunity.example";
+      const group = [
+        article(1, { summary: "Flood waters in New York have delayed trains and closed roads throughout the district." }),
+        article(2, { domain, url: "https://" + domain + "/today", summary: "The harbour authority has suspended local ferry crossings." }),
+      ];
+      const key = idOf(group[1].url);
+      const preview = { id: "river12", slug: "original-link", headline: "A new headline", lead: "The river has risen <b>above the quay</b>.", version: 2 };
+      let calls = 0;
+      await page.route("**/api/status", (route) => route.fulfill({ json: { newsDesk: true, summaries: true, openRouterSummaries: true, mode: "sample" } }));
+      await page.route("**/api/top", (route) => route.fulfill({ json: {
+        stories: [group], hours: 12, sample: true, fetchedAt: Date.now(), previews: { [key]: preview },
+      } }));
+      await page.route("**/api/report?*", (route) => { calls++; return route.abort(); });
+      await open(page, "/");
+      const link = page.locator(".story .report-link");
+      await link.click({ trial: true });
+      assert.equal(await link.getAttribute("href"), "/reports/river12/original-link");
+      assert.equal(await link.textContent(), "AI report → " + preview.lead);
+      assert.equal(await link.locator("b").count(), 0);
+      assert.equal(await page.locator(".story .summarize").count(), 1);
+      await page.locator(".story .star").click();
+      assert.doesNotMatch(await page.evaluate(() => localStorage.getItem("stories")), /above the quay/);
+      await openStory(page);
+      await page.locator(".accounts .site").waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await page.evaluate(() => localStorage.setItem("outlets", JSON.stringify([["another.example", "hide"]])));
+      await open(page, "/");
+      await page.locator(".story .summarize").waitFor();
+      assert.equal(await link.count(), 0);
+      assert.equal(await page.locator(".story-summary").textContent(), group[0].summary);
+      assert.equal(calls, 0);
+    }],
+
+    ["a report arriving between archive refreshes waits for the reader and respects country filters", {}, async (page) => {
+      await page.clock.install();
+      const fetchedAt = Date.now();
+      const a = article(1, { summary: "New York crews responded overnight as the flood spread." });
+      const b = article(2, { country: "Canada" });
+      const preview = { id: "river12", headline: "A new headline", lead: "Ferries are returning to service.", version: 1 };
+      let published = false;
+      await page.route("**/api/status", (route) => route.fulfill({ json: { newsDesk: true, summaries: true, openRouterSummaries: true, mode: "sample" } }));
+      await page.route("**/api/top", (route) => route.fulfill({ json: {
+        stories: [[a, b]], hours: 12, sample: true, fetchedAt, previews: published ? { [idOf(b.url)]: preview } : {},
+      } }));
+      await open(page, "/");
+      await page.locator(".story .summarize").waitFor();
+      published = true;
+      await page.clock.fastForward(121_000);
+      const notice = page.locator("#new-articles", { hasText: "Show updated AI reports" });
+      await notice.waitFor();
+      const link = page.locator(".story .report-link");
+      assert.equal(await link.count(), 0);
+      await notice.click();
+      await link.waitFor();
+      await page.click("#filters-toggle");
+      await page.selectOption("#country", "France");
+      await link.waitFor({ state: "detached" });
+      assert.equal(await page.locator(".story-summary").textContent(), a.summary);
+    }],
+
     ["the news desk reader links paragraphs, escapes text and offers new editions without changing scroll position", { viewport: { width: 390, height: 820 } }, async (page) => {
       const report = sampleReport("river12");
       report.happened[0].text += " <img src=x onerror=alert(1)>";

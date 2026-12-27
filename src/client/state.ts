@@ -4,7 +4,7 @@ import type { SearchQuery } from "../shared/query.ts";
 import type { Section } from "../shared/sections.ts";
 import { reach, type Story } from "../shared/stories.ts";
 import { DAY, HOUR, TIMESPANS } from "../shared/time.ts";
-import type { Article, NewsResponse } from "../shared/types.ts";
+import type { Article, NewsResponse, TopResponse } from "../shared/types.ts";
 import type { Failure } from "./api.ts";
 import type { ReadStories } from "./prefs.ts";
 
@@ -78,6 +78,8 @@ export interface State {
   aiRouter: boolean;
   aiLocal: boolean;
   newsDesk: boolean;
+  /** Public article leads, kept separate from saved stories and publisher text. */
+  previews?: TopResponse["previews"];
   /** Show the English headlines, where there are any. */
   english: boolean;
   /** Summaries in English, by article address. They are fetched for the story being read. */
@@ -169,6 +171,9 @@ export function sameStory(stories: Story[], story: Story): Story | undefined {
 }
 
 export const isSaved = (state: State): boolean => state.view === "home" && state.tab === "saved";
+
+export const showPreviews = (state: State): boolean => state.newsDesk && state.view === "home" &&
+  !isSaved(state) && !state.country && !state.language && !state.window && state.at === null;
 
 /** The stories to choose from, before any filter. */
 export const candidates = (state: State): Story[] => (isSaved(state) ? keptStories(state) : state.page ? withPage(state.stories, state.page) : state.stories);

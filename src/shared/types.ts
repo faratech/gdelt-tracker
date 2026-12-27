@@ -1,3 +1,5 @@
+import type { ReportPreview } from "./reports.ts";
+
 export interface Article {
   url: string;
   title: string;
@@ -45,6 +47,8 @@ export interface TopResponse {
   fetchedAt: number;
   sample: boolean;
   stories: Article[][];
+  /** Published articles by the list story's current key, which can differ from its permanent ID. */
+  previews?: Record<string, ReportPreview>;
 }
 
 /** A story that has a page of its own. */

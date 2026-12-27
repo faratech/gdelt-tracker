@@ -14,7 +14,7 @@ export const reference = (a: Article): ReportSource => ({
 });
 
 export const pageText = (a: Article): string[] => Array.from({ length: 5 }, (_, i) =>
-  `Shipyard officials at ${a.domain} reviewed Monday's inspection. ${a.domain} received the report from port ${a.domain} in time for the afternoon crossing from ${a.domain} at pier ${i}.`);
+  `Shipyard officials at ${a.domain} reviewed Monday's inspection and scheduled a visit on Friday. ${a.domain} received the report from port ${a.domain} in time for the afternoon crossing from ${a.domain} at pier ${i}.`);
 
 export function evidence(a: Article): Evidence {
   return { source: reference(a), text: pageText(a).join("\n"), fingerprint: `evidence-${a.domain}` };

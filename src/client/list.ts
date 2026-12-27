@@ -1,4 +1,5 @@
 import { idOf } from "../shared/links.ts";
+import { reportPath, type ReportPreview } from "../shared/reports.ts";
 import { pace } from "../shared/coverage.ts";
 import { HOUR } from "../shared/time.ts";
 import { sought } from "../shared/query.ts";
@@ -11,7 +12,7 @@ import { illustrationFor, subjectOf, type Illustration } from "./editorial.ts";
 import { icon } from "./icons.ts";
 import { h, plural } from "./dom.ts";
 import { age, marked, namesOf, Pages, picture, starButton } from "./parts.ts";
-import { headline, isForeign, isSaved, sameStory, summaryOf, visibleStory, type Moment, type Standing, type State } from "./state.ts";
+import { headline, isForeign, isSaved, sameStory, showPreviews, summaryOf, visibleStory, type Moment, type Standing, type State } from "./state.ts";
 
 export interface ListEvents {
   /** A story is pointed at, or none any more. */
@@ -90,6 +91,7 @@ export class StoryList {
       this.pages.reset();
     }
     const listed = moment.listed.slice(0, this.pages.shown);
+    const previews = showPreviews(state) ? state.previews : undefined;
     const words = state.view === "search" ? sought(state.query.q) : [];
     const rows: typeof this.rows = new Map();
     const recent = new Map<Illustration, number>();
@@ -102,11 +104,12 @@ export class StoryList {
       const breaking = speed?.breaking ? speed.recent : 0;
       const subject = subjectOf(visibleStory(standing));
       const illustration = illustrationFor(subject, recent, i);
-      const signature = this.signature(state, standing, moment.now, large, words, breaking) + illustration;
+      const preview = previews && !this.events.prefers(standing.story.lead) ? previews[idOf(key)] : undefined;
+      const signature = this.signature(state, standing, moment.now, large, words, breaking) + illustration + JSON.stringify(preview);
       const known = this.rows.get(key);
       if (known?.source === standing.story && known.signature === signature) rows.set(key, known);
       else {
-        const element = this.row(state, standing, moment.now, large, words, breaking, subject.label, illustration);
+        const element = this.row(state, standing, moment.now, large, words, breaking, subject.label, illustration, preview);
         // A new row takes over the focus of the one it replaces.
         const focused = known?.element.contains(document.activeElement) ? document.activeElement?.className : undefined;
         known?.element.replaceWith(element);
@@ -139,7 +142,7 @@ export class StoryList {
       this.events.prefers(story.lead), state.country, state.english, state.summaries.size, state.aiAvailable && !isSaved(state), state.newsDesk, breaking]);
   }
 
-  private row(state: State, standing: Standing, now: number, large: boolean, words: string[], breaking: number, section: string, illustration: Illustration | null): HTMLLIElement {
+  private row(state: State, standing: Standing, now: number, large: boolean, words: string[], breaking: number, section: string, illustration: Illustration | null, preview?: ReportPreview): HTMLLIElement {
     const { seen, outlets, countries, gained } = standing;
     const story = visibleStory(standing);
     const { prefers } = this.events;
@@ -171,7 +174,10 @@ export class StoryList {
       "li",
       { className: `story${large ? " is-large" : ""}${gained === 0 ? " is-read" : ""}` },
       h("div", { className: "story-text" }, kicker, h("h3", { className: title.length > 95 ? "long-title" : "" }, link),
-        summary !== "" && h("p", { className: "story-summary", dir: "auto" }, ...marked(summary, words)), meta),
+        preview
+          ? h("a", { className: "story-summary report-link", href: reportPath(preview), title: preview.headline },
+            h("strong", null, "AI report →"), " ", preview.lead)
+          : summary !== "" && h("p", { className: "story-summary", dir: "auto" }, ...marked(summary, words)), meta),
       picture(story, large ? "large" : "small", illustration),
     );
     element.dataset.key = story.key;

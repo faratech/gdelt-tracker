@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import type { NewsReport } from "../../shared/reports.ts";
 import { HOUR } from "../../shared/time.ts";
+import { Cache } from "../cache.ts";
 
 export interface Edition {
   report: NewsReport;
@@ -14,6 +15,9 @@ export interface Edition {
  * Replacing a story including its update history is one atomic statement. */
 export class Editions {
   private readonly db: DatabaseSync;
+  /** A list is read many times per edition. Cache misses as well as hits,
+   * invalidate on writes and always check source removals in NewsDesk. */
+  private readonly cache = new Cache<Edition | null>(256);
 
   constructor(filename: string) {
     this.db = new DatabaseSync(filename);
@@ -31,9 +35,12 @@ export class Editions {
   }
 
   get(id: string): Edition | null {
+    const cached = this.cache.get(id, 60_000);
+    if (cached !== undefined) return cached;
     const row = this.db.prepare("SELECT selection, fingerprints, report FROM editions WHERE id = ?").get(id);
-    if (!row) return null;
-    return { key: String(row.selection), fingerprints: JSON.parse(String(row.fingerprints)), report: JSON.parse(String(row.report)) };
+    const value = row ? { key: String(row.selection), fingerprints: JSON.parse(String(row.fingerprints)), report: JSON.parse(String(row.report)) } : null;
+    this.cache.set(id, value);
+    return value;
   }
 
   /** Small index for deciding what to refresh without reading entire stories. */
@@ -47,6 +54,7 @@ export class Editions {
     this.db.prepare("INSERT OR REPLACE INTO editions VALUES (?, ?, ?, ?, ?, ?)").run(
       report.id, report.updatedAt, report.checkedAt, key, JSON.stringify(fingerprints), JSON.stringify(report),
     );
+    this.cache.delete(report.id);
   }
 
   latest(limit: number): NewsReport[] {
@@ -63,7 +71,7 @@ export class Editions {
   }
 
   expire(before: number): void {
-    this.db.prepare("DELETE FROM editions WHERE updated < ?").run(before);
+    if (this.db.prepare("DELETE FROM editions WHERE updated < ?").run(before).changes) this.cache.clear();
   }
 
   close(): void {

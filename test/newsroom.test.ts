@@ -166,6 +166,32 @@ describe("developing reports", () => {
     assert.equal(editions.get("late"), null);
   });
 
+  it("shows only current, public, removal-safe previews and invalidates cached hits and misses", async (t) => {
+    const editions = new Editions(":memory:");
+    const removals = new Removals();
+    const desk = new NewsDesk({ editions, read, allowed: (a) => !removals.has(a), write });
+    const editor = new Editor({ editions, desk, perHour: 0, days: 0, idFor: () => "river12" });
+    t.after(() => { editor.close(); editions.close(); });
+    const groups = [sources];
+    editor.accept(groups);
+    const key = idOf(sources.at(-1)!.url);
+    assert.deepEqual(editor.previews(groups), {});
+    const first = await desk.request("river12", sources);
+    assert.deepEqual(editor.previews(groups), { [key]: {
+      id: "river12", slug: first!.slug, headline: first!.headline, lead: first!.happened[0]!.text, version: 1,
+    } });
+    const next = [article(9), ...sources];
+    editor.accept([next]);
+    await desk.request("river12", next);
+    assert.equal(editor.previews([next])[key]?.version, 2);
+    removals.read(next[0]!.domain);
+    assert.deepEqual(editor.previews([next]), {});
+    removals.read("");
+    assert.equal(editor.previews([next])[key]?.version, 2);
+    editions.expire(Date.now() + DAY);
+    assert.deepEqual(editor.previews([next]), {});
+  });
+
   it("automatically checks for new sources and alternates developing stories with new ones under the hourly cap", async (t) => {
     const editions = new Editions(":memory:");
     const ids = new Set(sources.map((a) => idOf(a.url)));
