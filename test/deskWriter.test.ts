@@ -13,14 +13,22 @@ const approval = { decision: "publish", headline, fixes: [] };
 const repair = (full: string, short = full) => ({ edit_1: { full, short } });
 const parse = (input: unknown) => parseDraft(JSON.stringify(input), material, null, fresh);
 const sequence = (...responses: unknown[]) => {
-  const requests: Record<string, unknown>[] = [];
+  // These tests inspect the writer and copy-editor requests. Record
+  // publication decisions separately. Their contract is in decision.test.
+  const requests: Record<string, unknown>[] = [], decisions: Record<string, unknown>[] = [];
   const complete: Complete = async (body) => {
+    if ((body.response_format as { json_schema?: { name: string } })?.json_schema?.name === "publication_check") {
+      decisions.push(body);
+      const cases = JSON.parse((body.messages as {content: string}[])[1]!.content) as Record<string, { claim: string }>;
+      return JSON.stringify(Object.fromEntries(Object.entries(cases).map(([id, c]) =>
+        [id, c.claim.startsWith("The council approved the museum") ? "hold" : "supported"])));
+    }
     requests.push(body);
     const reply = responses.shift();
     if (reply instanceof Error) throw reply;
     return JSON.stringify(reply);
   };
-  return { requests, write: reporter(complete) };
+  return { requests, decisions, write: reporter(complete) };
 };
 
 describe("source-grounded news writing", () => {
@@ -392,6 +400,21 @@ describe("source-grounded news writing", () => {
     assert.throws(() => check("The port closes at 06:30 on Sunday.", 2));
   });
 
+  it("requires the calendar date and weekday to refer to the same day in one source", () => {
+    const inputs = structuredClone(material);
+    inputs[0]!.text += " The operator said on Sunday (Dec 27) that the work had ended on Saturday.";
+    inputs[1]!.text += " Sailings resumed on Sun 27 Dec 2026 after the repair. Saturday, December 27, 2026 was listed in error.";
+    const check = (text: string, source = 1) => parseDraft(JSON.stringify({
+      ...submission(), next: [{ text: submission().next[0]!.text + " " + text, sources: [source] }],
+    }), inputs, null, fresh);
+    assert.ok(check("The announcement came on Sunday, 27 December."));
+    assert.ok(check("The operator made the announcement on Sunday, Dec. 27, 2026.", 2));
+    assert.throws(() => check("Work ended on Saturday, December 27."));
+    assert.throws(() => check("Work ended on Sat. 27 Dec."));
+    assert.throws(() => check("Work ended on December 27 (Saturday)."));
+    assert.throws(() => check("Work ended on Saturday, December 27, 2026.", 2));
+  });
+
   it("keeps dropped sources out of review and repairs an unsupported deadline using only the cited reporting", async () => {
     const previous = sampleReport();
     const old = "The original operator announced departures would restart in the afternoon.";
@@ -501,7 +524,7 @@ describe("source-grounded news writing", () => {
     assert.equal(withheld.requests.length, 2);
   });
 
-  it("recovers a missing section or a review that dropped the second article, within three calls", async () => {
+  it("recovers a missing section or a review that dropped the second article, within three writing and editing calls", async () => {
     const missing = sequence({ ...submission(), happened: [] }, submission(), approval);
     assert.ok(await missing.write(material, null, fresh));
     assert.equal(missing.requests.length, 3);

@@ -141,6 +141,18 @@ describe("using the free router throughout the day", () => {
     assert.equal(quota.wait("update", 30, 0, 0), 0);
   });
 
+  it("leaves room for the last evidence check and one possible retry per active story", async () => {
+    const minute = new FreeQuota(async () => snapshot(1000), () => at);
+    await minute.refresh();
+    for (let i = 0; i < 13; i++) minute.take();
+    assert.equal(minute.wait("front", 30, 0), 0);
+    assert.equal(minute.wait("front", 30, 1), MINUTE);
+    const end = new FreeQuota(async () => snapshot(2), () => DAY - 2 * MINUTE);
+    await end.refresh();
+    assert.equal(end.wait("front", 30, 0), 2 * MINUTE);
+    end.take();
+  });
+
   it("honors retry seconds, dates and reset times for readers and background work", () => {
     let time = at;
     const quota = new FreeQuota(async () => null, () => time);

@@ -183,6 +183,14 @@ describe("OpenRouter news summaries", () => {
     assert.ok(check("At least 3 people died in the accident, according to the port."));
   });
 
+  it("does not attach an announcement date to a different weekday in the fallback summary", () => {
+    const sources = [{ ...ferry, title: "Repairs finished at harbour", summary:
+      "On Sunday (Dec 27) the operator announced it had restored service on Saturday." }];
+    const run = (text: string) => synthesis({ points: [{ text, sources: [first] }] }, sources);
+    assert.throws(() => run("The harbour opened again on Saturday, Dec. 27, according to the operator."));
+    assert.ok(run("On Sunday, Dec. 27 the ferry operator announced that boats were running again."));
+  });
+
   it("does not pick a disputed day from a single citation for a standalone summary", () => {
     const sources = [{ ...ferry, summary: "Pat Gale will reach Halifax on Tuesday." },
       { ...school, summary: "Pat Gale is expected to arrive in Halifax on Wednesday." }];

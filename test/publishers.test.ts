@@ -12,6 +12,10 @@ const end = "The inspection team will return on Friday to examine the foundation
 const html = `<!doctype html><html><head><title>${title}</title><meta property="article:published_time" content="2026-01-13T10:05:00Z"></head>
  <body><header><p>${middle}</p></header><article><h1>${title}</h1><p>${start}</p>
  <p>Sunday 27 December 2026 - 07:00am</p><p>Published on December 26, 2026 at 10:20 PM EST</p>
+ <p>Published: 27 December 2026, 11:18 (UAE)1 min read</p>
+ <p>Published Sun, Dec 27, 2026 · 03:57 PM</p>
+ <p>Posted Sun 27 Dec 2026 at 12:41pmSun 27 Dec 2026 at 12:41pm, updated Sun 27 Dec 2026 at 3:41pmSun 27 Dec 2026 at 3:41pm</p>
+ <p><strong><a href="/news/other">STOCKS DROP ON REPORT OF A NEW MARKET SLOWDOWN</a></strong></p>
  <nav><p>Navigation and links to other stories are never evidence.</p></nav>
  <p>${middle}</p><p>${middle}</p><aside><p>More headlines from an unrelated syndicated news site.</p></aside>
  <div class="related"><p>Unrelated content with links to read more articles.</p></div>
@@ -30,6 +34,12 @@ describe("reading public publisher pages", () => {
     assert.deepEqual(extractReading(html, title), { paragraphs: [start, middle, end], published: Date.parse("2026-01-13T10:05:00Z") });
     assert.equal(extractReading(html, "Northern rail strike forces city schools to close"), null);
     assert.equal(extractReading(`<title>${title}</title><p>${start}</p>`, title), null);
+  });
+
+  it("preserves reporting that begins with the date of an event", () => {
+    const fact = "Sunday, Dec. 27, 2026 was the first day ferries ran again after the storm.";
+    const doc = html.replace("</article>", `<p>${fact}</p></article>`);
+    assert.ok(extractReading(doc, title)?.paragraphs.includes(fact));
   });
 
   it("reads pages laid out with a sidebar and still drops the sidebar and restricted elements", () => {

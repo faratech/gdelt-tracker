@@ -18,7 +18,20 @@ const challenge = /^(?:just a moment|access denied|enable javascript|security ch
 const filler = /^(?:advertisement|sponsored|copyright|all rights reserved|read (?:also|more|next)|also read|more on this|related (?:stories|articles)|join our|you may also like|download (?:the|our)|get (?:our|the) newsletter|reporting by|editing by|this (?:article|story) (?:originally appeared|was first published)|we (?:and our partners )?use cookies)\b/iu;
 // Standalone publication lines can appear inside the article container.
 // Their dates and times are metadata, not evidence about the event.
-const timestamp = /^(?:(?:last )?(?:updated|published|posted)(?: on)?[: ]+)?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,? )?(?:\d{1,2} [a-z]{3,9}|[a-z]{3,9} \d{1,2},?) (?:19|20)\d\d(?:[, |–—-]+(?:at )?\d{1,2}:\d\d(?::\d\d)?(?: ?[ap]\.?m\.?)?(?: [a-z]{2,5})?)?$/iu;
+const timestamp = /^(?:(?:last )?(?:updated|published|posted)(?: on)?[: ]+)?(?:(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\.?,? )?(?:\d{1,2} [a-z]{3,9}\.?|[a-z]{3,9}\.? \d{1,2}),? (?:19|20)\d\d(?:[, |·–—-]+(?:at )?\d{1,2}:\d\d(?::\d\d)?(?: ?[ap]\.?m\.?)?(?: (?:[a-z]{2,5}\b|\([a-z]{2,6}\)))?)?/iu;
+function publicationLine(line: string): boolean {
+  if (line.length > 500 || !/\b(?:19|20)\d\d\b/u.test(line)) return false;
+  // Some publishers inline both responsive copies of a timestamp,
+  // append an update stamp or run the reading time into the time zone.
+  let remaining = line;
+  for (let n = 0; n < 6; n++) {
+    const stamp = timestamp.exec(remaining);
+    if (!stamp) return false;
+    remaining = remaining.slice(stamp[0].length).replace(/^[, |·–—-]+/u, "");
+    if (!remaining || /^\d{1,3} min(?:ute)?s? read$/iu.test(remaining)) return true;
+  }
+  return false;
+}
 export const noText = (s: string): boolean => /(?:^|[,\s:])(?:noai|nosnippet|noarchive|noindex|none|max-snippet\s*:\s*0)(?:$|[,\s;])/iu.test(s);
 const attr = (e: HTML.Element, name: string): string => e.attrs.find((a) => a.name === name)?.value ?? "";
 const label = (e: HTML.Element) => [attr(e, "class"), attr(e, "id"), attr(e, "itemprop"), attr(e, "data-testid")].join(" ");
@@ -94,7 +107,9 @@ export function extractReading(html: string, headline: string): Reading | null {
         if (tag === "p" || (tag === "div" && priority >= 2 && node.childNodes.every((c) => !("tagName" in c) || /^(?:em|a|strong|b|i|span|br)$/u.test(c.tagName)))) {
           const line = clean(text(node));
           if (wall.test(line)) reject = true;
-          if (line.length >= 32 && line.length <= 8000 && !timestamp.test(line) && !filler.test(line) && !publisherFiller(line)) {
+          const linkedHeading = line.length < 270 && !/\p{Ll}/u.test(line) && (line.match(/\p{Lu}/gu)?.length ?? 0) >= 8 &&
+            node.childNodes.some((c) => "tagName" in c && (c.tagName === "a" || c.tagName === "strong" || c.tagName === "b"));
+          if (line.length >= 32 && line.length <= 8000 && !linkedHeading && !publicationLine(line) && !filler.test(line) && !publisherFiller(line)) {
             const group = groups.get(container) ?? { priority, parts: [] };
             group.parts.push(line);
             groups.set(container, group);

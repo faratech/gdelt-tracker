@@ -22,6 +22,11 @@ const clocks = /\b(?:(noon|midday|midnight)|(1[0-2]|0?[1-9]|one|two|three|four|f
 const weekdays = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\b/giu;
 const calendar = /\b(?:(3[01]|[12]\d|0?[1-9])(?:st|nd|rd|th)?[ \t]+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b(?:\.?[ \t]+(3[01]|[12]\d|0?[1-9])(?:st|nd|rd|th)?\b)?/giu;
 
+const priorWeekday = /\b(mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)(?:(?<!day)\.)?,?[ \t]*[(]?[ \t]*$/iu;
+const followingWeekday = /^[ \t]*\((mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\.?\)/iu;
+const days = "sunday monday tuesday wednesday thursday friday saturday".split(" ");
+const months = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+
 // "Eleven years later" may refer to a different starting point from
 // the only year the article mentions. An explicit anchor requires the
 // same duration, direction and anchor in a single cited passage.
@@ -31,8 +36,26 @@ function times(text: string, values: string[]): string {
     values.push(`interval:${figures(count!)[0]}:${unit!.toLowerCase()}:${direction!.toLowerCase()}:${year}`);
   }
   for (const [, day] of text.matchAll(weekdays)) values.push("weekday:" + day!.toLowerCase());
-  for (const [, before, month, after] of text.matchAll(calendar)) {
-    if (before || after) values.push("date:" + month!.slice(0, 3).toLowerCase() + ":" + Number(before ?? after));
+  for (const match of text.matchAll(calendar)) {
+    const [, before, month, after] = match;
+    if (!before && !after) continue;
+    const m = month!.slice(0, 3).toLowerCase(), d = Number(before ?? after);
+    const date = `date:${m}:${d}`;
+    values.push(date);
+    // A fix on Saturday and a statement on Sunday, December 27 cannot
+    // support "Saturday, December 27". Require a single matching phrase.
+    const prefix = text.slice(Math.max(0, match.index - 23), match.index);
+    const tail = text.slice(match.index + match[0].length, match.index + match[0].length + 28);
+    const year = /^,?[ \t]+((?:18|19|20)\d{2})\b/u.exec(tail);
+    const short = (priorWeekday.exec(prefix)?.[1] ?? followingWeekday.exec(tail.slice(year?.[0].length ?? 0))?.[1])?.slice(0, 3).toLowerCase();
+    const day = short && days.find((name) => name.startsWith(short));
+    if (day) {
+      if (!values.includes("weekday:" + day)) values.push("weekday:" + day);
+      values.push(`${date}:${day}`);
+    }
+    if (year) values.push(`${date}:${year[1]}`);
+    const moment = new Date(Date.UTC(year ? Number(year[1]) : 2000, months.indexOf(m), d));
+    if (moment.getUTCDate() !== d || (year && day && days[moment.getUTCDay()] !== day)) values.push("invalid-calendar-date");
   }
   return text.replace(clocks, (_, name?: string, hour?: string, minute?: string, period?: string, h24?: string, m24?: string) => {
     const hours = name ? (name.toLowerCase() === "midnight" ? 0 : 12) : h24 ? Number(h24)

@@ -69,7 +69,7 @@ const format = {
 };
 
 export class ReviewError extends NewsError {
-  readonly reason: "withheld" | "draft_format" | "review_format";
+  readonly reason: "withheld" | "draft_format" | "review_format" | "decision_format" | "decision_control" | "insufficient_evidence";
   constructor(reason: ReviewError["reason"]) {
     super("upstream_failed", "The full article could not be verified against its sources.");
     this.reason = reason;

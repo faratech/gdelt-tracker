@@ -2,6 +2,8 @@ import { DAY, MINUTE } from "../shared/time.ts";
 import { NewsError } from "./gdelt.ts";
 
 const RPM = 20;
+const STANDARD = 3; // writer, copy editor and independent evidence decision
+export const ARTICLE_CALL_LIMIT = STANDARD + 1; // a single repair or unusable-response retry
 const utcDay = (t: number) => Math.floor(t / DAY) * DAY;
 export type Priority = "front" | "update" | "lead" | "section";
 
@@ -102,20 +104,21 @@ export class FreeQuota {
     // After a cooldown, rebuild background throughput gradually. Readers
     // and in-flight checks can still use all the remaining slots.
     const rpm = this.pausedUntil ? Math.min(RPM, 10 + Math.floor((now - this.pausedUntil) / MINUTE)) : RPM;
-    const minute = this.nextMinute(now, (running + 1) * 3, rpm);
+    const minute = this.nextMinute(now, (running + 1) * ARTICLE_CALL_LIMIT, rpm);
     if (minute > 0) return minute;
     // Until a key snapshot is available, use the published lower tier.
     const { limit, remaining } = this.counter ?? {
       limit: 50, remaining: Math.max(0, 50 - this.calls.filter((t) => t >= this.date).length),
     };
     const left = this.date + DAY - now;
-    if (remaining < 2 + running * 3) return this.counter ? left : Math.min(left, MINUTE);
-    // A full first pass may take three calls. Allow a second draft and
-    // review for each missing story before slowing to the daily pace.
-    const reserve = priority === "front" ? 5 * front : priority === "section" ? 0 : Math.max(0, 5 * front - 2 * missing);
+    if (remaining < STANDARD + running * ARTICLE_CALL_LIMIT) return this.counter ? left : Math.min(left, MINUTE);
+    // Make room for one first edition with a possible repair, plus one
+    // comparison per story when the reporting changes.
+    const page = (ARTICLE_CALL_LIMIT + 1) * front;
+    const reserve = priority === "front" ? page : priority === "section" ? 0 : Math.max(0, page - STANDARD * missing);
     const burst = Math.min(reserve, Math.floor(limit / 2));
     const paced = limit - burst;
-    const available = remaining - running * 3 - 2;
+    const available = remaining - running * ARTICLE_CALL_LIMIT - STANDARD;
     // Smooth the cost of updates over the UTC day. For first editions keep
     // room for a whole lineup change even later in the day. Never advance
     // the pace by more than a quarter of the prorated daily allowance here.
@@ -131,18 +134,18 @@ export class FreeQuota {
       const window = 30 * MINUTE;
       const budget = Math.floor(Math.min(remaining / 12, remaining * window / left));
       const recent = this.calls.filter((at) => at > now - window).length;
-      if (recent + 3 * (running + 1) <= budget) return 0;
+      if (recent + ARTICLE_CALL_LIMIT * (running + 1) <= budget) return 0;
     }
     const delay = Math.max(1, Math.min(catchUp ? MINUTE : 5 * MINUTE, Math.ceil(left - DAY * (available + 1) / paced) + 1));
     if (running || priority === "section" || (priority !== "front" && missing)) return delay;
     // If another app spent much of the day’s quota, a fixed UTC target
     // could otherwise starve the front page for hours. Space the remaining
     // stories using the actual calls spent. An unchanged story costs
-    // one comparison, a published story normally two calls, a repair
-    // three. Never carry forward debt for more than one full job.
+    // one comparison, a published story normally three calls, a repair
+    // four. Never carry forward debt for more than one full job.
     const interval = left / remaining;
     let due = 0;
-    for (const at of this.calls.slice(-3)) due = Math.max(due, at) + interval;
+    for (const at of this.calls.slice(-ARTICLE_CALL_LIMIT)) due = Math.max(due, at) + interval;
     return Math.min(delay, Math.max(0, Math.ceil(due - now)));
   }
 

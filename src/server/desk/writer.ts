@@ -3,9 +3,11 @@ import { MINUTE } from "../../shared/time.ts";
 import { Cache } from "../cache.ts";
 import { fullCount, paragraphsOf, sections, type NewsReport, type ReportBody, type ReportParagraph } from "../../shared/reports.ts";
 import { NewsError } from "../gdelt.ts";
+import { ARTICLE_CALL_LIMIT } from "../freeQuota.ts";
 import { freeOptions } from "../openrouter.ts";
 import { overstatesPlan, unsupportedAttribution } from "./attribution.ts";
 import { brokenPassage, copyNotes } from "./copy.ts";
+import { decide } from "./decision.ts";
 import { reportedRegion, supportedLocation } from "./location.ts";
 import { figures, moneyClaims, quantities, unsupportedMoney } from "./quantities.ts";
 import { disputedDays, disputedTiming } from "./timing.ts";
@@ -50,6 +52,7 @@ const instructions = [
   "Use a concrete lead. Put the strongest verified development in the first sentence, with the place and time when known. Show how the situation unfolded and what a reader can do or expect. Keep projections explicitly attributed. Give the best evidence on each side of a disputed account without inventing a counterclaim. For announcements, distinguish a plan, a decision and an action already carried out.",
   "Draw distinctive details from different outlets. When two or more full articles are supplied cite at least two. Aim to use three or more for wider stories when each adds evidence. Treat syndicated copies as one account. Supplement a lone full article with an excerpt only if it adds a supported fact. Attribute claims to the named person, agency or publication. Avoid vague phrases like according to reports. Use neutral language, give relevant responses, preserve uncertainty and explain conflicting accounts.",
   "Reconstruct the story from facts. Avoid even six consecutive words from a publisher. Change sentence structure, subject and order. Do not repeat facts across the body or paste the summary into the first paragraph. Write complete sentences. Never add filler to meet a target.",
+  "A byline, dateline, publication date or update time is not evidence of when the event occurred. Never attach a calendar date to a weekday unless both refer to the same action in the same passage. Distinguish the event, discovery, response and public announcement.",
   "Avoid relative time words like today and tomorrow. Do not turn completed events into future plans. Distinguish recurring rates from total amounts or caps. Keep quantities and units as written and only where supported by that paragraph’s sources. Never infer missing facts from truncated material. Do not mistake publication dates for event dates.",
 ].join("\n");
 
@@ -172,13 +175,13 @@ export function parseDraft(raw: string, evidence: Evidence[], previous: NewsRepo
   const parsed = JSON.parse(raw) as Record<string, unknown>;
   if (!parsed || typeof parsed.headline !== "string") throw invalid();
   if (previous && parsed.headline.trim().toUpperCase() === "UNCHANGED") return null;
-  const originals = evidence.map(({ source, text }) => `${source.title} ${text}`);
+  const originals = evidence.map(({ source, text }) => `${source.title}\n${text}`);
   const disputes = disputedTiming(evidence.map((e) => e.source.title + "\n" + e.text));
   const copies = new Set(originals.flatMap((s) => phrases(s, 12)));
   const repairs = new Map<string, Repair>();
   // A publishing timestamp may help put reports in order. Its month,
   // day and year cannot substantiate a number in the story.
-  const numbers = originals.map((text) => new Set(quantities(text)));
+  const numbers = originals.map((text) => new Set(quantities(text).filter((key) => key !== "invalid-calendar-date")));
   // Headlines can be less precise than the reporting. Use the article
   // text itself for financial claims, including in the display copy.
   const money = evidence.map((e) => moneyClaims(e.text));
@@ -428,10 +431,12 @@ export function reporter(send: Complete): WriteReport {
   const interrupted = new Cache<string>(64);
   return async (material, previous, fresh, coverageTitles) => {
     const completed = new Map<string, string>();
+    let calls = 0;
     const complete: Complete = async (body, signal) => {
       const key = createHash("sha256").update(JSON.stringify(body)).digest("hex");
       const saved = interrupted.get(key, 12 * MINUTE);
       interrupted.delete(key);
+      if (!saved) calls++;
       const response = saved ?? await send(body, signal);
       completed.set(key, response);
       return response;
@@ -482,18 +487,32 @@ export function reporter(send: Complete): WriteReport {
         checked = await review(complete, check, raw, previous, flagged, guidance);
       }
       if (!checked) return null;
+      let finished: Draft | null;
       try {
-        return parse(checked);
+        finished = parse(checked);
       } catch (error) {
         if (retried || !(error instanceof EditorialError)) throw error;
         if (error.reason === "overlap" || error.reason === "figures" || error.reason === "attribution") {
-          return parse(await rewrite(complete, checked, error, context));
+          finished = parse(await rewrite(complete, checked, error, context));
+        } else {
+          // Correct an invalid edit, never overturn a decision to withhold.
+          const corrected = error.reason === "repetition"
+            ? await review(complete, check, checked, previous, new Map(), String(error.cause))
+            : await review(complete, check, raw, previous, flagged, String(error.cause));
+          finished = corrected ? parse(corrected) : null;
         }
-        // Correct an invalid edit, never overturn a decision to withhold.
-        const corrected = error.reason === "repetition"
-          ? await review(complete, check, checked, previous, new Map(), String(error.cause))
-          : await review(complete, check, raw, previous, flagged, String(error.cause));
-        return corrected ? parse(corrected) : null;
+      }
+      // All routes, including the final line repair, pass through a
+      // separate evidence decision. No generative edit can follow it.
+      if (!finished) return null;
+      try {
+        return await decide(complete, finished, material);
+      } catch (error) {
+        // A malformed or failed calibration is not a usable decision.
+        // Reuse a spare repair slot once. Never resubmit a real hold.
+        if (calls >= ARTICLE_CALL_LIMIT || !(error instanceof ReviewError) ||
+            (error.reason !== "decision_format" && error.reason !== "decision_control")) throw error;
+        return await decide(complete, finished, material);
       }
     } catch (error) {
       if (error instanceof ReviewError) throw new Unpublished(error.reason);

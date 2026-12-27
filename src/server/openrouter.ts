@@ -159,9 +159,10 @@ export function synthesis(brief: Briefing, reports: Article[]): Briefing {
   for (const point of brief.points) {
     const { text, sources } = point;
     const selected = reports.filter((a) => sources.includes(idOf(a.url)));
-    const cited = selected.map((a) => `${a.title} ${a.summary}`);
+    const cited = selected.map((a) => `${a.title}\n${a.summary}`);
     const evidence = cited.join(" ");
     const numbers = new Set(cited.flatMap(quantities));
+    numbers.delete("invalid-calendar-date");
     const unsupported = quantities(text).some((value) => !numbers.has(value)) ||
       unsupportedMoney(text, selected.flatMap((a) => moneyClaims(a.summary))).length > 0;
     if (unsupported || brokenPassage(text) || disputedDays(text, disputes).length || unsupportedAttribution(text, cited).length || text.length < 20 || text.length > 320 || text.split(/\s+/u).length > 45 ||
