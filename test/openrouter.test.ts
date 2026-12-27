@@ -100,12 +100,23 @@ describe("OpenRouter news summaries", () => {
       [{ text: sentence, sources: [first] }]);
   });
 
+  it("rejects lightly edited copies even when spelling and connecting words differ", () => {
+    const summary = "Workers reopened the north harbour after removing debris from the ferry lane and checking the safety of all passengers.";
+    const text = "Workers reopened the north harbor after removing debris from the ferry lane and verifying the safety of all passengers.";
+    assert.throws(() => synthesis({ points: [{ text, sources: [first] }] }, [{ ...ferry, summary }]), /distinct/);
+  });
+
   it("retries an echo once and never substitutes a headline for failed generation", async (t) => {
     let calls = 0;
-    t.mock.method(globalThis, "fetch", async () => ++calls === 2 ? reply(sentence) : reply(ferry.title));
+    const formats: string[] = [];
+    t.mock.method(globalThis, "fetch", async (_: URL, options: RequestInit) => {
+      formats.push(JSON.parse(String(options.body)).response_format.type);
+      return ++calls === 2 ? reply(sentence) : reply(ferry.title);
+    });
     const service = configuredBriefing(config)!;
     assert.equal((await service.summarize([first], [ferry])).points[0]?.text, sentence);
     assert.equal(calls, 2);
+    assert.deepEqual(formats, ["json_object", "json_schema"]);
     await assert.rejects(service.summarize([first, second], [ferry, school]), /distinct/);
     assert.equal(calls, 4);
   });

@@ -119,7 +119,7 @@ function openBriefing(state: State, focus: Standing): void {
           : `AI compared ${plural(sources.length, "report")} and selected representative headlines. Check the sources for context.`;
       }
       if (router) {
-        note.textContent = `AI summary via OpenRouter from ${basis(reviewed)}. Check the linked reports for accuracy.`;
+        note.textContent = `OpenRouter summarized ${basis(reviewed)} from ${plural(reviewed.length, "report")}. Check the sources for accuracy.`;
         if (reviewed.length !== sources.length) showReports(reviewed);
       }
       const rows = points.map((point) => h("li", null, h("p", { dir: "auto" }, point.text), citations(point, true)));
@@ -182,6 +182,13 @@ export async function readDigest(state: State, listed: Standing[]): Promise<void
   dialog.scrollTop = 0;
   let count = 0;
   let completed = 0;
+  const updateStatus = () => {
+    if (controller.signal.aborted) return;
+    status.textContent = count
+      ? `${plural(completed, "story", "stories")} · AI reviewed ${plural(count, "report")}. ` +
+        (state.aiRouter ? "Generated with OpenRouter. Check the linked sources." : "Each passage uses the publisher’s own words.")
+      : "Summaries are unavailable. Open a headline for full coverage.";
+  };
   const read = async (entry: typeof stories[number]) => {
     if (controller.signal.aborted) return;
     try {
@@ -190,8 +197,18 @@ export async function readDigest(state: State, listed: Standing[]): Promise<void
       entry.output.replaceChildren(...(point.text === entry.title ? [] : [h("p", { dir: "auto" }, point.text)]), citations(point));
       count += reviewed.length;
       completed++;
-    } catch {
-      entry.output.replaceChildren(h("p", { className: "caption" }, "Summary unavailable. ", sourceLink(entry.lead, `Read at ${entry.lead.domain}`)));
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const limited = error instanceof HeadlineOnly;
+      const retry = h("button", { type: "button", className: "plain" }, "Retry summary");
+      retry.onclick = async () => {
+        retry.disabled = true;
+        retry.textContent = "Summarizing…";
+        await read(entry);
+        updateStatus();
+      };
+      entry.output.replaceChildren(h("p", { className: "caption" }, limited ? "Headline only. " : "Summary unavailable. ",
+        sourceLink(entry.lead, `Read at ${entry.lead.domain}`)), !limited && state.aiRouter ? retry : "");
     }
   };
   const queue = stories.values();
@@ -202,8 +219,5 @@ export async function readDigest(state: State, listed: Standing[]): Promise<void
     }
   };
   await Promise.all(state.aiRouter ? [next(), next()] : [next()]);
-  if (!controller.signal.aborted) status.textContent = count
-    ? `${plural(completed, "story", "stories")} · AI reviewed ${plural(count, "report")}. ` +
-      (state.aiRouter ? "Generated with OpenRouter. Check the linked sources." : "Each passage uses the publisher’s own words.")
-    : "Summaries are unavailable. Open a headline for full coverage.";
+  updateStatus();
 }

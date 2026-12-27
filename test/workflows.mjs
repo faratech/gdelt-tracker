@@ -432,6 +432,7 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       const b = article(2, { title: "Court sets a new hearing date", summary: "The next hearing will take place on Thursday." });
       const result = "Ferry passengers will have to wait until Friday for crossings to resume.";
       let calls = 0;
+      const requested = [];
       await page.route("**/api/status", (route) => route.fulfill({ json: { summaries: true, openRouterSummaries: true, mode: "sample", retentionDays: 7 } }));
       await page.route("**/api/top", (route) => route.fulfill({ json: { stories: [[a], [b]], hours: 12, sample: true, fetchedAt: Date.now() } }));
       await page.route("**/api/summary?*", (route) => {
@@ -441,6 +442,8 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
         assert.equal(request.headers().authorization, undefined);
         assert.equal(request.postData(), null);
         const sources = new URL(request.url()).searchParams.getAll("source");
+        requested.push(sources);
+        if (calls === 3) return route.fulfill({ status: 503, json: { error: { code: "upstream_busy", message: "Try again." } } });
         return route.fulfill({ json: { reviewed: sources, points: [{ text: result, sources }] } });
       });
       await open(page, "/");
@@ -457,9 +460,12 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       assert.match(await page.locator("#briefing-content .brief-note").textContent(), /OpenRouter/);
       await press(page, "Escape");
       await page.click("#digest");
+      await page.locator("#digest-list .citations a").first().waitFor();
+      await page.getByRole("button", { name: "Retry summary" }).click();
       await page.locator("#digest-list .citations a").nth(1).waitFor();
       assert.match(await page.locator("#digest-status").textContent(), /2 reports.*OpenRouter/);
-      assert.equal(calls, 3);
+      assert.equal(calls, 4);
+      assert.deepEqual(requested[3], requested[2]);
     }],
 
     ["local AI is reader initiated and rejects words missing from the displayed report", {}, async (page) => {
