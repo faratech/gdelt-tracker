@@ -69,6 +69,7 @@ const state: State = {
   translating: false,
   groupLanguages: storage.get("group-languages") === "1",
   aiAvailable: false,
+  aiRouter: false,
   aiLocal: false,
   english: prefersEnglish(),
   summaries: new Map(),
@@ -397,10 +398,11 @@ setUpRange(state, (window) => {
 const builder = setUpSearch(state, search, () => {
   loader.regroup();
   view.render();
-}, (available, local) => {
-  if (state.aiAvailable === available && state.aiLocal === local) return;
+}, (available, local, router) => {
+  if (state.aiAvailable === available && state.aiLocal === local && state.aiRouter === router) return;
   state.aiAvailable = available;
   state.aiLocal = local;
+  state.aiRouter = router;
   view.render();
 });
 const watchlist = setUpWatchlist(saved, search, () => builder.open(true));

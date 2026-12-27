@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { gzip } from "node:zlib";
 import { coverage } from "../shared/coverage.ts";
 import { Metrics } from "./metrics.ts";
-import { configuredBriefing } from "./briefing.ts";
+import { configuredBriefing, summaryEdition } from "./briefing.ts";
 import { newsDirectory } from "./storage.ts";
 import { toMatch } from "./match.ts";
 import { archiveOnly, bounds, searchFilters, utcDay } from "../shared/search.ts";
@@ -78,7 +78,7 @@ const archiveReady = Promise.race([archive?.loaded, new Promise((r) => setTimeou
 const quickLimiter = new RateLimiter(120, MINUTE);
 const countLimiter = new RateLimiter(20, MINUTE);
 const briefings = configuredBriefing(env);
-const summaryLimiter = new RateLimiter(briefings?.local ? 20 : 5, MINUTE);
+const summaryLimiter = new RateLimiter(briefings?.local ? 20 : briefings?.router ? 10 : 5, MINUTE);
 const MAX_COUNTS = 20;
 const MAX_SUMMARIES = 24;
 const MAX_IN_SITEMAP = 10_000;
@@ -128,15 +128,22 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     limit(quickLimiter, req);
     const params = url.searchParams;
     const story = params.get("story");
+    const ids = params.getAll("source");
     let articles: Article[];
     if (story) {
-      articles = (await pageOf(story))?.articles ?? [];
+      await archiveReady;
+      const current = shown(await top?.reportsFor(story) ?? [], site, removals);
+      articles = await summaryEdition(ids, current, async () => (await pageOf(story))?.articles ?? []);
     } else {
       const query = parseQuery(params);
       const news = archiveOnly(query) ? await localNews(query) : await combine(query, gdelt.last(query));
       articles = news?.articles ?? [];
     }
-    return sendJson(req, res, 200, await briefings.summarize(params.getAll("source"), articles, () => limit(summaryLimiter, req)));
+    const brief = await briefings.summarize(ids, articles, () => {
+      const wait = summaryLimiter.hit(clientAddress(req));
+      if (wait > 0) throw new NewsError("rate_limited", "Please wait a moment before requesting another summary.", wait);
+    });
+    return sendJson(req, res, 200, brief);
   }
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.writeHead(405, { Allow: "GET, HEAD" }).end();
@@ -178,6 +185,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         translations: !!translator,
         summaries: !!briefings,
         localSummaries: briefings?.local ?? false,
+        openRouterSummaries: briefings?.router ?? false,
         ...metrics.snapshot(),
       };
       return sendJson(req, res, 200, status);

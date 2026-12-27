@@ -29,8 +29,8 @@ GDELT_FIXTURE=1 TRANSLATE=0 PHOTOS=0 HOST=127.0.0.1 npm start
 ## Use it
 
 - **The home page** ranks stories by how widely they are covered, or by what is rising or newest. **Top stories** need at least 5 outlets in 3 countries, and the sections (World, Politics, Business, Technology, Science, Health, Sport and Culture) at least 3 outlets. Both use English headlines only. Different headlines and publisher countries carry the most weight. Extra outlets repeating an identical headline add progressively less. Common listings and investor solicitations are excluded from the front page and remain searchable. A story's section comes from the outlets' own web addresses and the words in headlines, so a few land in the wrong one.
-- **AI briefing** selects one passage per story for up to five stories in the current order, with a link to each publisher. Choose a headline to compare coverage. This feature uses the local model and follows the filters you set.
-- **AI summary** selects up to three passages for one story. The local model ranks headlines and available excerpts. Open the source list to check the original wording.
+- **AI briefing** covers up to five stories in the current order. It follows your filters and links to the original reports. Choose a headline to compare coverage.
+- **AI summary** on the live site writes a short English brief using up to eight reports. Check the links under each point or expand the source list to compare the original wording.
 - **Open a story** to read its best summary, **What outlets say** (each different summary, with copies of the same text folded together), and all its reports. Links open the full article on the outlet's site. Summaries are the outlets' own, so some are missing or cut short.
 - **Stories** group similar headlines. In search results, turn on **In English** and **Group translations** to compare translated headlines with English ones. Reports without translations retain their original text. Headline matching can split or combine stories incorrectly. Identical headlines from different publishers count as separate reports. Search ranking rewards both the number of outlets and the number of distinct headlines.
 - **Search** the last hour to 7 days. All words have to match, in any order, and are marked in the results. Use quotes for an exact phrase, brackets for either of two words, and `-` to leave a word out, as in `"interest rates" (cut OR rise) -crypto`.
@@ -77,8 +77,9 @@ All settings are environment variables, and all are optional.
 | `TRANSLATE_DIR` | a temporary folder | Where to keep downloaded translation models |
 | `SUMMARY_URL` | unset | Full URL of an administrator-selected model service. Use HTTPS or loopback HTTP. |
 | `SUMMARY_MODEL` | unset | Model identifier. Set this together with `SUMMARY_URL` to offer AI summaries. |
-| `SUMMARY_MODE` | `chat` | Set `extractive` for the [local sentence transformer](deploy/summary/README.md). |
-| `SUMMARY_API_KEY` | unset | Optional server-side bearer token for the summary service. |
+| `SUMMARY_MODE` | `chat` | Use `openrouter` for free generation or `extractive` for the [local sentence transformer](deploy/summary/README.md). |
+| `SUMMARY_API_KEY` | unset | Optional server-side bearer token for chat or extractive mode. |
+| `OPENROUTER_API_KEY` | unset | Server-only credential for `openrouter` mode. A systemd credential named `openrouter-api-key` also works. |
 | `PUBLIC_SITE` | off | Set to `1` for a copy open to the public: no photos, and at most 150 characters of each summary |
 | `PHOTOS` | on, or off with `PUBLIC_SITE` | `0` or `1` to choose whether outlets' photos are shown |
 | `SITE_NAME` | `GDELT tracker` | What the site calls itself, on its pages, in feeds and in pictures for shared links. At most 40 characters |
@@ -175,9 +176,24 @@ Headlines and summaries are translated by the server itself, using the open mode
 
 AI is off on an unconfigured installation. With a provider enabled, **AI summary** is available beside each story and in the open story. Inference starts only after a reader requests it. Up to eight different publishers contribute headlines and available excerpts. The server applies public-site shortening and source removals before selection. Saved stories stay private.
 
+### OpenRouter free summaries
+
+The live edition uses `SUMMARY_MODE=openrouter`. Store the key in a server-side secret manager as `OPENROUTER_API_KEY` or use a systemd credential. Leave `SUMMARY_URL` and `SUMMARY_MODEL` unset. For the [systemd installer](deploy/install.sh), set the mode in `/etc/gdelt-tracker.env`. Place only the key in `/etc/gdelt-tracker.openrouter-key`, owned by root with permissions `0600`. Add this drop-in to `gdelt-tracker.service` and restart the service after reloading systemd.
+
+```ini
+[Service]
+LoadCredential=openrouter-api-key:/etc/gdelt-tracker.openrouter-key
+```
+
+Keep secrets out of the source tree, build, client code and logs. The browser sends report IDs to the tracker. Only the server calls the [free router](https://openrouter.ai/docs/guides/routing/routers/free-models-router), with publisher names, headlines and available excerpts. The router can choose different free models. The server [prioritizes low latency](https://openrouter.ai/docs/guides/routing/provider-selection) and caps input, output and request prices at zero. Model availability and response times vary.
+
+Summaries use fresh wording with links to the supporting reports. The server drops copied passages, checks citation numbers and screens numerical claims against the cited reports. It can retry once within an 18-second deadline. If there is only a headline, readers are directed to the original report. AI can still make mistakes.
+
+Identical requests share an answer for up to 12 hours while the selected reports and supplied text stay the same. Each client may request ten new summaries per minute. The server allows up to 18 OpenRouter attempts per minute including retries. Free provider quotas also apply. The five-story briefing uses the same cache as individual summaries.
+
 ### Local AI summaries
 
-For a free public edition, the [local service](deploy/summary/README.md) uses a multilingual sentence transformer to compare passages. Clicking **AI summary** returns up to three representative excerpts or headlines in their original language, each linked to the article. The model ranks the text. Publishers supply the wording. The tracker checks that each passage appears in the displayed sources. Set `SUMMARY_MODE=extractive` with a loopback URL. The **AI briefing** button sends up to five of these requests in sequence. Closing the briefing stops further requests. Short bursts of up to ten additional local requests can wait for up to three seconds while both model slots are busy. This mode allows 20 new summaries per client per minute, times out after eight seconds and reuses identical results for up to 12 hours.
+The [local service](deploy/summary/README.md) uses a multilingual sentence transformer to compare passages. Clicking **AI summary** returns up to three representative excerpts or headlines in their original language, each linked to the article. The model ranks the text. Publishers supply the wording. The tracker checks that each passage appears in the displayed sources. Set `SUMMARY_MODE=extractive` with a loopback URL. The **AI briefing** button sends up to five of these requests in sequence. Closing the briefing stops further requests. Short bursts of up to ten additional local requests can wait for up to three seconds while both model slots are busy. This mode allows 20 new summaries per client per minute, times out after eight seconds and reuses identical results for up to 12 hours.
 
 ### Chat completion providers
 
@@ -191,7 +207,7 @@ The reader can review the selected sources before choosing **Generate summary**.
 
 The tracker accepts one to three points, each with valid source numbers. It renders plain text and links citations to the original articles. Citation checks cannot establish the truth of a claim. Always verify summaries against the source material.
 
-The model may charge per request and may retain submitted text. Choose the provider and access controls accordingly. Chat providers have a limit of five new summaries per client per minute, a 25-second timeout and a ten-minute cache. Both modes coalesce duplicate requests, allow two simultaneous model requests and store up to 256 answers in memory. The API key stays on the server.
+The model may charge per request and may retain submitted text. Choose the provider and access controls accordingly. Chat providers have a limit of five new summaries per client per minute, a 25-second timeout and a ten-minute cache. All modes coalesce duplicate requests, allow two simultaneous model requests and store up to 256 answers in memory. The API key stays on the server.
 
 ## API
 
@@ -227,7 +243,7 @@ GET /api/coverage?section=world
 
 `GET /api/status` reports archive mode, retention, latest successful file, progress, enabled services, uptime, total requests, server errors and p95 latency in milliseconds for the last 512 completed responses. It omits client addresses and searches. `GET /healthz` remains a lightweight liveness check.
 
-`POST /api/summary` is available only when a provider is configured. Send the header `X-GDELT-Request: summary`, a `story` ID or the search parameters of an existing result, and one to eight repeated `source` parameters using the report IDs from [`idOf`](src/shared/links.ts). There is no request body. Source IDs are verified against currently available server records. The response contains `points` with `text` and an array of cited report IDs in `sources`. Extractive results also include `kind` set to `headline` or `excerpt`.
+`POST /api/summary` is available only when a provider is configured. Send the header `X-GDELT-Request: summary`, a `story` ID or the search parameters of an existing result, and one to eight repeated `source` parameters using the report IDs from [`idOf`](src/shared/links.ts). There is no request body. Source IDs are verified against currently available server records. The response contains `points` with `text` and an array of cited report IDs in `sources`. OpenRouter responses include `reviewed` with the IDs used in the prompt, which can be a subset after a feed refresh. Extractive results include `kind` set to `headline` or `excerpt`.
 
 Error statuses include `400` for bad requests, `404` for unavailable resources, `429` for rate limits, `502` for an upstream failure and `503` for temporary unavailability.
 

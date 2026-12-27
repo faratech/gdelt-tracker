@@ -57,6 +57,8 @@ export interface StoryResponse {
 
 /** Citations are IDs of reports already displayed by this browser. */
 export interface Briefing {
+  /** Server-verified report IDs that went into a generated synthesis. */
+  reviewed?: string[];
   points: { text: string; sources: string[]; kind?: "headline" | "excerpt" }[];
 }
 
@@ -114,6 +116,7 @@ export interface ServiceStatus {
   summaries: boolean;
   /** The summary service runs on this host and supports direct requests. */
   localSummaries?: boolean;
+  openRouterSummaries?: boolean;
   uptimeSeconds: number;
   requests: number;
   errors: number;

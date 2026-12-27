@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { configuredBriefing, summaryEdition } from "../src/server/briefing.ts";
+import { material, synthesis } from "../src/server/openrouter.ts";
+import { briefingSources } from "../src/shared/briefing.ts";
+import { idOf } from "../src/shared/links.ts";
+import type { Article } from "../src/shared/types.ts";
+
+const config = { SUMMARY_MODE: "openrouter", OPENROUTER_API_KEY: "test-credential" };
+const ferry: Article = {
+  title: "Flooding shuts harbour and forces ferry cancellations",
+  summary: "Ferry services are suspended until Friday. Officials say a damaged gate may have…",
+  domain: "press.test", url: "https://press.test/article?query=private",
+  seenAt: null, image: null, language: "English", country: "", relevance: 1,
+};
+const school = { ...ferry, title: "School buses rerouted", url: "https://news.test/local", domain: "news.test",
+  summary: "The school district has rerouted 12 buses." };
+const first = idOf(ferry.url);
+const second = idOf(school.url);
+const sentence = "Flooding has halted ferry crossings at the harbour until Friday.";
+const reply = (text: string, sources = [1]) => Response.json({ choices: [
+  { finish_reason: "stop", message: { content: JSON.stringify({ points: [{ text, sources }] }) } },
+] });
+
+describe("OpenRouter news summaries", () => {
+  it("can add a useful excerpt from a publisher with the same wire headline", () => {
+    const lead = { ...ferry, summary: "" };
+    const detail = { ...school, title: lead.title, summary: ferry.summary };
+    const copy = { ...detail, domain: "wire.test", url: "https://wire.test/ferry" };
+    assert.deepEqual(briefingSources(lead, [lead, detail, copy]), [lead, detail]);
+  });
+
+  it("requires an explicit free mode, a dedicated key and a fixed provider", () => {
+    assert.equal(configuredBriefing({ OPENROUTER_API_KEY: "unused" }), null);
+    assert.throws(() => configuredBriefing({ SUMMARY_MODE: "openrouter", SUMMARY_API_KEY: "other-key" }));
+    assert.throws(() => configuredBriefing({ ...config, SUMMARY_URL: "https://other.test" }));
+    assert.throws(() => configuredBriefing({ ...config, SUMMARY_MODEL: "paid" }));
+    const folder = mkdtempSync(join(tmpdir(), "gdelt-credential-"));
+    try {
+      writeFileSync(join(folder, "openrouter-api-key"), "test-credential\n", { mode: 0o600 });
+      const service = configuredBriefing({ SUMMARY_MODE: "openrouter", CREDENTIALS_DIRECTORY: folder })!;
+      assert.equal(service.router, true);
+      assert.equal(service.local, false);
+    } finally {
+      rmSync(folder, { recursive: true });
+    }
+  });
+
+  it("uses the reader’s live edition or the archived selection without mixing separate stories", async () => {
+    const old = { ...ferry, url: "https://press.test/earlier" };
+    const earlier = idOf(old.url);
+    const page = async () => [old, school];
+    assert.deepEqual(await summaryEdition([first], [ferry, school], () => assert.fail()), [ferry]);
+    assert.deepEqual(await summaryEdition([second, earlier], [ferry, school], page), [old, school]);
+    assert.deepEqual(await summaryEdition([first, earlier], [ferry], page), [ferry]);
+    assert.deepEqual(await summaryEdition(["removed"], [ferry], page), []);
+  });
+
+  it("sends only public material to the free route, coalesces clicks and rechecks source access on cache hits", async (t) => {
+    const calls: { endpoint: string; options: RequestInit }[] = [];
+    t.mock.method(globalThis, "fetch", async (url: URL, options: RequestInit) => {
+      calls.push({ endpoint: String(url), options });
+      return reply(sentence);
+    });
+    const service = configuredBriefing(config)!;
+    const request = () => service.summarize([first, "gone"], [ferry, school]);
+    const [a, b] = await Promise.all([request(), request()]);
+    assert.deepEqual(a, { points: [{ text: sentence, sources: [first] }], reviewed: [first] });
+    assert.deepEqual(b, a);
+    assert.deepEqual(await service.summarize([first], [ferry]), a);
+    await assert.rejects(service.summarize([first], []), /no longer available/);
+    await assert.rejects(service.summarize([first, first], [ferry]), /different reports/);
+    await assert.rejects(service.summarize([first], [{ ...ferry, summary: "" }]), /Only a headline/);
+    assert.equal(calls.length, 1);
+    const { endpoint, options } = calls[0]!;
+    assert.equal(endpoint, "https://openrouter.ai/api/v1/chat/completions");
+    assert.equal(options.redirect, "error");
+    assert.equal(new Headers(options.headers).get("Authorization"), "Bearer test-credential");
+    const raw = String(options.body);
+    assert.doesNotMatch(raw, /private|test-credential|news\.test|damaged gate/);
+    const body = JSON.parse(raw);
+    assert.equal(body.model, "openrouter/free");
+    assert.equal(body.provider.sort, "latency");
+    assert.deepEqual(body.provider.max_price, { prompt: 0, completion: 0, request: 0 });
+    assert.deepEqual(JSON.parse(body.messages[1].content), [
+      { number: 1, publisher: "press.test", headline: ferry.title, excerpt: "Ferry services are suspended until Friday." },
+    ]);
+  });
+
+  it("rejects copied headlines, clipped excerpts, invented links and figures absent from the cited report", () => {
+    const reports = material([ferry, school]);
+    for (const text of [
+      ferry.title + "!", "FERRY SERVICES ARE SUSPENDED until Friday.", "Harbour traffic is halted. https://other.test",
+      "Flooding has disrupted the journeys of 12 ferry passengers.",
+    ]) assert.throws(() => synthesis({ points: [{ text, sources: [first] }] }, reports));
+    assert.deepEqual(synthesis({ points: [sentence, sentence, school.summary].map((text) => ({ text, sources: [first] })) }, reports).points,
+      [{ text: sentence, sources: [first] }]);
+  });
+
+  it("retries an echo once and never substitutes a headline for failed generation", async (t) => {
+    let calls = 0;
+    t.mock.method(globalThis, "fetch", async () => ++calls === 2 ? reply(sentence) : reply(ferry.title));
+    const service = configuredBriefing(config)!;
+    assert.equal((await service.summarize([first], [ferry])).points[0]?.text, sentence);
+    assert.equal(calls, 2);
+    await assert.rejects(service.summarize([first, second], [ferry, school]), /distinct/);
+    assert.equal(calls, 4);
+  });
+
+  it("discards bad citations and keeps provider errors and credentials private", async (t) => {
+    let calls = 0;
+    t.mock.method(globalThis, "fetch", async () => ++calls === 1 ? reply(sentence, [2])
+      : new Response("provider detail with test-credential", { status: 429 }));
+    const service = configuredBriefing(config)!;
+    await assert.rejects(service.summarize([first], [ferry]), (error: Error) => {
+      assert.doesNotMatch(error.message, /provider detail|test-credential/);
+      return /temporarily unavailable/.test(error.message);
+    });
+    assert.equal(calls, 2);
+  });
+});

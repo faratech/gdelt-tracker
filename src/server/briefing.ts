@@ -4,17 +4,21 @@ import { BRIEFING_SOURCES, type Article, type Briefing } from "../shared/types.t
 import { Cache } from "./cache.ts";
 import { extract, passages } from "./extractive.ts";
 import { NewsError } from "./gdelt.ts";
+import { freeRequest, freeRouter, material, synthesis } from "./openrouter.ts";
+import { RateLimiter } from "./rateLimit.ts";
 
 interface Options {
   url: URL;
   model: string;
   token?: string;
   local: boolean;
+  router?: boolean;
 }
 
 export function configuredBriefing(env: NodeJS.ProcessEnv): Briefings | null {
   if (!env.SUMMARY_URL && !env.SUMMARY_MODEL && !env.SUMMARY_MODE) return null;
-  if (env.SUMMARY_MODE && !["chat", "extractive"].includes(env.SUMMARY_MODE)) throw new Error("SUMMARY_MODE must be chat or extractive.");
+  if (env.SUMMARY_MODE === "openrouter") return new Briefings(freeRouter(env));
+  if (env.SUMMARY_MODE && !["chat", "extractive"].includes(env.SUMMARY_MODE)) throw new Error("SUMMARY_MODE must be chat, openrouter or extractive.");
   const model = env.SUMMARY_MODEL?.trim();
   if (!env.SUMMARY_URL || !URL.canParse(env.SUMMARY_URL) || !model) throw new Error("Set both SUMMARY_URL and SUMMARY_MODEL to enable AI summaries.");
   const url = new URL(env.SUMMARY_URL);
@@ -75,6 +79,17 @@ async function answer(response: Response): Promise<{ scores?: unknown; choices?:
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
+/** Never combine unrelated stories if a report has moved between groups.
+ * Prefer the current edition when it contains the reader’s selection. */
+export async function summaryEdition(ids: string[], current: Article[], page: () => Promise<Article[]>): Promise<Article[]> {
+  const requested = new Set(ids);
+  const matches = (articles: Article[]) => articles.filter((a) => requested.has(idOf(a.url)));
+  const live = matches(current);
+  if (live.length === ids.length) return live;
+  const archived = matches(await page());
+  return archived.length > live.length ? archived : live;
+}
+
 const CONCURRENT = 2;
 const LOCAL_WAITING = 10;
 const busy = () => new NewsError("upstream_busy", "The summary service is busy. Try again shortly.", 10);
@@ -83,6 +98,7 @@ export class Briefings {
   private readonly options: Options;
   private readonly pending = new Map<string, Promise<Briefing>>();
   private readonly cache = new Cache<Briefing>(256);
+  private readonly freeCalls = new RateLimiter(18, MINUTE);
   private running = 0;
   private readonly waiting: (() => void)[] = [];
 
@@ -91,6 +107,7 @@ export class Briefings {
   }
 
   get local(): boolean { return this.options.local; }
+  get router(): boolean { return !!this.options.router; }
 
   /** Only server-owned, publication-safe news is allowed into the prompt. */
   async summarize(ids: string[], allowed: Article[], beforeGeneration?: () => void): Promise<Briefing> {
@@ -98,20 +115,22 @@ export class Briefings {
       throw new NewsError("bad_request", `Choose between 1 and ${BRIEFING_SOURCES} different reports.`);
     }
     const known = new Map(allowed.map((a) => [idOf(a.url), a]));
-    const sources = ids.map((id) => {
-      const article = known.get(id);
-      if (!article) throw new NewsError("not_found", "These reports are no longer available. Refresh and try again.");
-      return article;
-    });
+    // A live refresh can replace a report from the same outlet. OpenRouter
+    // returns the exact subset it reviewed, even for a tab left open earlier.
+    const selected = ids.flatMap((id) => known.get(id) ?? []);
+    if (!selected.length || (!this.router && selected.length !== ids.length)) {
+      throw new NewsError("not_found", "These reports are no longer available. Refresh and try again.");
+    }
+    const sources = this.router ? material(selected) : selected;
     const input = JSON.stringify(sources.map((a, i) => ({
       number: i + 1, publisher: a.domain.slice(0, 150), headline: a.title.slice(0, this.local ? 480 : 350), excerpt: a.summary.slice(0, 480),
     })));
-    const key = JSON.stringify([ids, input]);
-    const cached = this.cache.get(key, this.local ? 12 * HOUR : 10 * MINUTE);
+    const key = JSON.stringify([sources.map((a) => idOf(a.url)), input]);
+    const cached = this.cache.get(key, this.local || this.router ? 12 * HOUR : 10 * MINUTE);
     if (cached) return cached;
     const active = this.pending.get(key);
     if (active) return active;
-    if (this.pending.size >= CONCURRENT + (this.local ? LOCAL_WAITING : 0)) throw busy();
+    if (this.pending.size >= CONCURRENT + (this.local ? LOCAL_WAITING : this.router ? 4 : 0)) throw busy();
     beforeGeneration?.();
     const pending = this.schedule(input, sources);
     this.pending.set(key, pending);
@@ -124,10 +143,10 @@ export class Briefings {
     }
   }
 
-  /** Absorb a brief rush of readers on the local model without increasing
+  /** Absorb a brief rush of readers for direct summaries without increasing
    * simultaneous work. Identical requests share their place in line. */
   private async schedule(input: string, sources: Article[]): Promise<Briefing> {
-    const signal = AbortSignal.timeout(this.local ? 8_000 : 25_000);
+    const signal = AbortSignal.timeout(this.local ? 8_000 : this.router ? 18_000 : 25_000);
     if (this.running < CONCURRENT) this.running++;
     else await new Promise<void>((resolve, reject) => {
       const start = () => {
@@ -137,11 +156,24 @@ export class Briefings {
       const timer = setTimeout(() => {
         this.waiting.splice(this.waiting.indexOf(start), 1);
         reject(busy());
-      }, 3_000);
+      }, this.router ? 6_000 : 3_000);
       this.waiting.push(start);
     });
     try {
-      return await this.generate(input, sources, signal);
+      if (!this.router) return await this.generate(input, sources, signal);
+      // A second draw can recover from a slow model, malformed JSON or a
+      // headline echo. Never retry a quota error or fall back to paid usage.
+      for (const retry of [false, true]) {
+        const wait = this.freeCalls.hit("openrouter");
+        if (wait) throw new NewsError("upstream_busy", "The free models are busy. Please try again in a minute.", wait);
+        try {
+          const attempt = retry ? signal : AbortSignal.any([signal, AbortSignal.timeout(6_500)]);
+          return await this.generate(input, sources, attempt, retry);
+        } catch (error) {
+          if (retry || signal.aborted || !(error instanceof NewsError) || error.code !== "upstream_failed") throw error;
+        }
+      }
+      throw invalid();
     } finally {
       const next = this.waiting.shift();
       if (next) next();
@@ -149,7 +181,7 @@ export class Briefings {
     }
   }
 
-  private async generate(input: string, sources: Article[], signal: AbortSignal): Promise<Briefing> {
+  private async generate(input: string, sources: Article[], signal: AbortSignal, retry = false): Promise<Briefing> {
     const { token, model, url, local } = this.options;
     const choices = local ? passages(sources) : null;
     try {
@@ -158,17 +190,23 @@ export class Briefings {
         redirect: "error",
         signal,
         headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) },
-        body: JSON.stringify(choices ? { model, input: choices.map((s) => s.text) } : {
+        body: JSON.stringify(this.router ? freeRequest(input, retry) : choices ? { model, input: choices.map((s) => s.text) } : {
           model, stream: false, max_tokens: 450, temperature: 0,
           messages: [{ role: "system", content: instructions }, { role: "user", content: input }],
         }),
       });
+      if (this.router && [401, 402, 403, 429].includes(response.status)) {
+        await response.body?.cancel();
+        throw new NewsError("upstream_busy", "Free AI summaries are temporarily unavailable. Please try again later.", 60);
+      }
       const result = await answer(response);
       if (choices) return extract(choices, sources, result?.scores);
       const choice = result?.choices?.[0];
       const content = choice?.message?.content;
       if (choice?.finish_reason === "length" || typeof content !== "string") throw invalid();
-      return cited(content, sources);
+      if (!this.router) return cited(content, sources);
+      const json = content.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/iu, "$1");
+      return synthesis(cited(json, sources), sources);
     } catch (error) {
       if (error instanceof NewsError) throw error;
       if (error instanceof SyntaxError) throw invalid();

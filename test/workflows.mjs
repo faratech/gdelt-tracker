@@ -412,6 +412,56 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       assert.equal(await page.locator("#digest-dialog").isVisible(), false);
     }],
 
+    ["a lone headline offers the original report without spending a free request", {}, async (page) => {
+      let calls = 0;
+      const a = article(1);
+      await page.route("**/api/status", (route) => route.fulfill({ json: { summaries: true, openRouterSummaries: true, mode: "sample" } }));
+      await page.route("**/api/news*", (route) => route.fulfill({ json: news([a]) }));
+      await page.route("**/api/summary?*", (route) => { calls++; return route.abort(); });
+      await open(page);
+      await page.locator(".story .summarize").first().click();
+      await page.locator(".brief-status a").waitFor();
+      assert.equal(await page.locator(".brief-status a").getAttribute("href"), a.url);
+      assert.match(await page.locator(".brief-status").textContent(), /Only a headline/);
+      assert.equal(await page.getByRole("button", { name: "Retry summary" }).isVisible(), false);
+      assert.equal(calls, 0);
+    }],
+
+    ["OpenRouter summarizes in one click and attributes new wording to the reviewed reports", { viewport: { width: 390, height: 820 } }, async (page) => {
+      const a = article(1, { title: "Ferry service suspended", summary: "All boats will remain in port until Friday." });
+      const b = article(2, { title: "Court sets a new hearing date", summary: "The next hearing will take place on Thursday." });
+      const result = "Ferry passengers will have to wait until Friday for crossings to resume.";
+      let calls = 0;
+      await page.route("**/api/status", (route) => route.fulfill({ json: { summaries: true, openRouterSummaries: true, mode: "sample", retentionDays: 7 } }));
+      await page.route("**/api/top", (route) => route.fulfill({ json: { stories: [[a], [b]], hours: 12, sample: true, fetchedAt: Date.now() } }));
+      await page.route("**/api/summary?*", (route) => {
+        calls++;
+        const request = route.request();
+        assert.equal(request.method(), "POST");
+        assert.equal(request.headers().authorization, undefined);
+        assert.equal(request.postData(), null);
+        const sources = new URL(request.url()).searchParams.getAll("source");
+        return route.fulfill({ json: { reviewed: sources, points: [{ text: result, sources }] } });
+      });
+      await open(page, "/");
+      await page.selectOption("#sort-mobile", "newest");
+      await page.locator(".story .summarize").first().waitFor();
+      assert.equal(calls, 0);
+      await page.locator(".story .summarize").first().click();
+      await page.locator(".brief-points .citations a").first().waitFor();
+      assert.equal(calls, 1);
+      assert.equal(await page.locator(".brief-points li > p").textContent(), result);
+      assert.equal(await page.locator(".brief-points a").getAttribute("href"), a.url);
+      assert.equal(await page.locator("#briefing-content h3").isVisible(), false);
+      assert.equal(await page.locator("#briefing-content details").evaluate((el) => el.open), false);
+      assert.match(await page.locator("#briefing-content .brief-note").textContent(), /OpenRouter/);
+      await press(page, "Escape");
+      await page.click("#digest");
+      await page.locator("#digest-list .citations a").nth(1).waitFor();
+      assert.match(await page.locator("#digest-status").textContent(), /2 reports.*OpenRouter/);
+      assert.equal(calls, 3);
+    }],
+
     ["local AI is reader initiated and rejects words missing from the displayed report", {}, async (page) => {
       const a = article(1, { summary: "The city closed three river crossings on Friday." });
       let calls = 0;

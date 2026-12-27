@@ -3,3 +3,8 @@ dist
 .git
 .claude
 assets
+.env
+.env.*
+*.key
+*.env
+openrouter-api-key

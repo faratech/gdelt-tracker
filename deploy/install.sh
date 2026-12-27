@@ -43,7 +43,9 @@ fi
 
 echo "Building"
 mkdir "$work/build"
-tar -C "$source" --exclude=./.git --exclude=./node_modules --exclude=./dist -cf - . | tar -C "$work/build" -xf -
+tar -C "$source" --exclude=./.git --exclude=./node_modules --exclude=./dist \
+  --exclude='.env*' --exclude='*.env' --exclude='*.key' --exclude='openrouter-api-key' \
+  -cf - . | tar -C "$work/build" -xf -
 chown -R $name: "$work/build"
 # Packages can run code while they install, so this is not done as root.
 nice runuser -u $name -- env HOME="$work/build" PATH="$home/node/bin:$PATH" bash -c 'cd "$1" && npm ci --no-audit --no-fund && npm run build' - "$work/build"

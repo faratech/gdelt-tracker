@@ -18,8 +18,7 @@ export function briefingSources(lead: Article, seen: Article[]): Article[] {
   const sites = new Set<string>();
   const texts = new Set<string>();
   const reports: Article[] = [];
-  // Prefer publishers offering at least one full sentence. Exact sentence
-  // boundaries and the final verbatim check are handled by the summarizer.
+  // Prefer publishers offering at least one full sentence.
   const full: Article[] = [], partial: Article[] = [], headlines: Article[] = [];
   for (const article of seen) {
     if (!article.summary || publisherFiller(article.summary)) headlines.push(article);
@@ -27,11 +26,17 @@ export function briefingSources(lead: Article, seen: Article[]): Article[] {
     else partial.push(article);
   }
   const candidates = [lead, ...full, ...partial, ...headlines];
+  // A syndicated headline can be the only text from the lead publisher.
+  // Allow one matching headline when another outlet also has the story text.
+  let needsDetail = !lead.summary || publisherFiller(lead.summary);
   for (const a of candidates) {
     if (sites.has(a.domain)) continue;
     const title = fingerprint(a.title);
     const excerpt = fingerprint(a.summary);
-    if (texts.has(title) || (excerpt.length >= 36 && texts.has(excerpt))) continue;
+    const detail = excerpt.length >= 24 && !publisherFiller(a.summary);
+    if (texts.has(title) && !(needsDetail && detail)) continue;
+    if (excerpt.length >= 36 && texts.has(excerpt)) continue;
+    if (detail) needsDetail = false;
     sites.add(a.domain);
     texts.add(title);
     if (excerpt) texts.add(excerpt);

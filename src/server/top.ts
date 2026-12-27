@@ -1,3 +1,4 @@
+import { idOf } from "../shared/links.ts";
 import { grouping, headlineWords, reach, toStory, type Story } from "../shared/stories.ts";
 import { SECTIONS, sectionsOf, type Section } from "../shared/sections.ts";
 import { HOUR } from "../shared/time.ts";
@@ -162,6 +163,7 @@ export class TopStories {
   private readonly allowed: (article: Article) => boolean;
   private readonly keep: Keep;
   private latest: { fetchedAt: number; stories: Awaited<ReturnType<typeof topStories>> } | null = null;
+  private byReport = new Map<string, Article[]>();
   private running: Promise<void> | null = null;
   private again = false;
 
@@ -180,6 +182,13 @@ export class TopStories {
     if (!this.latest) return null;
     const { fetchedAt, stories } = this.latest;
     return { hours: TOP_HOURS, fetchedAt, sample: false, stories: section ? stories.sections[section] : stories.top };
+  }
+
+  /** Reports as shown in the current edition, before a longer-lived story
+   * page selects a different day's article from the same newspaper. */
+  async reportsFor(id: string): Promise<Article[]> {
+    if (!this.latest) await this.refresh();
+    return this.byReport.get(id) ?? [];
   }
 
   refresh(): Promise<void> {
@@ -205,7 +214,11 @@ export class TopStories {
     await inTurns(collect(this.archive.recent(TOP_HOURS * HOUR, "English"), articles, this.allowed));
     const stories = await topStories(articles);
     // Their pages come first, so that every link on the home page leads somewhere.
-    await inTurns(this.keep(allStories(stories), started - TOP_HOURS * HOUR)).catch((error: unknown) => console.error("The pages of stories could not be saved.", error));
+    const edition = allStories(stories);
+    await inTurns(this.keep(edition, started - TOP_HOURS * HOUR)).catch((error: unknown) => console.error("The pages of stories could not be saved.", error));
+    const byReport = new Map<string, Article[]>();
+    for (const group of edition) for (const report of group) byReport.set(idOf(report.url), group);
+    this.byReport = byReport;
     this.latest = { stories, fetchedAt: Date.now() };
   }
 }

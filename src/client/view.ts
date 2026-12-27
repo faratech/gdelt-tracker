@@ -274,7 +274,7 @@ export class PageView {
   private renderHeading(): void {
     const { state } = this;
     el.title.textContent = this.heading();
-    el.digest.hidden = !state.aiLocal || isSaved(state) || this.moment.listed.length < 2;
+    el.digest.hidden = !(state.aiLocal || state.aiRouter) || isSaved(state) || this.moment.listed.length < 2;
     const today = document.getElementById("today");
     if (today instanceof HTMLTimeElement) {
       const date = new Date(this.moment.now);

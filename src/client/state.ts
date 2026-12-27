@@ -75,6 +75,7 @@ export interface State {
   groupLanguages: boolean;
   /** The server has a configured summary provider. */
   aiAvailable: boolean;
+  aiRouter: boolean;
   aiLocal: boolean;
   /** Show the English headlines, where there are any. */
   english: boolean;

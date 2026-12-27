@@ -2185,6 +2185,13 @@ body:has(dialog[open]) { overflow: hidden; }
 .brief-points { list-style: none; padding: 0; }
 .brief-points li > p { line-height: 1.6; font-size: 1rem; }
 .brief-points li { position: relative; }
+.brief-points.synthesis li:first-child > p {
+  font: 500 clamp(1.32rem, 3.5vw, 1.56rem)/1.32 var(--serif);
+  letter-spacing: -0.015em;
+  text-wrap: pretty;
+}
+#briefing-content .synthesis li:first-child { padding-top: 0; }
+#briefing-content .synthesis li + li { padding-block: 1rem; }
 .brief-points .citations { align-items: center; }
 .citations :is(span, time) { font-size: 0.8rem; line-height: 1.45; color: var(--muted); }
 #briefing-content .citations a { color: var(--teal); font-weight: 600; }
