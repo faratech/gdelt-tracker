@@ -11,6 +11,7 @@ import { Editions } from "./editions.ts";
 import { Editor } from "./editor.ts";
 import { NewsDesk } from "./newsroom.ts";
 import { ArticleReader } from "./reading.ts";
+import type { PlaceIndex } from "./location.ts";
 import { reporter } from "./writer.ts";
 
 /** A search can contain unrelated events. Only use the group of the lead
@@ -27,6 +28,7 @@ export function selection(ids: string[], articles: Article[], search: boolean): 
 }
 
 export function openDesk(options: {
+  places?: () => PlaceIndex | undefined;
   briefings: Briefings | null; folder: string; site: Site; removals: Removals;
   pages: Pages | null; top: TopStories | null; perHour: number | null; days: number;
 }) {
@@ -36,7 +38,7 @@ export function openDesk(options: {
   briefings.quota.persist(editions);
   const reader = new ArticleReader();
   const desk = new NewsDesk({
-    editions, read: (a) => reader.read(a), allowed: (a) => !removals.has(a),
+    editions, places: options.places, read: (a) => reader.read(a), allowed: (a) => !removals.has(a),
     write: reporter((body, signal) => briefings.writeArticle(body, signal)),
     // Fixed categories only. Never log reader queries, source URLs, model
     // responses or request bodies.

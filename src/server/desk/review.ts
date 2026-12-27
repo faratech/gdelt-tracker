@@ -6,6 +6,7 @@ import type { Complete } from "./writer.ts";
 export interface Repair {
   avoidPhrase?: string;
   unsupported?: string[];
+  attribution?: string[];
 }
 
 interface Item extends Repair {
@@ -24,9 +25,12 @@ const brief = [
   "Keep matters and next grounded. State concrete consequences, scheduled steps, or the specific question still unresolved. Do not turn a prior event into a forecast. Drop generalizations. Preserve conflicting accounts, caveats and attribution.",
   "Verify times and deadlines including noon, midnight, days of the week and local dates against the current cited text. Remove earlier details if those sources are missing. A temporary suspension gives no reopening time by itself.",
   "Provide two verified, distinct headlines of 8 to 14 words. Put the best in headline and the other in alternative. Change the grammatical subject and word order, avoid even six consecutive words from any source title. Preserve attribution and uncertainty. Use sentence case, no final period.",
-  "Check the summary against the edited body and its own citations. It must give a concrete fact beyond the headline in 20 to 36 words, without repeating the opening paragraph. Remove unsupported claims from the summary.",
+  "Check the location against the exact event in the cited reporting. Require the lead and first body paragraph to name the location and country or region for place-based events if supported. Retain distance and direction. A sports team’s name, company address, source country or dateline does not establish the site. For policy use the affected jurisdiction. Do not force a location for a nonlocal story. Never invent missing geography.",
+  "Make the summary a concise, standalone news lead. Include the time where established. Give the most important outcome before background. Correct vague attribution. Retain relevant context, conflicting accounts, scale, concrete consequences and confirmed next steps. Avoid repetition and editorial conclusions.",
+  "Check the summary against the edited body and its own citations. It must give a concrete fact beyond the headline in 25 to 38 words, without repeating the opening paragraph. Remove unsupported claims from the summary.",
   "Return a fixes list only for paragraphs needing corrections. Use the explicit paragraph IDs from the draft. A paragraph ID may appear at most once. For each, use its paragraph number, supply the full corrected paragraph in fresh wording, and include only the report numbers that directly support it. Prefer one or two precise sources. Leave other paragraphs out of fixes.",
   "Verify that each number including ages, dates, units, percentages and spelled-out quantities occurs in the sources for its specific paragraph. Never describe a total cap as a daily rate or a rate as a total. Where attribution for a number is uncertain, remove the number.",
+  "Verify which person actually holds each office and who made each statement. Never transfer a title or a quote between adjacent speakers. Correct phrases marked attribution using the attached sources or omit the job title and use accurate indirect speech.",
   "Always correct paragraphs marked rewrite. Remove values marked unsupported or correct the citations after checking the underlying facts. Never repeat the wording in avoidPhrase. Recast the facts in original language, choosing a different subject and order. Preserve the supported detail, about 30–50 words per corrected paragraph. Keep the whole article above 140 words when possible. If several articles are supplied, retain citations to at least two different article bodies across the story. Never reuse a six-word sequence. Avoid quotation and markup.",
   "If a change paragraph is present, it should name the new fact or correction directly. Keep its citations to reports marked newMaterial. Avoid phrases about the reporting process, speculation and semicolons.",
   "Make your decision after applying fixes. Use publish if the corrected article is supported. Withhold if the event or the article cannot be substantiated, or different events cannot be separated. Previous is never a source.",
@@ -66,8 +70,16 @@ export class ReviewError extends NewsError {
 export async function review(complete: Complete, context: object, raw: string, previous: NewsReport | null, flagged: Map<string, Repair>, guidance = ""): Promise<string | null> {
   const draft = JSON.parse(raw) as Record<string, unknown>;
   const items: Item[] = [];
-  for (const section of [...Object.keys(sections), ...(draft.summary ? ["summary"] : []), ...(previous ? ["change"] : [])]) {
-    const values = section === "change" || section === "summary" ? [draft[section]] : draft[section];
+  for (const section of [...Object.keys(sections), ...(draft.summary ? ["summary"] : []), ...(draft.location ? ["location"] : []), ...(previous ? ["change"] : [])]) {
+    const values = Object.hasOwn(sections, section) ? draft[section] : [draft[section]];
+    // A JSON-mode fallback can return the optional metadata as a plain
+    // string. Discard it rather than assigning citations on the model's
+    // behalf. The reviewed article still has to stand on its own.
+    if (section === "summary" || section === "location") {
+      const item = draft[section] as Partial<Item>;
+      if (typeof item.text !== "string" || !item.text.trim() || !Array.isArray(item.sources) || !item.sources.length) continue;
+    }
+    if (section === "background" && (values === undefined || (Array.isArray(values) && !values.length))) continue;
     if (!Array.isArray(values) || !values.length || values.length > 5) throw new ReviewError("draft_format");
     for (const value of values) {
       if (typeof value?.text !== "string" || !Array.isArray(value.sources)) throw new ReviewError("draft_format");
@@ -75,6 +87,9 @@ export async function review(complete: Complete, context: object, raw: string, p
       items.push({ paragraph: items.length + 1, section, text, sources: value.sources, ...(flagged.has(text) && { rewrite: true, ...flagged.get(text) }) });
     }
   }
+  const body = items.filter((p) => Object.hasOwn(sections, p.section));
+  const words = body.reduce((total, p) => total + p.text.split(" ").length, 0);
+  const thin = body.filter((p) => p.text.split(" ").length < 28).map((p) => p.paragraph);
   const responseFormat = structuredClone(format);
   const fields = responseFormat.json_schema.schema.properties;
   if (previous) fields.decision.enum.push("unchanged");
@@ -82,16 +97,19 @@ export async function review(complete: Complete, context: object, raw: string, p
   Object.assign(fixes, { maxItems: items.length });
   Object.assign(fixes.items.properties.paragraph, { enum: items.map((i) => i.paragraph) });
   const response = await complete({
-    ...freeOptions(), response_format: responseFormat, max_tokens: 1650,
+    ...freeOptions(), response_format: responseFormat, max_tokens: 2240,
     messages: [
       { role: "system", content: [
         brief,
+        ...(thin.length && words < 290 ? [
+          `The body has ${words} words. Paragraphs ${thin.join(", ")} are brief. If the evidence is substantial, use fixes to add the most useful missing facts there, with precise sources. Aim for 35–55 words in developed paragraphs. Preserve specific timelines, responses, differences in accounts and the effect on people. Skip any expansion not substantiated by the reports.`,
+        ] : []),
         ...(previous ? ["Use unchanged if the new material provides no substantive advance or correction to the previous edition."] : []),
         ...(guidance ? [`Address this validation issue in your fixes: ${guidance}`] : []),
       ].join("\n") },
       { role: "user", content: JSON.stringify({ ...context, proposedHeadline: draft.headline, draft: items }) },
     ],
-  }, AbortSignal.timeout(22_000));
+  }, AbortSignal.timeout(32_000));
   const result = JSON.parse(response) as { decision?: string; headline?: string; alternative?: string; fixes?: unknown[] };
   if (previous && result.decision === "unchanged") return null;
   if (result.decision === "withhold") throw new ReviewError("withheld");
@@ -110,7 +128,8 @@ export async function review(complete: Complete, context: object, raw: string, p
   return JSON.stringify({
     headline: result.headline.trim().replace(/\.$/u, ""),
     ...(typeof result.alternative === "string" && { alternative: result.alternative.trim().replace(/\.$/u, "") }),
-    summary: group("summary")[0], happened: group("happened"), matters: group("matters"),
+    location: group("location")[0], summary: group("summary")[0],
+    happened: group("happened"), background: group("background"), matters: group("matters"),
     next: group("next"), ...(previous && { change: group("change")[0] }),
   });
 }

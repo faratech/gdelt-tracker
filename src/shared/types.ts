@@ -80,6 +80,7 @@ export interface StoryResponse {
 
 /** Citations are IDs of reports already displayed by this browser. */
 export interface Briefing {
+  location?: string;
   /** Server-verified report IDs that went into a generated synthesis. */
   reviewed?: string[];
   points: { text: string; sources: string[]; kind?: "headline" | "excerpt" }[];

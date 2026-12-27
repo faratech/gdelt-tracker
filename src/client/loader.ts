@@ -109,6 +109,10 @@ export class Loader {
   embed(page: StoryResponse): void {
     this.page = page;
     this.regroup();
+    // A permanent address may be named for an outlet that has aged
+    // out of coverage. Resolve the server's story against a visible
+    // member while keeping the public address unchanged.
+    if (this.state.wanted && this.state.page) this.state.wanted = idOf(this.state.page.key);
   }
 
   /** Fetch a story by the name in its address, with every report since it began. */

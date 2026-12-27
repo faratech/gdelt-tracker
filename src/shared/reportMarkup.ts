@@ -1,6 +1,6 @@
 import { escaped } from "./html.ts";
 import { idOf } from "./links.ts";
-import { accessLabel, basisOf, opening, reportPath, sections, type NewsReport, type ReportParagraph, type ReportSource } from "./reports.ts";
+import { accessLabel, basisOf, opening, paragraphsOf, reportPath, sections, type NewsReport, type ReportParagraph, type ReportSource } from "./reports.ts";
 
 /** A single renderer for the static article and the in-app reader.
  * All dynamic text is escaped and only publisher URLs can leave the site. */
@@ -23,7 +23,7 @@ function link(s: ReportSource, content: string, label: string, citation = false)
 }
 
 export function readingTime(report: NewsReport): string {
-  const words = [...(report.summary ? [report.summary] : []), ...report.happened, ...report.matters, ...report.next].reduce((n, p) => n + p.text.split(/\s+/u).length, 0);
+  const words = [...(report.summary ? [report.summary] : []), ...paragraphsOf(report)].reduce((n, p) => n + p.text.split(/\s+/u).length, 0);
   return `${Math.max(1, Math.ceil(words / 220))} min read`;
 }
 
@@ -57,7 +57,7 @@ export function reportMarkup(report: NewsReport, dialog = false): string {
   const titleTag = dialog ? "h3" : "h1";
   const headingTag = dialog ? "h4" : "h2";
   const { summary, happened } = opening(report);
-  const paragraph = (p: ReportParagraph, intro = false) => {
+  const references = (p: ReportParagraph) => {
     const refs = [...new Set(p.sources)].map((id) => {
       const i = report.sources.findIndex((s) => s.id === id);
       const source = report.sources[i];
@@ -65,11 +65,14 @@ export function reportMarkup(report: NewsReport, dialog = false): string {
       return link(source, String(i + 1), `Source ${i + 1}, ${source.domain}`);
     });
     if (!refs.length) throw new Error("Missing attribution");
-    return `<p${intro ? ' class="report-deck" itemprop="description"' : ""}>${escaped(p.text)} <span class="citations inline-refs">${refs.join("")}</span></p>`;
+    return `<span class="citations inline-refs">${refs.join("")}</span>`;
   };
+  const paragraph = (p: ReportParagraph, intro = false) =>
+    `<p${intro ? ' class="report-deck" itemprop="description"' : ""}>${escaped(p.text)} ${references(p)}</p>`;
+  const place = report.location ? `<span class="event-place"><span class="visually-hidden">Location </span><span itemprop="contentLocation">${escaped(report.location.text)}</span> ${references(report.location)}</span>` : "";
   const copy = (Object.keys(sections) as (keyof typeof sections)[]).map((key) => {
     const body = key === "happened" ? happened : report[key];
-    if (!body.length) return "";
+    if (!body?.length) return "";
     return `<section class="story-section"><${headingTag}>${sections[key]}</${headingTag}>${body.map((p) => paragraph(p)).join("")}</section>`;
   }).join("");
   const basis = basisOf(report.sources);
@@ -84,7 +87,7 @@ export function reportMarkup(report: NewsReport, dialog = false): string {
     <meta itemprop="datePublished" content="${new Date(report.publishedAt).toISOString()}">
     <meta itemprop="dateModified" content="${new Date(report.updatedAt).toISOString()}">
     <div class="report-top">
-      <div class="report-kicker"><span>${report.id ? "AI report" : "AI report · Your selection"}</span> ${edition} ${action}</div>
+      <div class="report-kicker"><span>${report.id ? "AI report" : "AI report · Your selection"}</span> ${place} ${edition} ${action}</div>
       <${titleTag} class="report-title" itemprop="headline">${escaped(report.headline)}</${titleTag}>
       ${paragraph(summary, true)}
       <div class="report-meta"><span>${dateLine}</span><span>${attribution}</span><span>${readingTime(report)}</span></div>

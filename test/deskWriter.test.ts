@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { unsupportedAttribution } from "../src/server/desk/attribution.ts";
 import { parseDraft, reporter, Unpublished, type Complete } from "../src/server/desk/writer.ts";
 import { NewsError } from "../src/server/gdelt.ts";
 import { article, evidence, headline, sampleReport, submission } from "./deskFixtures.ts";
@@ -62,6 +63,35 @@ describe("source-grounded news writing", () => {
     assert.deepEqual(report?.body.summary, { text: corrected, sources: [material[0]!.source.id] });
   });
 
+  it("edits a location and a background section against their own sources", async () => {
+    const sources = structuredClone(material);
+    sources[0]!.text += " The landing in Halifax, Canada, reopened on Monday.";
+    const draft = {
+      ...submission(), location: { text: "Halifax, Canada", sources: [1] },
+      summary: { text: "Commuters in Halifax, Canada, can take their usual ferry after repairs to the boarding bridge.", sources: [1] },
+      background: [{ text: "The crossing was interrupted while crews replaced the damaged railings.", sources: [2] }],
+    };
+    draft.happened[0]!.text = "Ferries in Halifax, Canada, resumed service after a maintenance inspection. " + draft.happened[0]!.text;
+    const { write, requests } = sequence(draft, approval);
+    const result = await write(sources, null, fresh);
+    assert.equal(result?.body.location?.text, "Halifax, Canada");
+    assert.equal(result?.body.background?.[0]?.sources[0], sources[1]!.source.id);
+    assert.equal(requests.length, 2);
+    assert.match(JSON.stringify(requests[1]!.messages), /Halifax, Canada/);
+    assert.throws(() => parseDraft(JSON.stringify({ ...draft, location: { text: "Halifax, Canada", sources: [2] } }), sources, null, fresh));
+    assert.throws(() => parseDraft(JSON.stringify({ ...draft, background: [{ text: "The harbour board received 817 different bids.", sources: [1] }] }), sources, null, fresh));
+  });
+
+  it("never assigns sources to unstructured metadata on a free-router fallback", async () => {
+    const bare = { ...submission(), location: "In another town", summary: "No citation here" };
+    const { write, requests } = sequence(new NewsError("upstream_failed", "Interrupted"), bare, approval);
+    const draft = await write(material, null, fresh);
+    assert.ok(draft);
+    assert.equal(draft.body.location, undefined);
+    assert.equal(draft.body.summary, undefined);
+    assert.equal(requests.length, 3);
+  });
+
   it("keeps unsupported or repetitive summaries off the front page and out of the source quota", () => {
     const draft = submission();
     for (const text of [
@@ -88,6 +118,35 @@ describe("source-grounded news writing", () => {
     const other = structuredClone(material);
     other[1]!.source.title = "Engineers permit ferry to sail after clearing damaged dock";
     assert.throws(() => parseDraft(JSON.stringify({ ...submission(), headline: "New engineers permit ferry to sail after clearing damaged town dock" }), other, null, fresh));
+  });
+
+  it("checks the pairing of offices, speakers and direct quotations against each cited account", () => {
+    const cited = ["Opposition leader Pat Green and party leader Jules Baker spoke at the meeting. The mayor said “the bridge is open again” at the terminal."];
+    assert.deepEqual(unsupportedAttribution("Opposition leader Jules Baker criticized the plan.", cited), ["Opposition leader Jules Baker"]);
+    assert.deepEqual(unsupportedAttribution("Opposition leader Pat Green’s group took part.", cited), []);
+    assert.deepEqual(unsupportedAttribution("Mayor Sam Lewis accepted the report.", ["Sam Lewis, the town mayor, spoke."]), []);
+    assert.deepEqual(unsupportedAttribution("President Ada Moreau spoke.", ["Former President Ada Moreau spoke."]), ["President Ada Moreau"]);
+    assert.deepEqual(unsupportedAttribution("The mayor said “the bridge is open again” on Friday.", cited), []);
+    assert.deepEqual(unsupportedAttribution('The mayor said "all crossings will be free" after the meeting.', cited), ["all crossings will be free"]);
+  });
+
+  it("repairs a title assigned to the wrong person, including the final headline and summary", async () => {
+    const reports = structuredClone(material);
+    reports[0]!.text += " Opposition leader Pat Green and party leader Jules Baker described the bridge inspection.";
+    const mistaken = "Opposition leader Jules Baker discussed the work on the crossing with inspectors.";
+    const draft = {
+      ...submission(), summary: { text: mistaken, sources: [1] },
+      matters: [{ text: submission().matters[0]!.text + " " + mistaken, sources: [1] }],
+    };
+    const { write, requests } = sequence(draft, {
+      decision: "publish", headline: "Opposition leader Jules Baker discusses the work on island ferry", alternative: headline,
+      fixes: [{ paragraph: 3, text: submission().matters[0]!.text, sources: [1] }],
+    });
+    const result = await write(reports, null, fresh);
+    assert.equal(result?.body.headline, headline);
+    assert.equal(result?.body.summary, undefined);
+    assert.equal(result?.body.matters[0]!.text, submission().matters[0]!.text);
+    assert.ok(JSON.stringify(requests[1]!.messages).includes('Opposition leader Jules Baker'));
   });
 
   it("distinguishes daily rates from aggregate caps and financial amounts from percentages", () => {

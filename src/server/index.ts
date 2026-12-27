@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzip } from "node:zlib";
+import { briefLocation } from "./desk/location.ts";
 import { coverage } from "../shared/coverage.ts";
 import { Metrics } from "./metrics.ts";
 import { configuredBriefing, summaryEdition } from "./briefing.ts";
@@ -83,6 +84,7 @@ const countLimiter = new RateLimiter(20, MINUTE);
 const briefings = configuredBriefing(env);
 const service = env.NEWS_DESK === "1" && !sample ? openDesk({
   briefings, folder: newsFolder, site, removals, pages, top,
+  places: () => archive?.knowledge?.places,
   perHour: !env.NEWS_DESK_PER_HOUR || env.NEWS_DESK_PER_HOUR === "auto" ? null : intFromEnv("NEWS_DESK_PER_HOUR", 0),
   days: intFromEnv("STORY_DAYS", 365),
 }) : null;
@@ -179,7 +181,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       return sendJson(req, res, 200, { report });
     }
     const brief = await briefings.summarize(ids, articles, reserve);
-    return sendJson(req, res, 200, brief);
+    const location = briefings.router ? briefLocation(brief, articles, archive?.knowledge?.places) : undefined;
+    return sendJson(req, res, 200, location ? { ...brief, location } : brief);
   }
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.writeHead(405, { Allow: "GET, HEAD" }).end();

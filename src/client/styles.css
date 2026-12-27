@@ -820,6 +820,24 @@ body:not(.home-feed) #days { display: none; }
   text-transform: uppercase;
   font-weight: 730;
 }
+.event-place {
+  color: var(--ink);
+  font-weight: 640;
+  overflow-wrap: anywhere;
+}
+.event-place::before {
+  content: "";
+  display: inline-block;
+  margin: 0 0.47em 0.05em 0.14em;
+  width: 0.78em;
+  height: 0.78em;
+  border: 0.13em solid currentColor;
+  border-radius: 55% 55% 55% 0;
+  background: radial-gradient(circle, currentColor 25%, transparent 30%);
+  transform: rotate(-45deg);
+  color: var(--teal);
+}
+.roundup-item .event-place, .digest-point .event-place, .brief-points .event-place { font-size: 0.81rem; margin-top: 0.36rem; }
 .kicker .text-match { font-weight: 600; }
 .kicker .age::before { display: none; }
 .kicker .age { border-left: 1px solid var(--line); padding-left: 0.8rem; line-height: 1.05; }

@@ -1,11 +1,12 @@
 import { idOf, slugOf } from "../../shared/links.ts";
-import { fullCount, sections, type NewsReport, type ReportSource } from "../../shared/reports.ts";
+import { fullCount, paragraphsOf, type NewsReport, type ReportSource } from "../../shared/reports.ts";
 import { HOUR, MINUTE } from "../../shared/time.ts";
 import type { Article } from "../../shared/types.ts";
 import { Cache } from "../cache.ts";
 import { NewsError } from "../gdelt.ts";
 import type { DelayReason, Edition, Editions } from "./editions.ts";
 import { candidates, collectEvidence, editionKey } from "./evidence.ts";
+import { located, type PlaceIndex } from "./location.ts";
 import { publication } from "./publisher.ts";
 import type { Read } from "./reading.ts";
 import { Unpublished, type WriteReport } from "./writer.ts";
@@ -16,6 +17,7 @@ export interface DeskOptions {
   write: WriteReport;
   allowed: (source: Pick<Article, "url" | "domain">) => boolean;
   now?: () => number;
+  places?: () => PlaceIndex | undefined;
   rejected?: (category: string) => void;
 }
 
@@ -31,6 +33,7 @@ export class NewsDesk {
   private readonly unavailable: Cache<"empty" | "failed" | "busy" | "interrupted">;
   private readonly now: () => number;
   private active = 0;
+  private readonly presentations = new WeakMap<NewsReport, { places?: PlaceIndex; report: NewsReport }>();
   private readonly waiting: (() => void)[] = [];
 
   constructor(options: DeskOptions) {
@@ -45,13 +48,25 @@ export class NewsDesk {
     return report.sources.every(this.options.allowed) && report.updates.every((u) => u.sources.every(this.options.allowed));
   }
 
+  /** Cache geographic labels by immutable edition and GKG snapshot.
+   * A late-arriving location can enrich an old headline without changing
+   * the article, its timestamps, or its update history. */
+  private present(report: NewsReport): NewsReport {
+    const places = this.options.places?.();
+    const known = this.presentations.get(report);
+    if (known && known.places === places) return known.report;
+    const result = located(report, places);
+    this.presentations.set(report, { places, report: result });
+    return result;
+  }
+
   get(id: string): NewsReport | null {
     const result = this.options.editions.get(id);
-    return result && this.visible(result.report) ? result.report : null;
+    return result && this.visible(result.report) ? this.present(result.report) : null;
   }
 
   latest(limit: number): NewsReport[] {
-    return this.options.editions.latest(limit + 10).filter((r) => this.visible(r)).slice(0, limit);
+    return this.options.editions.latest(limit + 10).filter((r) => this.visible(r)).slice(0, limit).map((r) => this.present(r));
   }
 
   /** Background scheduling and article requests must compare the same set. */
@@ -111,7 +126,7 @@ export class NewsDesk {
     const job = this.pending.get(lock);
     if (job) return job;
     const record = id ? this.options.editions.get(id) : null;
-    const last = record && this.visible(record.report) ? record : null;
+    const last = record && this.visible(record.report) ? { ...record, report: this.present(record.report) } : null;
     if (!selected.length) return last?.report ?? null;
     if (last && last.key === key && this.now() - last.report.checkedAt < HOUR) return last.report;
     if (!id) {
@@ -172,16 +187,16 @@ export class NewsDesk {
       } else {
         const { body, change } = draft;
         if (previous && !change) throw new NewsError("upstream_failed", "The new information could not be confirmed.");
-        const used = new Set(Object.keys(sections).flatMap((k) => body[k as keyof typeof sections].flatMap((p) => p.sources)));
+        const used = new Set(paragraphsOf(body).flatMap((p) => p.sources));
         const sources = material.map((m) => m.source);
         const updates = change ? [
           { text: change.text, at: now, sources: sources.filter((s) => change.sources.includes(s.id)) },
           ...(previous?.updates ?? []),
         ].slice(0, HISTORY) : [];
-        report = {
+        report = this.present({
           ...body, id, ...(id && { slug: previous?.slug ?? slugOf(body.headline) }), sources: sources.filter((s) => used.has(s.id)), updates,
           publishedAt: previous?.publishedAt ?? now, updatedAt: now, checkedAt: now, version: (previous?.version ?? 0) + 1,
-        };
+        });
       }
       if (id) {
         editions.save({ report, key, fingerprints });

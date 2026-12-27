@@ -71,8 +71,8 @@ export class Editions {
   }
 
   latest(limit: number): NewsReport[] {
-    const rows = this.db.prepare("SELECT report FROM editions ORDER BY updated DESC, id LIMIT ?").all(limit);
-    return rows.map((r) => JSON.parse(String(r.report)) as NewsReport);
+    const rows = this.db.prepare("SELECT id FROM editions ORDER BY updated DESC, id LIMIT ?").all(limit);
+    return rows.map((r) => this.get(String(r.id))!.report);
   }
 
   callsSince(since: number): number[] {

@@ -13,6 +13,7 @@ const method = `<section id="method" class="desk-method">
   <div><p><b>Discovery.</b> We use GDELT’s article lists, embedded metadata, topic tags and <a href="https://blog.gdeltproject.org/using-the-new-web-ngrams-dataset-to-find-relevant-coverage/">Web NGrams</a> to find related coverage. We rank developing stories by factors including recency, the spread of coverage and the arrival of new outlets.</p>
   <p><b>Reporting.</b> Our articles synthesize published reporting. We look for original accounts from different publishers, filter repeated copies and read publicly accessible articles. We skip pages we cannot access and respect paywalls. A match in GDELT helps us find a source. It cannot substantiate a claim on its own.</p>
   <p><b>Writing and review.</b> Free models on OpenRouter write the headline, summary and full article. A separate AI editing pass checks the text against the sources. Automated checks also flag copied passages, unsupported figures and broken citations. Articles that fail review stay off the news desk. These checks can miss errors.</p>
+  <p><b>Location.</b> The marker identifies the event site or area affected by a decision. We check names against the reporting and use geographic mentions in the GDELT Global Knowledge Graph to help distinguish places. We omit the marker when the location is unclear. The coverage map shows where the publishers are based.</p>
   <p><b>Attribution.</b> The numbered links after the summary and each paragraph take you directly to the reporting we used. We label full articles, selected passages, excerpts and headlines. When we can use only one source, its account may lack independent confirmation. Compare coverage shows the wider set of outlets we found.</p>
   <p><b>Updates.</b> We prioritize top stories and section leads as new reporting arrives. A material development or correction gets a dated note with its sources at the same address. A recheck or a reprint alone does not reset the publication time.</p>
   <p>Publishers can set rules for <b>GDELTTracker</b> in robots.txt. We also check for restrictions on snippets and AI input.</p></div>
@@ -30,13 +31,14 @@ function index(reports: NewsReport[], coverage?: DeskCoverage): string {
     const picture = art ? `<div class="desk-art editorial ${i ? "small " : ""}art-${art}" role="img" aria-label="AI-generated editorial illustration">${i ? "" : '<span>Illustration</span>'}</div>` : "";
     const label = r.version > 1 ? "Updated" : subject.label;
     const href = reportPath(r);
+    const place = r.location ? `<span class="event-place"><span class="visually-hidden">Location </span>${escaped(r.location.text)}</span>` : "";
     const lead = opening(r).summary.text;
     const excerpt = lead.length > 305 ? lead.slice(0, 305).replace(/\s+\S*$/u, "") + "…" : lead;
     const divider = i === 0 ? "" : i === main && highlighted ? '<h2 class="desk-more">Across the sections</h2>'
       : i === main + highlighted ? '<h2 class="desk-more">More coverage</h2>' : "";
     return `${divider}<article class="desk-entry${i ? "" : " desk-lead"}">
       ${picture}<div>
-        <div class="story-stamp"><span>${escaped(label)}</span> ${stamp(r.updatedAt)}</div>
+        <div class="story-stamp"><span>${escaped(label)}</span> ${place} ${stamp(r.updatedAt)}</div>
         <h2><a href="${href}">${escaped(r.headline)}</a></h2>
         <p>${escaped(excerpt)}</p>
         <div class="entry-info"><a href="${href}#sources">${basisOf(r.sources)}</a> · ${readingTime(r)}</div>
@@ -64,9 +66,16 @@ function article(report: NewsReport, related: NewsReport[]): string {
     ${reportMarkup(report)}${more}`;
 }
 
+/** Text-only readers have no separate location marker. */
+function descriptionOf(report: NewsReport): string {
+  const lead = opening(report).summary.text;
+  const place = report.location?.text;
+  return place && !lead.toLowerCase().includes(place.toLowerCase()) ? `Location — ${place}. ${lead}` : lead;
+}
+
 export function deskPage(template: string, site: Site, origin: string, recent: NewsReport[], report: NewsReport | null = null, coverage?: DeskCoverage): string {
   const title = escaped(report?.headline ?? "News desk");
-  const description = escaped(report ? opening(report).summary.text.slice(0, 315) : about);
+  const description = escaped(report ? descriptionOf(report).slice(0, 315) : about);
   const path = report ? reportPath(report) : "/reports";
   const url = escaped(origin + path);
   const tags = [
@@ -92,7 +101,7 @@ export function reportsFeed(reports: NewsReport[], origin: string, site: Site): 
   const entries = reports.map((r) => {
     const path = escaped(origin + reportPath(r));
     return `<item><title>${escaped(r.headline)}</title><link>${path}</link><guid>${path}</guid>
-<description>${escaped(opening(r).summary.text)}</description><pubDate>${new Date(r.updatedAt).toUTCString()}</pubDate></item>`;
+<description>${escaped(descriptionOf(r))}</description><pubDate>${new Date(r.updatedAt).toUTCString()}</pubDate></item>`;
   });
   return `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>${escaped(site.name)} · News desk</title>

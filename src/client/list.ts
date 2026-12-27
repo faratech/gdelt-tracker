@@ -163,6 +163,7 @@ export class StoryList {
       tab.dataset.go = "";
       if (!preview) link.dataset.go = "";
       return h("div", { className: "roundup-item" }, tab, link,
+        preview?.location && h("div", { className: "event-place" }, h("span", { className: "visually-hidden" }, "Location "), preview.location),
         h("div", { className: "roundup-meta" }, age(preview?.updatedAt ?? seenAt, now), " · ",
           preview ? `AI report · ${sourceLabel(preview)}` : plural(outlets, "outlet")));
     });
@@ -200,6 +201,7 @@ export class StoryList {
       preview
         ? h("span", { className: "desk-credit" }, preview.version > 1 ? "AI report · Updated" : "AI report")
         : state.newsDesk && state.view === "home" && !isSaved(state) && h("span", { className: "source-credit" }, `Source · ${siteName(story.lead.domain)}`),
+      preview?.location && h("span", { className: "event-place" }, h("span", { className: "visually-hidden" }, "Location "), preview.location),
       age(preview?.updatedAt ?? seen[0]?.seenAt ?? null, now),
       state.view === "search" && story.lead.inText && h("span", { className: "text-match",
         title: "GDELT Web NGrams matched your search in this article. The headline and summary may use different wording." }, "In article text"),

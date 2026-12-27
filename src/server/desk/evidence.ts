@@ -18,7 +18,7 @@ export interface Evidence {
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 const plain = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const clean = (s: string) => s.replace(/https?:\/\/\S+/giu, "").replace(/\bsk-or-[\w-]+/giu, "").trim();
-const MAX_READ = 5;
+const MAX_READ = 6;
 const MAX_INPUT = 44_000;
 
 function shingles(text: string): Set<string> {
@@ -91,7 +91,7 @@ function reference(a: Article, access: ReportSource["access"], publishedAt: numb
 export async function collectEvidence(selected: Article[], read: Read): Promise<Evidence[]> {
   const complete: { a: Article; doc: Reading; text: string; phrases: Set<string> }[] = [];
   const copies = new Set<string>();
-  for (let start = 0; start < selected.length && complete.length < 3; start += 6) {
+  for (let start = 0; start < selected.length && complete.length < 4; start += 6) {
     // Look further down the list only if the first two batches didn't
     // yield two distinct articles. Respect each publisher's access policy.
     if (start >= 12 && complete.length >= 2) break;

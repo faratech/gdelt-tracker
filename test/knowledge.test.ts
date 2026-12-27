@@ -38,11 +38,20 @@ describe("GDELT Global Knowledge Graph topic votes", () => {
       line(at, "ARMEDCONFLICT;", url, "2"), line(at + QUARTER, "ELECTION;"),
       line(at, "TERROR;", "file:///invalid"), "broken",
     ].join("\n"));
-    assert.deepEqual(readKnowledge(file, at), { at, entries: [
+    assert.deepEqual(readKnowledge(file, at), { at, places: [], entries: [
       [idOf(url), sectionBit("health") | sectionBit("science")], [idOf(other), 0],
     ] });
     assert.equal(topicMask("ECON_INFLATION;CYBER_ATTACK;TAX_FNCACT_ATHLETE;TAX_FNCACT_FILMMAKER;"),
       sectionBit("business") | sectionBit("technology") | sectionBit("sport") | sectionBit("culture"));
+  });
+
+  it("retains bounded geographic names per web article without treating country mentions as events", () => {
+    const places = "4#Tel Aviv, Tel Aviv, Israel#IS#IS05#32#34#-781545;3#Tempe, Arizona, United States#US#USAZ#33#-111#12233;1#Israel#IS#IS;4#<script>#IS;4#Bogus#XX";
+    const fields = line(at, "SCIENCE;").split("\t");
+    fields[9] = places;
+    fields[10] = "This extra field is not stored";
+    const batch = readKnowledge(zip(at, fields.join("\t")), at);
+    assert.deepEqual(batch.places, [[idOf(url), [["Tel Aviv", "IS"], ["Tempe", "US", "Arizona"]]]]);
   });
 
   it("rejects truncated, oversized, misnamed, corrupt and unsupported inputs", () => {

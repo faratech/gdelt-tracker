@@ -13,6 +13,8 @@ import { icon } from "./icons.ts";
 import { sourceLink } from "./report.ts";
 import { headline, isSaved, visibleStory, type Standing, type State } from "./state.ts";
 
+const placeMarker = (name: string) => h("div", { className: "event-place" }, h("span", { className: "visually-hidden" }, "Location "), name);
+
 export function summaryButton(state: State, focus: Standing): HTMLButtonElement {
   const button = h("button", { type: "button", className: "summarize", ariaHasPopup: "dialog" }, icon("sparkles"), "AI summary");
   if (state.newsDesk) button.title = "Read a detailed AI report with paragraph citations and updates";
@@ -65,7 +67,7 @@ function prepare(state: State, focus: Standing) {
       });
       return { text, sources: cited, kind };
     });
-    return { points, reviewed: sources.filter((a) => reviewed.has(idOf(a.url))) };
+    return { points, location: result.location, reviewed: sources.filter((a) => reviewed.has(idOf(a.url))) };
   };
   const limited = state.view === "search" || !!(state.country || state.language || state.window) || state.at !== null || new Outlets().all("hide").length > 0;
   const detailed = async (signal: AbortSignal, cachedOnly = false): Promise<CurrentReport | null> => {
@@ -186,7 +188,7 @@ function openBriefing(state: State, focus: Standing): void {
         status.textContent = "Checking the available headlines and excerpts…";
         note.textContent = "This brief uses only headlines and excerpts. Check the linked sources.";
       }
-      const { points, reviewed } = await request(controller.signal);
+      const { points, location, reviewed } = await request(controller.signal);
       if (controller.signal.aborted) return;
       if (local && points.every((p) => p.kind === "headline")) {
         note.textContent = sources.length === 1
@@ -197,7 +199,7 @@ function openBriefing(state: State, focus: Standing): void {
         note.textContent = `OpenRouter summarized ${basis(reviewed)} from ${plural(reviewed.length, "report")}. Check the sources for accuracy.`;
         if (reviewed.length !== sources.length) showReports(reviewed);
       }
-      const rows = points.map((point) => h("li", null, h("p", { dir: "auto" }, point.text), citations(point, true)));
+      const rows = points.map((point, i) => h("li", null, i === 0 && location && placeMarker(location), h("p", { dir: "auto" }, point.text), citations(point, true)));
       if (points.some((p) => p.text === title.textContent)) title.hidden = true;
       output.replaceChildren(...rows);
       status.classList.add("visually-hidden");
@@ -273,15 +275,16 @@ export async function readDigest(state: State, listed: Standing[]): Promise<void
         if (controller.signal.aborted) return;
         if (report?.id && /^[0-9a-z]{1,12}$/u.test(report.id) && report.happened[0]) {
           const full = h("a", { href: reportPath(report) }, "Read the article →");
-          entry.output.replaceChildren(h("p", null, opening(report).summary.text), h("div", { className: "citations" }, full));
+          const place = report.location ? [placeMarker(report.location.text)] : [];
+          entry.output.replaceChildren(...place, h("p", null, opening(report).summary.text), h("div", { className: "citations" }, full));
           count += report.sources.length;
           completed++;
           return;
         }
       }
-      const { points, reviewed } = await entry.request(controller.signal);
+      const { points, location, reviewed } = await entry.request(controller.signal);
       const point = points.find((p) => p.text !== entry.title && p.kind === "excerpt") ?? points.find((p) => p.text !== entry.title) ?? points[0]!;
-      entry.output.replaceChildren(...(point.text === entry.title ? [] : [h("p", { dir: "auto" }, point.text)]), citations(point));
+      entry.output.replaceChildren(...(location ? [placeMarker(location)] : []), ...(point.text === entry.title ? [] : [h("p", { dir: "auto" }, point.text)]), citations(point));
       count += reviewed.length;
       completed++;
     } catch (error) {

@@ -14,6 +14,7 @@ export interface ReportSource {
 export const accessLabel = { article: "Full article", passages: "Selected passages", excerpt: "Excerpt", headline: "Headline" };
 export const sections = {
   happened: "What happened",
+  background: "Background",
   matters: "Why it matters",
   next: "What’s next",
 } as const;
@@ -23,11 +24,18 @@ export interface ReportParagraph {
   sources: string[];
 }
 
-export type ReportBody = Record<keyof typeof sections, ReportParagraph[]> & {
+export type ReportBody = Record<Exclude<keyof typeof sections, "background">, ReportParagraph[]> & {
+  /** Include context only when the reporting establishes it. */
+  background?: ReportParagraph[];
+  /** Event site or affected area, never the location of a publisher. */
+  location?: ReportParagraph;
   headline: string;
   /** Older editions use their first cited paragraph as a standfirst. */
   summary?: ReportParagraph;
 };
+
+export const paragraphsOf = (report: ReportBody): ReportParagraph[] =>
+  [...report.happened, ...(report.background ?? []), ...report.matters, ...report.next];
 
 export interface ReportUpdate {
   at: number;
@@ -53,6 +61,7 @@ export interface ReportPreview {
   slug?: string;
   headline: string;
   lead: string;
+  location?: string;
   updatedAt: number;
   sourceCount: number;
   version: number;

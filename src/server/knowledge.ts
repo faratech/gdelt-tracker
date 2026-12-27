@@ -1,4 +1,5 @@
 import { crc32, gzipSync, gunzipSync, inflateRawSync } from "node:zlib";
+import { COUNTRIES } from "../shared/countries.ts";
 import { idOf } from "../shared/links.ts";
 import { sectionBit, SECTIONS, type Section } from "../shared/sections.ts";
 import { HOUR } from "../shared/time.ts";
@@ -27,11 +28,36 @@ const endpoint = "https://data.gdeltproject.org/gdeltv2/";
 export interface Knowledge {
   latest: number;
   batches: number;
-  /** Only a URL identifier and section votes. No source text or entities. */
   topics: Map<string, number>;
+  /** Geographic mentions per document. They are never an event location by themselves. */
+  places?: Map<string, PlaceHint[]>;
 }
 
-type Batch = { at: number; entries: [string, number][] };
+export type PlaceHint = [name: string, countryCode: string, state?: string];
+type Batch = { at: number; entries: [string, number][]; places: [string, PlaceHint[]][] };
+
+const countryCodes = new Set(COUNTRIES.map((c) => c.code));
+const validPlace = (s: string) => s.length >= 3 && s.length <= 64 && /^\p{Lu}[\p{L}\p{M} ’'.-]+$/u.test(s);
+
+/** GKG column 10 lists unique locations mentioned in a document.
+ * Keep only geographic names, FIPS codes and (for US cities) the state.
+ * Exclude coordinates, offsets, people, organisations and document text. */
+function placeHints(field: string): PlaceHint[] {
+  const places: PlaceHint[] = [];
+  for (const item of field.slice(0, 8192).split(";", 72)) {
+    const [kind, label, code] = item.split("#", 3);
+    if (!code || !countryCodes.has(code) || !label || !/^[2345]$/u.test(kind ?? "")) continue;
+    const [key, state] = label.split(", ", 3);
+    if (!key || !validPlace(key)) continue;
+    // Detach strings from the large GKG row before retaining a label.
+    const name = Buffer.from(key).toString();
+    if (kind === "3" && code === "US" && state && validPlace(state) && state !== name && state !== "United States") {
+      places.push([name, code, Buffer.from(state).toString()]);
+    } else places.push([name, code]);
+    if (places.length >= 16) break;
+  }
+  return places;
+}
 
 /** Read just the documented GDELT single deflated CSV member in memory.
  * No paths are extracted. Reject any other format and bound both sizes. */
@@ -63,21 +89,28 @@ export function topicMask(tags: string): number {
 export function readKnowledge(file: Buffer, at: number): Batch {
   const body = csv(file, at);
   const collected = new Map<string, number>();
+  const places = new Map<string, PlaceHint[]>();
+  let mentions = 0;
   const expected = stamp(at);
   for (let start = 0; start < body.length;) {
     const nl = body.indexOf(10, start);
     const end = nl < 0 ? body.length : nl;
     // GKG 2.1 columns 2/3 give the batch and source collection. Column 5
     // identifies the document and column 8 contains its unique themes.
-    const fields = body.toString("utf8", start, Math.min(start + 131_072, end)).split("\t", 9);
+    const fields = body.toString("utf8", start, Math.min(start + 131_072, end)).split("\t", 11);
     start = end + 1;
     const url = fields[4];
-    if (fields.length !== 9 || fields[1] !== expected || fields[2] !== "1" ||
+    if (fields.length < 9 || fields[1] !== expected || fields[2] !== "1" ||
         !url || url.length > 4096 || !/^https?:\/\//u.test(url)) continue;
     const id = idOf(url);
     collected.set(id, (collected.get(id) ?? 0) | topicMask(fields[7] ?? ""));
+    if (fields[9] && mentions < 24_000) {
+      const hints = placeHints(fields[9]);
+      if (hints.length) places.set(id, hints);
+      mentions += hints.length;
+    }
   }
-  return { at, entries: [...collected] };
+  return { at, entries: [...collected], places: [...places] };
 }
 
 /** GKG has a separate release schedule. Its timestamp denotes the end
@@ -113,10 +146,12 @@ export class KnowledgeFeed {
 
   private publish(): void {
     const topics = new Map<string, number>();
-    for (const { entries } of this.batches.values()) {
-      for (const [id, mask] of entries) topics.set(id, (topics.get(id) ?? 0) | mask);
+    const places = new Map<string, PlaceHint[]>();
+    for (const batch of this.batches.values()) {
+      for (const [id, mask] of batch.entries) topics.set(id, (topics.get(id) ?? 0) | mask);
+      for (const [id, hints] of batch.places ?? []) if (!places.has(id)) places.set(id, hints);
     }
-    this.send({ latest: Math.max(0, ...this.batches.keys()), batches: this.batches.size, topics });
+    this.send({ latest: Math.max(0, ...this.batches.keys()), batches: this.batches.size, topics, places });
   }
 
   async refresh(now = Date.now()): Promise<void> {
@@ -140,15 +175,17 @@ export class KnowledgeFeed {
       const key = (at: number) => "gkg-1-" + (at / QUARTER % 64);
       const missing: number[] = [];
       for (let at = latest; at >= latest - WINDOW; at -= QUARTER) {
-        if (this.batches.has(at) || this.retry.has(at)) continue;
+        if (this.batches.get(at)?.places || this.retry.has(at)) continue;
         const note = this.store.note(key(at));
         if (note) {
           try {
-            const old: Batch = JSON.parse(gunzipSync(note, { maxOutputLength: 4 * 1024 ** 2 }).toString("utf8"));
+            const old: Batch = JSON.parse(gunzipSync(note, { maxOutputLength: 8 * 1024 ** 2 }).toString("utf8"));
             if (old.at === at && Array.isArray(old.entries)) {
+              // Serve earlier topic-only caches immediately while filling
+              // the newly added geographic field once per interval.
               this.batches.set(at, old);
               changed = true;
-              continue;
+              if (Array.isArray(old.places)) continue;
             }
           } catch { /* A bad cache entry can be fetched again. */ }
         }

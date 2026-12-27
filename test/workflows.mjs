@@ -468,6 +468,24 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       assert.equal(calls, 0);
     }],
 
+    ["comparison links keep working after the original article leaves coverage", {}, async (page) => {
+      const current = article(3);
+      const path = "/story/earlier1/old-story";
+      const preview = { id: "earlier1", headline: "Crews restore rail service after a flood", lead: "Trains have returned.", sourceCount: 2, version: 1, updatedAt: Date.now() };
+      await page.route("**/api/status", (route) => route.fulfill({ json: { newsDesk: true, mode: "sample" } }));
+      await page.route("**/api/story?*", (route) => route.fulfill({ json: { path, articles: [current], preview } }));
+      await page.route("**/story/earlier1/**", async (route) => {
+        const root = await page.request.get(base + "/");
+        await route.fulfill({ response: root });
+      });
+      await page.goto(base + path);
+      await page.locator("#story-title").waitFor();
+      assert.equal(await page.locator("#story-title").textContent(), current.title);
+      assert.equal(new URL(page.url()).pathname, path);
+      await page.locator(".desk-return").waitFor();
+      assert.equal(await page.locator(".desk-return").textContent(), "Read the AI report →" + preview.headline);
+    }],
+
     ["a report arriving between archive refreshes waits for the reader and respects country filters", {}, async (page) => {
       await page.clock.install();
       const fetchedAt = Date.now();

@@ -99,7 +99,7 @@ export class Editor {
     if (!r?.happened.length) return;
     return {
       id, slug: r.slug, headline: r.headline, lead: opening(r).summary.text, version: r.version,
-      updatedAt: r.updatedAt, sourceCount: r.sources.length,
+      updatedAt: r.updatedAt, sourceCount: r.sources.length, ...(r.location && { location: r.location.text }),
     };
   }
 
