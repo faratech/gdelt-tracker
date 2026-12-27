@@ -505,6 +505,24 @@ const checks = [
     assert.equal(await page.inputValue("#q"), "earthquake");
   }],
 
+  ["an article text match is marked without inventing a snippet", { viewport: { width: 390, height: 844 } }, async (page) => {
+    const fetchedAt = Date.now();
+    await page.route("**/api/news*", (route) => route.fulfill({ json: {
+      query: { q: "earthquake", timespan: "7d", country: null }, fetchedAt, pending: false,
+      webNgrams: { from: fetchedAt - HOUR, to: fetchedAt, covered: false }, sample: false, capped: false, coveredFrom: null,
+      articles: [{ url: "https://city.test/alert", domain: "city.test", title: "Officials update the coastal warning",
+        language: "English", summary: "", country: "France", relevance: 0, image: null, inText: true, seenAt: fetchedAt }],
+    } }));
+    await open(page);
+    await page.locator(".story .text-match").waitFor();
+    assert.equal(await page.locator(".story .text-match").textContent(), "In article text");
+    assert.equal(await page.locator(".story-summary").count(), 0);
+    assert.match(await page.locator("#status").textContent(), /matches in article text/);
+    await page.click("#about");
+    assert.match(await page.locator("#about-text").textContent(), /GDELT Web NGrams/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  }],
+
   ["markup in article data stays text", {}, async (page) => {
     const evil = '<img src=x onerror="window.hacked=1">';
     await page.route("**/api/news*", (route) =>

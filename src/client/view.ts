@@ -445,6 +445,7 @@ export class PageView {
         parts.push(`${summary[0]}, updated ${formatAge(data.fetchedAt, Date.now()).toLowerCase()}.`);
       }
       if (data.archiveOnly && !data.sample) parts.push("Archive search.");
+      if (data.webNgrams && moment.listed.some((s) => s.seen.some((a) => a.inText))) parts.push("Includes matches in article text.");
       if (state.window) parts.push("Time range selected.");
       if (state.adding) parts.push("Checking GDELT for more…");
       else if (state.failure) {
@@ -538,11 +539,18 @@ function completeness(state: State): string[] {
         ? `Top stories draws on the last ${state.hours} hours of English-language reporting. Each story has coverage from at least five sites across three publisher countries.`
         : `This section ranks stories from the last ${state.hours} hours of English-language reporting. Each has at least three sites covering it. Headlines, publishers’ sections and GDELT topics help identify the subject.`,
       "Top now weighs the range of reporting, how recently new outlets joined and signs of public impact described in different headlines. Repeated headlines count less. Similar stories are spaced out near the top.",
+      "Where available, repeated phrases in GDELT Web NGrams help identify topics and related coverage. A phrase match alone cannot put a story on the front page.",
       "Times show when GDELT first saw a report. An earlier publication date counts toward its age when available. Countries refer to publishers. Grouping and ranking are automatic and can make mistakes. Search includes other languages.",
     ];
   }
   const lines = ["Reports with similar headlines are shown as one story. This is done by a program, so now and then a story is split or two are joined."];
-  if (data.archiveOnly) lines.push("Only archived headlines and summaries are searched for this view.");
+  if (data.webNgrams) {
+    const { from, to } = data.webNgrams;
+    const stamp = (t: number) => new Date(t).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+    lines.push(`Alongside headlines and summaries, we searched GDELT Web NGrams from ${stamp(from)} to ${stamp(to)}. Coverage can have gaps.`);
+    lines.push('“In article text” means GDELT found the words inside the article. A mention may be brief. Use quotation marks for a phrase of up to four words.');
+    if (data.pending) lines.push("GDELT’s full search may add more reports.");
+  } else if (data.archiveOnly) lines.push("Only archived headlines and summaries are searched for this view.");
   else if (data.pending) {
     lines.push("So far these match in the headline or summary. GDELT's own search also reads the full text of articles. It is slower, and what it finds is added here by itself.");
   } else {

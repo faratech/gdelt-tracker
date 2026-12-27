@@ -1,5 +1,7 @@
 import { getDomain } from "tldts";
 import { classify, type Assignment, type Section } from "../shared/sections.ts";
+import { idOf } from "../shared/links.ts";
+import type { Signals } from "./ngramTerms.ts";
 import { headlineWords } from "../shared/stories.ts";
 import { HOUR } from "../shared/time.ts";
 import type { Article } from "../shared/types.ts";
@@ -39,7 +41,8 @@ export function isPressRelease(article: Article): boolean {
 
 /** Reduce echoes of a wire headline, mirror sites and repeated updates by
  * the same publisher. One recent pickup cannot reset the age of an old story. */
-export function assess(articles: Article[], now: number, topics?: ReadonlyMap<string, number>): Candidate {
+export function assess(articles: Article[], now: number, topics?: ReadonlyMap<string, number>,
+  signals?: ReadonlyMap<string, Signals>): Candidate {
   const sites = new Set<string>(), countries = new Set<string>();
   const unique: Article[] = [];
   const headlines = new Set<string>(), fresh = new Set<string>();
@@ -49,11 +52,19 @@ export function assess(articles: Article[], now: number, topics?: ReadonlyMap<st
   const impact = new Set<string>();
   let recent = 0, previous = 0, releases = 0, last = 0, second = 0;
   const paths = new Set<string>();
+  const phraseCounts = new Map<number, number>();
+  let profiled = 0, phraseTotal = 0;
   for (const article of articles) {
     const site = getDomain(article.domain, { allowPrivateDomains: true }) ?? article.domain;
     if (sites.has(site)) continue;
     sites.add(site);
     unique.push(article);
+    const phrases = signals?.get(idOf(article.url))?.phrases;
+    if (phrases && phrases.length >= 8) {
+      profiled++;
+      phraseTotal += phrases.length;
+      for (const id of phrases) phraseCounts.set(id, (phraseCounts.get(id) ?? 0) + 1);
+    }
     if (isPressRelease(article)) releases++;
     if (URL.canParse(article.url)) {
       const path = new URL(article.url).pathname;
@@ -93,7 +104,11 @@ export function assess(articles: Article[], now: number, topics?: ReadonlyMap<st
   // points to the same syndication network, even with edited headlines.
   const network = sites.size >= 3 && paths.size > 0 && paths.size <= Math.min(6, sites.size / 2) && headlines.size <= 4;
   const release = releases >= 2 && releases * 2 >= sites.size && headlines.size <= Math.max(2, sites.size / 4);
-  const diversity = network && echoed ? 0.39 : echoed || network ? 0.68 : 1;
+  // Different headlines can still carry the same wire story. Require
+  // substantial agreement across a majority of sites, not a single name.
+  const shared = [...phraseCounts.values()].filter((n) => n >= 0.85 * profiled).length;
+  const copies = profiled >= 3 && profiled >= sites.size * 0.6 && shared >= 8 && shared * profiled >= 0.8 * phraseTotal;
+  const diversity = (network || copies) && echoed ? 0.39 : echoed || network || copies ? 0.68 : 1;
   const breadth = 2.6 * Math.log2(1 + headlines.size) + 1.2 * Math.log2(1 + countries.size)
     + 0.55 * Math.log2(1 + sites.size);
   const acceleration = Math.max(0, (recent - previous) / (recent + previous + 2));
@@ -105,7 +120,7 @@ export function assess(articles: Article[], now: number, topics?: ReadonlyMap<st
   const salient = [...terms].filter(([, n]) => n >= required)
     .sort((a, b) => b[1] - a[1]).slice(0, 10).map(([term]) => term);
   return {
-    articles: unique, assignments: classify(unique, topics), sites: sites.size, countries: countries.size,
+    articles: unique, assignments: classify(unique, topics, signals), sites: sites.size, countries: countries.size,
     context: new Set([...context].filter(([, count]) => count >= Math.max(2, excerpts.size / 5)).map(([word]) => word)),
     impact: impact.size >= 2 ? 1 + 0.12 * impact.size / headlines.size : 1,
     distinct: headlines.size, release, last, age, breadth: breadth * diversity, momentum: momentum * diversity, terms: new Set(salient),

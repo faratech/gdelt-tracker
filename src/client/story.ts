@@ -170,7 +170,7 @@ export class StoryPage {
     return h(
       "li",
       { className: this.events.prefers(article) ? "is-preferred" : "" },
-      h("p", { className: "meta" }, site, article.country !== "" && h("span", null, article.country), age(article.seenAt, now), this.swap(state, article), outletButton(article.domain)),
+      h("p", { className: "meta" }, site, article.country !== "" && h("span", null, article.country), age(article.seenAt, now), article.inText && h("span", null, "Matched in article text"), this.swap(state, article), outletButton(article.domain)),
       own.toLowerCase() !== title.toLowerCase() && h("p", { className: "own-title", dir: "auto" }, ...marked(own, words)),
       h("p", { className: "account-text", dir: "auto" }, ...marked(summaryOf(state, article), words)),
       others,

@@ -40,7 +40,7 @@ export function setUpSearch(state: State, search: (query: SearchQuery) => void, 
     if (custom && !to.value) to.value = today;
     hint.textContent = status?.mode === "search"
       ? "The archive is disabled. Use a rolling period without a domain or language."
-      : `Dates, domain and language search archived headlines and summaries.${available ? ` Available from ${from.min} UTC, subject to coverage.` : ""}`;
+      : `Dates, domain and language search the archive, including recent article text matches where available.${available ? ` Available from ${from.min} UTC, subject to coverage.` : ""}`;
   }
 
   function open(blank = false): void {

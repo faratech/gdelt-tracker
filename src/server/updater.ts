@@ -47,6 +47,7 @@ export interface Status {
   added: boolean;
   latestFile?: number | null;
   metadataBatches?: number;
+  gramVersion?: number;
 }
 
 /** Copies GDELT's article lists into a store. Unlike GDELT's search, these files are not rationed. */
@@ -181,12 +182,7 @@ export class Updater {
       const kept = this.store.note("outlets");
       const file = kept ? gunzipSync(kept) : await this.getFile(OUTLETS);
       if (!file) throw new Error("the list is gone");
-      const outlets = new Map<string, string>();
-      for (const line of file.toString("utf8").split("\n")) {
-        const [domain, , name] = line.split("\t");
-        const country = findCountry(name);
-        if (domain && country) outlets.set(domain, country.name);
-      }
+      const outlets = outletMap(file);
       if (!kept) this.store.setNote("outlets", gzipSync(file));
       this.outlets = outlets;
     } catch (error) {
@@ -234,11 +230,21 @@ export class Updater {
   }
 }
 
+export function outletMap(file: Buffer): Map<string, string> {
+  const outlets = new Map<string, string>();
+  for (const line of file.toString("utf8").split("\n")) {
+    const [domain, , name] = line.split("\t");
+    const country = findCountry(name);
+    if (domain && country) outlets.set(domain, country.name);
+  }
+  return outlets;
+}
+
 const field = (value: unknown): string => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "");
 
 const languages = new Intl.DisplayNames("en", { type: "language" });
 
-function languageName(code: string): string {
+export function languageName(code: string): string {
   // GDELT's search does not tell the two kinds of Chinese apart.
   if (code.startsWith("zh")) return "Chinese";
   try {

@@ -1,19 +1,21 @@
 import { Worker } from "node:worker_threads";
 import type { SearchQuery } from "../shared/query.ts";
+import { GRAM_DELAY, GRAM_WINDOW, gramQuery, type GramIndex, type GramNews } from "./ngramIndex.ts";
 import { MINUTE, TIMESPANS } from "../shared/time.ts";
-import type { Article } from "../shared/types.ts";
+import type { Article, NewsResponse } from "../shared/types.ts";
 import type { Knowledge } from "./knowledge.ts";
 import { Reader } from "./reader.ts";
 import { toMatch } from "./match.ts";
 import { bounds } from "../shared/search.ts";
 import { scorer } from "./relevance.ts";
-import { isDamaged, Store } from "./store.ts";
+import { isDamaged, QUARTER, Store } from "./store.ts";
 import type { Status } from "./updater.ts";
 
 const MAX_FOUND = 2000;
 
 export interface Found {
   articles: Article[];
+  webNgrams?: NewsResponse["webNgrams"];
   /** There were more matches than are given. */
   capped: boolean;
   updatedAt: number;
@@ -23,8 +25,8 @@ export interface Found {
 
 /**
  * The last days of GDELT's article lists, searched on this server in
- * milliseconds. They have headlines and summaries only, where GDELT searches
- * the full text of articles, so this finds fewer.
+ * milliseconds. A separate index of Web NGrams can supply recent
+ * article text matches beyond the headlines and summaries.
  */
 export class Archive {
   private store: Store;
@@ -32,6 +34,10 @@ export class Archive {
   private readonly now: () => number;
   private status: Status | null = null;
   knowledge?: Knowledge;
+  /** Only the search worker reads phrase postings. Editorial signals
+   * on the HTTP thread contain no text or index buckets. */
+  gramReader?: GramIndex;
+  webNgrams?: GramNews;
   private ready!: () => void;
   /** Settles once there is enough to answer from. */
   readonly loaded = new Promise<void>((resolve) => (this.ready = resolve));
@@ -66,6 +72,7 @@ export class Archive {
     this.store = store;
     this.status = null;
     this.knowledge = undefined;
+    this.webNgrams = undefined;
   }
 
   /** Every recent article in one language, newest first. */
@@ -75,7 +82,8 @@ export class Archive {
 
   async find(query: SearchQuery): Promise<Found | null> {
     if (!this.status) return null;
-    return this.reader ? this.reader.find(query, this.status, this.now()) : this.search(query);
+    const status = this.webNgrams?.batches ? { ...this.status, gramVersion: this.webNgrams.entries } : this.status;
+    return this.reader ? this.reader.find(query, status, this.now()) : this.search(query);
   }
 
   /** Newest matches first, or null if this cannot answer the search. */
@@ -97,7 +105,60 @@ export class Archive {
       titles.add(key);
       articles.push({ ...article, relevance: score(article.title) });
     }
-    return this.status && { articles, capped: false, updatedAt, coveredFrom };
+    if (!this.status) return null;
+    const result: Found = { articles, capped: false, updatedAt, coveredFrom };
+    if (this.gramReader) {
+      try {
+        this.supplement(query, since, range?.to, this.gramReader, result, urls, titles);
+      } catch {
+        // Damage to a disposable auxiliary index must never reset news.db.
+        this.gramReader.close();
+        this.gramReader = undefined;
+      }
+    }
+    return result;
+  }
+
+  private supplement(query: SearchQuery, since: number, until: number | undefined, grams: GramIndex, result: Found,
+    urls: Set<string>, titles: Set<string>): void {
+    const keys = gramQuery(query.q);
+    if (!keys) return;
+    const now = this.now();
+    const after = Math.max(since, now - GRAM_WINDOW);
+    const start = Math.ceil(after / QUARTER) * QUARTER;
+    const files = new Set(grams.batches().map((b) => b.at).filter((at) => at >= start && (until === undefined || at < until)));
+    if (!files.size) return;
+    const ready = this.store.articleFiles(start).filter((at) => at <= now - GRAM_DELAY && (until === undefined || at < until));
+    // Avoid a second live API search when the eligible short window
+    // is indexed. Older searches and gaps still get the normal fallback.
+    const covered = since >= now - GRAM_WINDOW && !!ready.length && ready.every((at) => files.has(at)) &&
+      Math.max(...files) >= Math.min(now, until ?? now) - QUARTER - GRAM_DELAY - 2 * MINUTE;
+    result.webNgrams = { from: Math.min(...files), to: Math.max(...files), covered };
+    const score = scorer(query.q);
+    for (const batch of grams.lookup(keys, after, until)) {
+      const pending = batch.articles.filter((a) => !urls.has(a.url));
+      if (!pending.length) continue;
+      const local = new Map([...this.store.byUrl(batch.at, pending.map((a) => a.url))].map((a) => [a.url, a]));
+      for (const item of pending) {
+        // TOC can include a URL missing from GAL or a provisional
+        // metadata batch. Never let the fallback bypass source filters.
+        const article = local.get(item.url) ?? { ...item, seenAt: Math.floor(batch.at / QUARTER) * QUARTER };
+        if (!article.title || (query.country && article.country !== query.country.name)) continue;
+        if (query.language && article.language.toLowerCase() !== query.language.toLowerCase()) continue;
+        if (query.domain && article.domain.toLowerCase() !== query.domain && !article.domain.toLowerCase().endsWith("." + query.domain)) continue;
+        const key = `${article.domain} ${article.title.toLowerCase()}`;
+        if (urls.has(article.url) || titles.has(key)) continue;
+        if (result.articles.length === MAX_FOUND) {
+          result.capped = true;
+          break;
+        }
+        urls.add(article.url);
+        titles.add(key);
+        result.articles.push({ ...article, inText: true, relevance: score(article.title) });
+      }
+      if (result.capped) break;
+    }
+    result.articles.sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0));
   }
 
   /** Pass on what is read. A damaged file ends the reading and is reported, and searches go to GDELT meanwhile. */
@@ -118,6 +179,23 @@ export type Message = Status | { knowledge: Knowledge } | "damaged";
 /** Open the archive in this file, and keep it up to date on a thread of its own. */
 export function openArchive(path: string, days: number): Archive {
   const archive = new Archive(new Store(path), Date.now, path);
+  const startGrams = (): void => {
+    const worker = new Worker(new URL("./ngram-worker.js", import.meta.url), {
+      workerData: path, resourceLimits: { maxOldGenerationSizeMb: 384, stackSizeMb: 4 },
+    });
+    worker.on("message", (news: GramNews) => {
+      const changed = archive.webNgrams?.entries !== news.entries;
+      archive.webNgrams = news;
+      if (changed && news.batches && archive.progress) archive.onArticles();
+    });
+    worker.on("error", () => console.warn("The Web NGrams worker stopped. The main archive remains available."));
+    worker.on("exit", () => {
+      archive.webNgrams = undefined;
+      setTimeout(startGrams, 5 * MINUTE).unref();
+    });
+    worker.unref();
+  };
+  if (process.env.GDELT_NGRAMS !== "0") startGrams();
   const begin = (): void => {
     const worker = new Worker(new URL("./archive-worker.js", import.meta.url), { workerData: { path, days } });
     let damaged = false;

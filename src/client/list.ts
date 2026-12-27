@@ -169,7 +169,7 @@ export class StoryList {
     const { title } = headline(state, story.lead);
     const minutes = Math.floor((now - (seen[0]?.seenAt ?? 0)) / 60_000);
     const kept = sameStory(state.kept, story) !== undefined;
-    return JSON.stringify([title, story.lead.url, seen.map((a) => a.url), outlets, countries, gained, minutes, large, kept, words,
+    return JSON.stringify([title, story.lead.url, story.lead.inText, seen.map((a) => a.url), outlets, countries, gained, minutes, large, kept, words,
       this.events.prefers(story.lead), state.country, state.english, state.summaries.size, state.aiAvailable && !isSaved(state), state.newsDesk, breaking]);
   }
 
@@ -187,6 +187,8 @@ export class StoryList {
     const kicker = h("div", { className: "kicker" },
       h("span", { className: "section-label" }, section),
       age(seen[0]?.seenAt ?? null, now),
+      state.view === "search" && story.lead.inText && h("span", { className: "text-match",
+        title: "GDELT Web NGrams matched your search in this article. The headline and summary may use different wording." }, "In article text"),
       breaking > 0 && h("b", { className: "breaking", title: "Coverage grew across multiple countries and headlines" }, `Breaking · ${breaking} new outlets in 1h`),
     );
     const publishers = namesOf(seen, story.lead, prefers);

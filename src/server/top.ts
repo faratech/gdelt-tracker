@@ -5,6 +5,7 @@ import { HOUR } from "../shared/time.ts";
 import type { Article, Highlight, NewsroomStatus, Topic, TopResponse } from "../shared/types.ts";
 import type { Archive } from "./archive.ts";
 import { assess, isPressRelease, lineup, type Candidate } from "./ranking.ts";
+import type { Signals } from "./ngramTerms.ts";
 import { addSupportingReports } from "./supporting.ts";
 
 export const TOP_HOURS = 12;
@@ -44,12 +45,13 @@ export interface EditionLists {
   sections: Record<Section, Article[][]>;
   candidates: number;
   supportingReports: number;
+  phraseReports: number;
 }
 
 /** Every section chooses its own leads. Never truncate the subject pool
  * to the global most-covered stories before looking for specialist news. */
 export async function topStories(articles: Iterable<Article>, bar = BAR, now = Date.now(),
-  topics?: ReadonlyMap<string, number>): Promise<EditionLists> {
+  topics?: ReadonlyMap<string, number>, signals?: ReadonlyMap<string, Signals>): Promise<EditionLists> {
   const stories = await inTurns(grouping(articles));
   const minimum = Math.min(SECTION_OUTLETS, bar.outlets);
   const eligible = stories.filter((s) => s.outlets >= minimum && isNews(s.lead.title));
@@ -58,7 +60,7 @@ export async function topStories(articles: Iterable<Article>, bar = BAR, now = D
     const pool: Candidate[] = [];
     for (const story of merged) {
       yield;
-      const candidate = assess(onePerOutlet(story.articles), now, topics);
+      const candidate = assess(onePerOutlet(story.articles), now, topics, signals);
       if (candidate.sites >= minimum) pool.push(candidate);
     }
     const wide = pool.filter((s) => s.sites >= bar.outlets && s.countries >= bar.countries);
@@ -68,10 +70,11 @@ export async function topStories(articles: Iterable<Article>, bar = BAR, now = D
       yield;
       sections[name] = lineup(pool, name, MAX_IN_SECTION);
     }
+    const coverage = signals && { signals, found: new Set<string>() };
     const supportingReports = yield* addSupportingReports(allStories({ top, sections }),
       stories.filter((s) => s.outlets < minimum),
-      (a) => isNews(a.title) && !isPressRelease(a) && !/\b(?:in photos|live updates|opinion|gallery|podcast)\b/iu.test(a.title));
-    return { top, sections, candidates: pool.length, supportingReports };
+      (a) => isNews(a.title) && !isPressRelease(a) && !/\b(?:in photos|live updates|opinion|gallery|podcast)\b/iu.test(a.title), coverage);
+    return { top, sections, candidates: pool.length, supportingReports, phraseReports: coverage?.found.size ?? 0 };
   }
   return inTurns(rank());
 }
@@ -304,9 +307,10 @@ export class TopStories {
     const started = Date.now();
     const articles: Article[] = [];
     const graph = this.archive.knowledge;
-    const { matched, older } = await inTurns(collect(this.archive.recent(TOP_HOURS * HOUR, "English"),
-      articles, this.allowed, started - TOP_HOURS * HOUR, graph?.topics));
-    const stories = await topStories(articles, BAR, started, graph?.topics);
+    const signals = this.archive.webNgrams?.signals;
+    const { matched, older, phrases, phraseTopics } = await inTurns(collect(this.archive.recent(TOP_HOURS * HOUR, "English"),
+      articles, this.allowed, started - TOP_HOURS * HOUR, graph?.topics, signals));
+    const stories = await topStories(articles, BAR, started, graph?.topics, signals);
     // Their pages come first, so that every link on the home page leads somewhere.
     const leads = sectionLeads(stories);
     const edition = allStories(stories, leads);
@@ -318,6 +322,7 @@ export class TopStories {
     this.stats = {
       asOf: this.latest.fetchedAt, windowHours: TOP_HOURS, articles: articles.length, olderArticles: older,
       candidates: stories.candidates, supportingReports: stories.supportingReports,
+      phraseReports: stories.phraseReports, phraseMatches: phrases, phraseTopics,
       latestTopicFile: graph?.latest || null, topicMatches: matched,
       sections: Object.fromEntries(Object.entries(stories.sections).map(([name, groups]) => [name, groups.length])),
     };
@@ -326,16 +331,20 @@ export class TopStories {
 }
 
 function* collect(from: Generator<Article>, into: Article[], allowed: (article: Article) => boolean,
-  since: number, topics?: ReadonlyMap<string, number>): Generator<void, { matched: number; older: number }> {
-  let matched = 0, older = 0;
+  since: number, topics?: ReadonlyMap<string, number>, signals?: ReadonlyMap<string, Signals>) {
+  let matched = 0, older = 0, phrases = 0, phraseTopics = 0;
   for (const article of from) {
     yield;
     if (!allowed(article)) continue;
     if (article.publishedAt && article.publishedAt < since) older++;
     else {
       into.push(article);
-      if (topics?.has(idOf(article.url))) matched++;
+      const key = idOf(article.url);
+      if (topics?.has(key)) matched++;
+      const match = signals?.get(key);
+      if (match) phrases++;
+      if (match?.sections) phraseTopics++;
     }
   }
-  return { matched, older };
+  return { matched, older, phrases, phraseTopics };
 }

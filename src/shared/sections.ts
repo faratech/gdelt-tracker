@@ -67,7 +67,8 @@ type Filing = Pick<Article, "title" | "url"> & Partial<Pick<Article, "summary">>
 /** File the story once, with a second section for genuine crossovers.
  * Each publisher gets one vote per channel. A lone tag or one stray
  * headline in a large story cannot cause a second placement. */
-export function classify(articles: Filing[], topics?: ReadonlyMap<string, number>): Assignment[] {
+export function classify(articles: Filing[], topics?: ReadonlyMap<string, number>,
+  phrases?: ReadonlyMap<string, { sections: number }>): Assignment[] {
   if (!articles.length) return [];
   const folders = new Map<Section, number>(), titles = new Map<Section, number>(), tags = new Map<Section, number>();
   const excerpts = new Map<Section, number>();
@@ -79,8 +80,11 @@ export function classify(articles: Filing[], topics?: ReadonlyMap<string, number
       add(folders, folder);
       filed++;
     }
-    const mask = topics?.get(idOf(url));
-    if (mask !== undefined) matched++;
+    // One publisher has one vote, even when both GDELT feeds agree.
+    const key = idOf(url);
+    const graph = topics?.get(key);
+    const mask = (graph ?? 0) | (phrases?.get(key)?.sections ?? 0);
+    if (graph !== undefined || mask) matched++;
     const text = title.replace(/\bmade in chelsea\b/giu, "TV show");
     if (/\b(?:stampede|crowd crush|killed|shooting|stabbing|murder|airstrike|militant attack|body (?:of|found)|found dead|bus crash|car crash|killing|drown(?:ed|ing))\b/iu.test(text)) emergencies++;
     if (WORDS.sport.test(text) || WORDS.culture.test(text) || folder === "sport" || folder === "culture") personalHealth++;

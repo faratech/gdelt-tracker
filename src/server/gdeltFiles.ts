@@ -29,13 +29,13 @@ export async function announcement(url: string, request: typeof fetch): Promise<
 
 /** An edge cache can retain a pre-publication 404 for an hour. Skip
  * repeated requests while it is fresh, but allow for a different cache. */
-export function downloads(request: typeof fetch = fetch, now = Date.now): GetFile {
+export function downloads(request: typeof fetch = fetch, now = Date.now, maxBytes = MAX_FILE): GetFile {
   const misses = new Map<string, number>();
   return async (url) => {
     if ((misses.get(url) ?? 0) > now()) return null;
     misses.delete(url);
     const response = await request(url, { redirect: "error", signal: AbortSignal.timeout(25_000) });
-    if (!response.ok || !response.body || Number(response.headers.get("content-length")) > MAX_FILE) {
+    if (!response.ok || !response.body || Number(response.headers.get("content-length")) > maxBytes) {
       await response.body?.cancel();
       if (response.status !== 404) throw new Error(`GDELT file unavailable (HTTP ${response.status}).`);
       const ttl = Number(/\bmax-age=(\d+)/i.exec(response.headers.get("cache-control") ?? "")?.[1]);
@@ -52,7 +52,7 @@ export function downloads(request: typeof fetch = fetch, now = Date.now): GetFil
       const { done, value } = await reader.read();
       if (done) return Buffer.concat(parts);
       size += value.length;
-      if (size > MAX_FILE) {
+      if (size > maxBytes) {
         await reader.cancel();
         throw new Error("GDELT file exceeds the download limit.");
       }

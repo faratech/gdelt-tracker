@@ -820,6 +820,7 @@ body:not(.home-feed) #days { display: none; }
   text-transform: uppercase;
   font-weight: 730;
 }
+.kicker .text-match { font-weight: 600; }
 .kicker .age::before { display: none; }
 .kicker .age { border-left: 1px solid var(--line); padding-left: 0.8rem; line-height: 1.05; }
 

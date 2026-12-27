@@ -228,6 +228,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         localSummaries: briefings?.local ?? false,
         openRouterSummaries: briefings?.router ?? false,
         newsDesk: !!service,
+        ...(archive?.webNgrams && { webNgrams: {
+          latest: archive.webNgrams.latest, oldest: archive.webNgrams.oldest, batches: archive.webNgrams.batches,
+          documents: archive.webNgrams.documents, entries: archive.webNgrams.entries,
+        } }),
         ...(top?.status && { newsroom: top.status }),
         ...(service && { newsDeskCoverage: service.editor.coverage() }),
         ...metrics.snapshot(),
@@ -527,7 +531,7 @@ async function joined(query: SearchQuery, full: NewsResponse | undefined): Promi
     stale: false,
     sample: false,
     translates: translator !== null,
-    pending: true,
+    pending: !quick.webNgrams?.covered,
     capped: false,
     coveredFrom: null,
     articles: [],
@@ -544,6 +548,7 @@ async function joined(query: SearchQuery, full: NewsResponse | undefined): Promi
   const reached = quick.capped ? (quick.articles.at(-1)?.seenAt ?? 0) : quick.coveredFrom;
   return {
     ...base,
+    ...(quick.webNgrams && { webNgrams: quick.webNgrams }),
     fetchedAt: Math.max(base.fetchedAt, quick.updatedAt),
     capped: base.capped || quick.capped,
     coveredFrom: !complete && reached > start + HOUR ? reached : null,

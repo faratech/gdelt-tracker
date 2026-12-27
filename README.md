@@ -76,6 +76,7 @@ All settings are environment variables, and all are optional.
 | `STORY_DAYS` | `365` | Days to keep the page of a story after its last report. `0` keeps them for good |
 | `ARCHIVE_DAYS` | `7` | Days of news to keep, minimum 1. Longer retention uses more disk and download bandwidth. |
 | `GDELT_THEMES` | on | Set to `0` to skip Global Knowledge Graph topic files. Publisher sections and headline matching still work. |
+| `GDELT_NGRAMS` | on | Set to `0` to skip local Web NGrams downloads, indexing, search and editorial signals. |
 | `GDELT_METADATA` | on | Set to `0` to skip the Global Embedded Metadata Graph when an Article List batch is late. |\n| `GDELT_RSS` | on | Set to `0` to check the usual Article List file times without consulting the RSS channel timestamp. |
 | `TRANSLATE` | on | Set to `0` to turn translation off |
 | `TRANSLATE_DIR` | a temporary folder | Where to keep downloaded translation models |
@@ -138,10 +139,21 @@ Run a single instance. The cache and the spacing between GDELT requests are kept
 
 ## How a search works
 
-1. **Straight away**, a read-only SQLite worker searches local headlines and summaries. Identical simultaneous requests share work. A short cache holds up to 12 answers and tracks archive progress and quarter-hour changes. The copy comes from the [article lists](https://blog.gdeltproject.org/announcing-the-gdelt-article-list-rss-feed/) GDELT publishes as files.
-2. **When GDELT answers**, its own results are added. They take longer, but GDELT searches the full text of articles in every language.
+1. **Straight away**, a read-only SQLite worker searches local headlines, summaries and recent [Web NGrams](https://blog.gdeltproject.org/using-the-new-web-ngrams-dataset-to-find-relevant-coverage/). Identical simultaneous requests share work. A short cache holds up to 12 answers and tracks archive progress and quarter-hour changes. The copy comes from the [article lists](https://blog.gdeltproject.org/announcing-the-gdelt-article-list-rss-feed/) GDELT publishes as files.
+2. When the phrase index covers the eligible batches of a short search, the page can finish locally. Otherwise, GDELT’s own full-text results can supplement those matches.
 
 If GDELT is busy, the first results stay and the page says what is missing. Searches using GDELT's own operators, such as `theme:` or `tone>5`, go only to GDELT.
+
+### Searching inside articles with Web NGrams
+
+GDELT’s [Web NGrams guide](https://blog.gdeltproject.org/using-the-new-web-ngrams-dataset-to-find-relevant-coverage/) describes a temporary feed. A worker downloads the paired `.toc.json.gz` and `.ngrams.txt.gz` files for actual article release minutes, starting five minutes after the file timestamp. The worker indexes newer batches first. Gaps are retried. Each file’s numeric document IDs apply only to its own table of contents. The archive looks up the exact URL in that minute, with the table of contents as a fallback. Publisher, date, language, country and removal filters still apply.
+
+The [parser](src/server/ngramTerms.ts) processes the compressed histogram one document at a time. The [search index](src/server/ngramIndex.ts) keeps unordered phrase fingerprints and news card metadata. It retains no article bodies, positions or reconstructed passages. Searches include up to eight terms and quoted phrases of one to four words in the original language. Matching folds case and normalizes punctuation at word boundaries. It may miss variants or phrases split across scripts. Complex expressions, exclusions and longer quotes keep the existing search path. A mention can be incidental.
+
+- `news.db.webgrams` is disposable. The target is 12 hours, with a 3 GiB limit on indexed data, plus SQLite pages and journal. The worker pauses new downloads if free disk space falls below 2 GiB. For scale, one 72-batch sample occupied about 1.2 GiB on disk. Network and storage use vary with news volume.
+- Section placement uses repeated subject phrases from multiple publishers alongside the usual editorial signals. The same outlet’s GKG tags and phrase evidence count once. Agreement across many repeated phrases can identify syndicated copy with different headlines.
+- A supporting report can qualify through two shared headline terms and multiple repeated phrases shared with two original sites. This happens after ranking. Phrase counts cannot serve as article text, quotations or evidence in a generated report. The news desk still reads the available publisher pages.
+- `GET /api/status` exposes aggregate `webNgrams` batch, document and index entry counts. The `newsroom` fields `phraseMatches`, `phraseTopics` and `phraseReports` track eligible articles with editorial signals, those with section cues and additional reports found through phrase overlap.
 
 ### The news archive
 
@@ -261,7 +273,7 @@ The model may charge per request and may retain submitted text. Choose the provi
 | `quick` | no | `1` uses the archive and cached results, never requests a new GDELT full-text search, and sends `204` when neither has an answer |
 | `refresh` | no | `1` asks GDELT again if the cached answer is over 2 minutes old |
 
-The reply is a `NewsResponse` and errors are an `ErrorResponse`, both defined in [`src/shared/types.ts`](src/shared/types.ts). Date, domain and language constraints set `archiveOnly: true` and `pending: false`. They require an archive and cannot be combined with GDELT-only operators. Dates after today, invalid dates and periods entirely outside retention return `400`. Check `coveredFrom` and `capped` for partial results.
+The reply is a `NewsResponse` and errors are an `ErrorResponse`, both defined in [`src/shared/types.ts`](src/shared/types.ts). Date, domain and language constraints set `archiveOnly: true` and `pending: false`. They require an archive and cannot be combined with GDELT-only operators. Dates after today, invalid dates and periods entirely outside retention return `400`. Check `coveredFrom` and `capped` for partial results. `webNgrams` identifies the first and last indexed release in the query window and whether eligible local batches were covered. `inText: true` identifies an article added by a phrase match.
 
 `GET /api/translations` takes the same parameters for an existing search. It streams newline-delimited JSON lists of `Translation`. Repeat `url` for up to 24 articles to request their summaries. Missing translations leave the original visible and can be retried.
 

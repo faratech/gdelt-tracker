@@ -10,6 +10,8 @@ export interface Article {
   seenAt: number | null;
   /** Earlier publication time supplied by the Article List, when available for ranking. */
   publishedAt?: number;
+  /** Matched in GDELT's phrase counts beyond headline and summary. */
+  inText?: true;
   image: string | null;
   domain: string;
   language: string;
@@ -21,8 +23,10 @@ export interface Article {
 
 export interface NewsResponse {
   query: { q: string; timespan: string; country: string | null };
-  /** Only matching article list entries, without a full-text request. */
+  /** Only archive matches, including any indexed Web NGrams. */
   archiveOnly?: boolean;
+  /** Included local Web NGrams coverage. Legacy search can supplement gaps. */
+  webNgrams?: { from: number; to: number; covered: boolean };
   /** When GDELT answered, in epoch milliseconds. */
   fetchedAt: number;
   /** True when GDELT could not be reached and this is an earlier answer. */
@@ -32,7 +36,7 @@ export interface NewsResponse {
   /** True when /api/translations can translate the headlines. */
   translates: boolean;
   /**
-   * True when these are only the server's own matches, by headline and summary.
+   * True while GDELT can still supplement local matches.
    * Ask again with wait=1 to add GDELT's full-text results.
    */
   pending: boolean;
@@ -129,6 +133,9 @@ export interface NewsroomStatus {
   candidates: number;
   olderArticles: number;
   supportingReports: number;
+  phraseMatches: number;
+  phraseTopics: number;
+  phraseReports: number;
   latestTopicFile: number | null;
   topicMatches: number;
   sections: Record<string, number>;
@@ -153,6 +160,7 @@ export interface ServiceStatus {
   checkedAt: number | null;
   latestFile: number | null;
   metadataBatches?: number;
+  webNgrams?: { latest: number; oldest: number; batches: number; documents: number; entries: number };
   coveredFrom: number | null;
   translations: boolean;
   summaries: boolean;

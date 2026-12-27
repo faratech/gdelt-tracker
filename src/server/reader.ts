@@ -40,7 +40,7 @@ export class Reader {
   }
 
   find(query: SearchQuery, progress: Status, now = Date.now()): Promise<Found | null> {
-    const key = JSON.stringify([queryKey(query), progress.updatedAt, progress.coveredFrom, Math.ceil(now / QUARTER)]);
+    const key = JSON.stringify([queryKey(query), progress.updatedAt, progress.coveredFrom, progress.gramVersion, Math.ceil(now / QUARTER)]);
     const cached = this.cache.get(key, 30_000);
     if (cached) return Promise.resolve(cached);
     const waiting = this.pending.get(key);

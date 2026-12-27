@@ -76,6 +76,7 @@ const server = {
     server: "src/server/index.ts",
     "search-worker": "src/server/searchWorker.ts",
     "archive-worker": "src/server/archiveWorker.ts",
+    "ngram-worker": "src/server/ngramWorker.ts",
     "publisher-worker": "src/server/desk/sourceWorker.ts",
     "preview-worker": "src/server/previewWorker.ts",
     "translate-worker": "src/server/translate/worker.ts",

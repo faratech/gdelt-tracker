@@ -148,6 +148,27 @@ describe("filing stories into sections", () => {
     assert.deepEqual(classify(confirmed, new Map([tags.entries().next().value!])), []);
   });
 
+  it("requires a second publisher even if one article has both GKG and Web NGrams evidence", () => {
+    const group = reports("extra hours for residents", 4).map((a) => ({ ...a, summary: "A longer vaccination program starts next week." }));
+    const health = sectionBit("health");
+    const graph = new Map([[idOf(group[0]!.url), health]]);
+    const signals = new Map([[idOf(group[0]!.url), { sections: health, phrases: [] }]]);
+    assert.deepEqual(classify(group, graph, signals), []);
+    signals.set(idOf(group[1]!.url), { sections: health, phrases: [] });
+    assert.deepEqual(classify(group, graph, signals).map((a) => a.section), ["health"]);
+    assert.deepEqual(classify(group.map((a) => ({ ...a, summary: "" })), graph, signals), []);
+  });
+
+  it("reduces the weight of widely copied wording even with different headlines", () => {
+    const group = reports("bridge expansion");
+    const repeated = Array.from({ length: 16 }, (_, i) => i);
+    const signals = new Map(group.map((a) => [idOf(a.url), { sections: 0, phrases: repeated }]));
+    const baseline = assess(group, now);
+    const copies = assess(group, now, undefined, signals);
+    assert.ok(copies.breadth < baseline.breadth && copies.momentum < baseline.momentum);
+    assert.equal(assess(group, now, undefined, new Map([...signals].slice(0, 2))).breadth, baseline.breadth);
+  });
+
   it("avoids health and finance placements from incidental mentions", () => {
     const event = reports("crowd crush", 6).map((a) => ({ ...a,
       title: "Crowd crush leaves dozens injured during festival in the West Bank",
@@ -203,6 +224,20 @@ describe("additional sources after ranking", () => {
     assert.equal(await match([story], [{ ...report, url: story[0]!.url }]), 0);
     assert.equal(await match([story], [local(report.title, "", "city.paper0.test")]), 0);
     assert.equal(await match([story], [report, local(report.title, "", "city.local.test")]), 1);
+  });
+
+  it("matches alternative headlines when three repeated phrases link the new source to two accounts", async () => {
+    const group = original("Belmont bridge closure diverts traffic");
+    const item = local("Belmont bridge faces lengthy repairs");
+    const found = new Set<string>();
+    const signals = new Map([group[0]!, item].map((a) => [idOf(a.url), { sections: 0, phrases: [9, 11, 12, 50] }]));
+    const add = () => inTurns(addSupportingReports([group], [toStory([item])], () => true, { signals, found }));
+    assert.equal(await add(), 0);
+    signals.set(idOf(group[1]!.url), { sections: 0, phrases: [11, 12, 34] });
+    assert.equal(await add(), 0);
+    signals.set(idOf(group[1]!.url), { sections: 0, phrases: [9, 11, 12] });
+    assert.equal(await add(), 1);
+    assert.deepEqual([...found], [item.url]);
   });
 
   it("uses only original accounts to corroborate matches and bounds additional reading", async () => {

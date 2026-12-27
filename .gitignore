@@ -7,3 +7,4 @@ dist/
 *.env
 openrouter-api-key
 reports.db*
+*.webgrams*

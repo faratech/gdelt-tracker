@@ -96,6 +96,12 @@ export class Store {
     return new Set(this.sql("SELECT time FROM files").all().map((row) => Number(row.time)));
   }
 
+  /** Only fetch phrase files for actual article batches, including
+   * unusual minutes and those recovered from embedded metadata. */
+  articleFiles(since: number): number[] {
+    return this.sql("SELECT time FROM files WHERE found > 0 AND time >= ? ORDER BY time DESC").all(since).map((row) => Number(row.time));
+  }
+
   /** GEMG can arrive before GAL, especially during cached 404s. Keep
    * its rows searchable but allow a later GAL file to supersede them. */
   metadataFiles(): Set<number> {
@@ -186,6 +192,15 @@ export class Store {
     const rows = this
       .sql(`SELECT a.* FROM words JOIN articles a ON a.id = words.rowid WHERE ${where.join(" AND ")} ORDER BY words.rowid DESC`)
       .iterate(...args);
+    for (const row of rows) yield toArticle(row as Row);
+  }
+
+  /** Resolve TOC URLs only against the matching minute. Rechecking the
+   * URL avoids stale row numbers when GAL replaces a provisional batch. */
+  *byUrl(at: number, urls: string[]): Generator<Omit<Article, "relevance">> {
+    const get = this.sql(`SELECT * FROM articles WHERE id >= ? AND id < ?
+      AND url IN (SELECT value FROM json_each(?)) ORDER BY id DESC`);
+    const rows = get.iterate(idFrom(at), idFrom(at) + PER_MINUTE, JSON.stringify(urls));
     for (const row of rows) yield toArticle(row as Row);
   }
 
