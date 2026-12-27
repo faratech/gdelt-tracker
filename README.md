@@ -90,6 +90,8 @@ GDELT allows any use of its data, if it is credited, and the foot of the page do
 
 Set `SITE_URL` too. Search engines may then list the pages of stories, which are in `/sitemap.xml`. Without `PUBLIC_SITE`, the pages ask not to be listed.
 
+Each HTML response has a fresh nonce in its Content Security Policy. A reverse proxy can use it for a browser verification script. Keep the origin's cache settings so HTML is revalidated and files under `/assets/` can be cached for a year.
+
 To remove something for everyone, add a line to the file named by `REMOVED_FILE`. It takes effect within seconds, without a restart:
 
 ```

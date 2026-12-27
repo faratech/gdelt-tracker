@@ -36,6 +36,27 @@ const source = (n, domain = "press.example", country = "France") => ({
 
 const summary = { method: "POST", headers: { "X-GDELT-Request": "summary" } };
 
+test("each HTML response provides a fresh script nonce for the reverse proxy", async (t) => {
+  const get = await start(t, { GDELT_FIXTURE: "1", PUBLIC_SITE: "1", TRUST_PROXY: "1" });
+  const top = await get("/api/top");
+  assert.equal(top.headers.has("content-security-policy"), false);
+  const article = (await top.json()).stories[0][0];
+  const nonces = new Set();
+  for (const path of ["/", "/", `/story/${idOf(article.url)}`, "/day"]) {
+    const response = await get(path);
+    assert.equal(response.status, 200, path);
+    const policy = response.headers.get("content-security-policy");
+    assert.match(policy, /default-src 'self'/);
+    assert.match(policy, /img-src 'self' data:;/);
+    assert.doesNotMatch(policy, /unsafe-inline|unsafe-eval/);
+    const nonce = /script-src 'self' 'nonce-([A-Za-z0-9+/]{24})'/.exec(policy)?.[1];
+    assert.ok(nonce, path);
+    assert.equal(nonces.has(nonce), false, path);
+    nonces.add(nonce);
+    assert.ok(!(await response.text()).includes(nonce), "the static template has no inline scripts to authorize");
+  }
+});
+
 test("historical queries, coverage, alerts and AI share the same publication-safe archive", async (t) => {
   const folder = await mkdtemp(join(tmpdir(), "gdelt-http-"));
   const now = Date.now();

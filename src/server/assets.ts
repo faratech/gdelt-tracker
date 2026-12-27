@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, relative, sep } from "node:path";
@@ -26,6 +27,13 @@ const policy = (photos: boolean): string => [
   "form-action 'self'",
   "frame-ancestors 'self'",
 ].join("; ");
+
+/** A reverse proxy can attach this nonce to its verification script. Generate
+ * it per response, even when the page body is built and compressed only once. */
+export function setPagePolicy(res: ServerResponse, base: string): void {
+  const nonce = randomBytes(18).toString("base64");
+  res.setHeader("Content-Security-Policy", `${base}; script-src 'self' 'nonce-${nonce}'`);
+}
 
 interface Asset {
   /** The page as text, to be filled in for a story or a day. */
@@ -82,7 +90,7 @@ export function serveAsset(
     res.setHeader("Content-Encoding", "gzip");
   }
   if (asset.gzip) res.setHeader("Vary", "Accept-Encoding");
-  if (asset.policy) res.setHeader("Content-Security-Policy", asset.policy);
+  if (asset.policy) setPagePolicy(res, asset.policy);
   res.writeHead(200, {
     "Content-Type": asset.type,
     "Content-Length": body.length,

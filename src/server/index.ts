@@ -29,7 +29,7 @@ import { Previews } from "./preview.ts";
 import { originOf, pathOf, robots, sitemap, storyPage } from "./storyPage.ts";
 import { allStories, inTurns, newestStories, topStories, TopStories } from "./top.ts";
 import { Translator, WorkerBackend } from "./translate/translator.ts";
-import { loadAssets, serveAsset } from "./assets.ts";
+import { loadAssets, serveAsset, setPagePolicy } from "./assets.ts";
 import { Removals, shown, siteFrom, watchRemovals } from "./site.ts";
 
 const env = process.env;
@@ -293,7 +293,7 @@ async function storyHtml(req: IncomingMessage, res: ServerResponse, name: string
   limit(quickLimiter, req);
   const page = await pageOf(name);
   const { html = "", policy = "" } = assets.get("/index.html") ?? {};
-  res.setHeader("Content-Security-Policy", policy);
+  setPagePolicy(res, policy);
   sendText(req, res, page ? 200 : 404, "text/html; charset=utf-8", page ? storyPage(html, page, site, originOf(req, site, trustProxy)) : html);
 }
 
@@ -302,7 +302,7 @@ async function dayHtml(req: IncomingMessage, res: ServerResponse, day: string, p
   if (sample) await sampleTop(null);
   const stories = days.of(day);
   const { html = "", policy = "" } = assets.get("/day.html") ?? {};
-  res.setHeader("Content-Security-Policy", policy);
+  setPagePolicy(res, policy);
   sendText(req, res, stories.length > 0 ? 200 : 404, "text/html; charset=utf-8", dayPage(html, day, stories, pages.days(), site, originOf(req, site, trustProxy)));
 }
 
