@@ -35,12 +35,24 @@ function copy(a: Set<string>, b: Set<string>): boolean {
   return shared >= Math.min(a.size, b.size) * 0.64;
 }
 
+/** The lead may change from a local name and venue to the impact and
+ * country. Within an existing story only, look for one other headline
+ * that connects both descriptions. Never join via a chain of matches. */
+function sharesDetails(a: Set<string>, b: Set<string>): boolean {
+  let shared = 0;
+  for (const term of a) {
+    if (term.length >= 4 && /\p{L}/u.test(term) && b.has(term) && ++shared === 2) return true;
+  }
+  return false;
+}
+
 /** One candidate per publisher site. Give recent reporting a chance even
  * when the longest-running outlet still supplies the lead headline. */
 export function candidates(articles: Article[], limit = 12): Article[] {
   if (!articles.length) return [];
   const lead = toStory(articles).lead;
   const anchor = headlineWords(lead.title);
+  let connecting: Set<string>[] | undefined;
   const seen = new Set<string>();
   const ordered: Article[] = [];
   const newest = [...articles].sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0));
@@ -50,7 +62,13 @@ export function candidates(articles: Article[], limit = 12): Article[] {
     const site = getDomain(hostname, { allowPrivateDomains: true }) ?? hostname;
     if (seen.has(site)) continue;
     const words = headlineWords(a.title);
-    if (a !== lead && anchor.size >= 3 && words.size >= 3 && ![...words].some((w) => anchor.has(w))) continue;
+    if (a !== lead && anchor.size >= 3 && words.size >= 3 && ![...words].some((w) => anchor.has(w))) {
+      // Construct this only on a miss, once per group. Bound the set
+      // even in a large cluster with many copies of the same story.
+      connecting ??= [...new Set(newest.map((other) => other.title))]
+        .slice(0, 64).map(headlineWords).filter((terms) => sharesDetails(terms, anchor));
+      if (!connecting.some((terms) => sharesDetails(words, terms))) continue;
+    }
     seen.add(site);
     ordered.push(a);
     if (ordered.length >= limit) break;

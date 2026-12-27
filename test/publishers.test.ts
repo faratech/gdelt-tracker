@@ -11,6 +11,7 @@ const middle = "A small number of passengers waited on the quay for the first de
 const end = "The inspection team will return on Friday to examine the foundations of the harbour wall. A spokesman said sailors should continue to keep clear of the western channel until further notice.";
 const html = `<!doctype html><html><head><title>${title}</title><meta property="article:published_time" content="2026-01-13T10:05:00Z"></head>
  <body><header><p>${middle}</p></header><article><h1>${title}</h1><p>${start}</p>
+ <p>Sunday 27 December 2026 - 07:00am</p><p>Published on December 26, 2026 at 10:20 PM EST</p>
  <nav><p>Navigation and links to other stories are never evidence.</p></nav>
  <p>${middle}</p><p>${middle}</p><aside><p>More headlines from an unrelated syndicated news site.</p></aside>
  <div class="related"><p>Unrelated content with links to read more articles.</p></div>
@@ -126,6 +127,19 @@ describe("selecting material for a story", () => {
     assert.equal(evidence[0]?.text, [start, middle, end].join("\n"));
     assert.equal(evidence[0]?.source.access, "article");
     assert.equal(await collectEvidence(selected, async () => null).then((x) => x.length), 0);
+  });
+
+  it("retains a related local report after a change of lead without linking through unrelated chains", () => {
+    const lead = "Crowd crush at stadium before rapper show in Cameroon";
+    const local = "Tiakola Yaoundé concert draws grieving families";
+    const connection = "Fans killed in crowd crush at Cameroon stadium before Tiakola concert";
+    const pool = [record(1, { title: local }), record(2, { title: connection }), record(3, { title: lead }),
+      record(4, { title: lead }), record(5, { title: "Grieving families gather in Yaoundé for annual memorial" }),
+      record(6, { title: "Promoters welcome new concert tour in London" })];
+    assert.deepEqual(new Set(candidates(pool).map((r) => r.domain)),
+      new Set(["site1.com", "site2.com", "site3.com", "site4.com"]));
+    assert.deepEqual(new Set(candidates(pool.filter((a) => a.title !== connection)).map((a) => a.domain)),
+      new Set(["site3.com", "site4.com"]));
   });
 
   it("tries later publishers on thin coverage and favors articles over supplementary headlines", async () => {

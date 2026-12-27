@@ -63,12 +63,46 @@ export function supportedLocation(text: string, body: ReportBody, citedText: str
   const parts = text.split(/, *| (?:and|&) /u);
   if (parts.length > 4 || !parts.every((p) => p.length > 1 && /\p{Lu}/u.test(p) && contains(citedText, p))) return false;
   const first = parts[0]!;
+  // A second country can feature in the same story as the event.
+  // Reject a mismatched suffix if the source directly places the town
+  // elsewhere. Separate national jurisdictions are valid in their own right.
+  const last = parts.at(-1)!;
+  if (parts.length > 1 && (aliases.has(last) || findCountry(last)) && !(aliases.has(first) || findCountry(first))) {
+    const site = first.replace(prefix, "");
+    const linked = new RegExp(`(?<!\\p{L})${escape(site)}(?:, | in )(${nations})(?![\\p{L}-])`, "gu");
+    for (const link of citedText.matchAll(linked)) {
+      if (normal(link[1]!) !== normal(last)) return false;
+    }
+  }
   const lead = [body.summary, body.happened[0]].filter((p) => p !== undefined).map((p) => p.text);
   return lead.some((t) => relevantMention(t, first)) && !lead.some((t) => {
     // Never replace "near a city" with an assertion that it happened there.
     const found = new RegExp(`\\b(${position}) (?:the )?${escape(first)}(?!\\p{L})`, "iu").test(t);
     return !prefix.test(first) && found;
   });
+}
+
+// A local lead can name a state without naming its country. Resolve
+// only an explicit pairing in the same cited text as the named area.
+// For example, "in West Bengal state" and "India’s West Bengal state".
+const regional = new RegExp(`(?<![\\p{L}.-])(${nations})['’]s ((?:\\p{Lu}[\\p{L}’'-]{1,30} ){1,3})([Ss]tate|[Pp]rovince|[Pp]refecture|[Cc]ounty|[Dd]istrict)(?![\\p{L}-]| University| College| Police)`, "gu");
+export function reportedRegion(lead: ReportParagraph, reports: { id: string; text: string }[]): ReportParagraph | undefined {
+  if (!/\b(?:state|province|prefecture|county|district)\b/iu.test(lead.text)) return;
+  const found = new Map<string, string[]>();
+  for (const { id, text } of reports) {
+    if (!lead.sources.includes(id)) continue;
+    for (const [, country, place, type] of text.matchAll(regional)) {
+      const name = place! + type!;
+      const mention = new RegExp(`\\b(?:in|throughout|across|within) (?:${escape(country!)}['’]s )?${escape(name)}(?![\\p{L}-]| University| College| Police)`, "iu");
+      if (!mention.test(lead.text)) continue;
+      const label = name + ", " + (aliases.get(country!) ?? country!);
+      const ids = found.get(label) ?? [];
+      if (!ids.includes(id)) ids.push(id);
+      found.set(label, ids);
+    }
+  }
+  const candidate = found.size === 1 && [...found][0];
+  return candidate ? { text: candidate[0], sources: candidate[1].slice(0, 2) } : undefined;
 }
 
 interface Area {

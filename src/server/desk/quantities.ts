@@ -33,6 +33,23 @@ function times(text: string, values: string[]): string {
   });
 }
 
+// Keep the kind of harm and the reporter's level of precision together.
+// "Killed at least three and injured seven" cannot establish three
+// injuries, exactly three deaths or a death toll of seven.
+const count = String.raw`(?:(at least|no fewer than|more than|over|above|nearly|almost|just under|up to|as many as|at most|about|around|approximately|roughly|some|fewer than|less than|under) )?(\d+(?:,\d{3})*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b(?![,.]\d|[- ]years?[- ]old)`;
+const harmFirst = new RegExp(String.raw`\b(kill(?:s|ed|ing)?|injur(?:e[sd]?|ing)|wound(?:s|ed|ing)?|death (?:toll|count)|injury toll|fatalities|deaths|injuries) (?:(?:rose to|of|stood at|reached|to|at(?! (?:least|most))) )?${count}`, "giu");
+const implicitToll = new RegExp(String.raw`\b(?<!injury )(?<!death )toll (?:at(?! (?:least|most))|of|rose to|reached) ${count}`, "giu");
+const countFirst = new RegExp(String.raw`\b${count} (?:more |other )?(?:(?:people|persons?|residents?|civilians?|children|men|women|passengers?|workers?|others) )?(?:(?:were|was|are|is|have been|has been|reported|confirmed|seriously|badly|critically) ){0,2}(dead|died|deaths?|fatalities|killed|wounded|injured|injuries)\b`, "giu");
+function toll(harm: string, estimate: string | undefined, amount: string): string {
+  const type = /injur|wound/iu.test(harm) ? "injured" : "dead";
+  const bound = !estimate ? "exact" : /^(?:at least|no fewer than)$/iu.test(estimate) ? "minimum"
+    : /^(?:over|above|more than)$/iu.test(estimate) ? "above"
+    : /^(?:nearly|almost|just under)$/iu.test(estimate) ? "nearly"
+    : /^(?:up to|as many as|at most)$/iu.test(estimate) ? "maximum"
+    : /^(?:under|less than|fewer than)$/iu.test(estimate) ? "below" : "about";
+  return `${type}:${bound}:${figures(amount)[0]}`;
+}
+
 function unit(phrase: string): string {
   if (/€|\b(?:eur|euros?)\b/iu.test(phrase)) return "eur";
   if (/\$|\b(?:usd|dollars?)\b/iu.test(phrase)) return "dollar";
@@ -49,6 +66,12 @@ export function quantities(text: string): string[] {
   const values: string[] = [];
   const rest = times(text, values);
   values.push(...figures(rest));
+  for (const [, harm, estimate, value] of rest.matchAll(harmFirst)) values.push(toll(harm!, estimate, value!));
+  for (const [, estimate, value, harm] of rest.matchAll(countFirst)) values.push(toll(harm!, estimate, value!));
+  if (rest.toLowerCase().includes("toll")) for (const paragraph of rest.split("\n")) {
+    if (!/\b(?:dead|deaths?|killed|died|bodies)\b/iu.test(paragraph)) continue;
+    for (const [, estimate, value] of paragraph.matchAll(implicitToll)) values.push(toll("dead", estimate, value!));
+  }
   const normalized = text.toLowerCase().replace(/(\d),(?=\d{3}\b)/gu, "$1");
   let previous = 0;
   for (const match of normalized.matchAll(amount)) {

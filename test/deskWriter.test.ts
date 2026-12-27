@@ -22,6 +22,31 @@ const sequence = (...responses: unknown[]) => {
 };
 
 describe("source-grounded news writing", () => {
+  it("keeps the distinction between a promised event and an accomplished fact in headlines", () => {
+    const draft = submission();
+    draft.happened[0]!.text = "News of the planned return of the ferry drew a crowd to the quayside. " + draft.happened[0]!.text;
+    draft.headline = "Ferry’s return draws a crowd to the quayside";
+    assert.throws(() => parse(draft));
+    const alternative = "Passengers welcome plans for ferry’s return to town";
+    assert.equal(parse({ ...draft, alternative })?.body.headline, alternative);
+    const different = "Travelers gather at port after local engineers inspect wharf";
+    assert.equal(parse({ ...draft, headline: different })?.body.headline, different);
+    const completed = submission();
+    const earlier = structuredClone(material);
+    earlier[0]!.text += " The planned return of the ferry could come as early as Monday.";
+    assert.ok(parseDraft(JSON.stringify(completed), earlier, null, fresh));
+  });
+
+  it("does not count the timestamp on the source page as evidence for a number", () => {
+    const inputs = structuredClone(material);
+    inputs[0]!.source.publishedAt = Date.UTC(2026, 11, 27);
+    const draft = submission();
+    draft.matters[0]!.text += " A total of 27 vehicles boarded the ferry.";
+    assert.throws(() => parseDraft(JSON.stringify(draft), inputs, null, fresh));
+    inputs[0]!.text += " They counted 27 vehicles on board.";
+    assert.ok(parseDraft(JSON.stringify(draft), inputs, null, fresh));
+  });
+
   it("distinguishes the date of an appearance from a win and a vote from an opening", () => {
     const sources = ["The Hawks earned a victory in their first bowl game since 2023.", "The Hawks were winning their first bowl game since 2021."];
     assert.ok(unsupportedAttribution("It was the first bowl victory since 2023.", sources).length);
@@ -90,6 +115,22 @@ describe("source-grounded news writing", () => {
     assert.throws(() => parseDraft(JSON.stringify(draft), precise, null, fresh));
     draft.matters[0]!.sources = [2];
     assert.ok(parseDraft(JSON.stringify(draft), precise, null, fresh));
+  });
+
+  it("recovers a cited regional label when a precise site is not established", () => {
+    const draft = submission();
+    draft.happened[0]!.text = "Fewer travelers were using the crossing near Petrapole in West Bengal state on Monday. " + draft.happened[0]!.text;
+    draft.happened[0]!.sources = [1];
+    const inputs = structuredClone(material);
+    inputs[1]!.text += " The town is in India’s West Bengal state on the trade route.";
+    const result = () => parseDraft(JSON.stringify(draft), inputs, null, fresh)!.body.location;
+    assert.equal(result(), undefined);
+    inputs[0]!.text += " A major trade gateway is in India's West Bengal state.";
+    assert.deepEqual(result(), { text: "West Bengal state, India", sources: [inputs[0]!.source.id] });
+    inputs[0]!.text += " The same name also occurs in Canada's West Bengal state.";
+    assert.equal(result(), undefined);
+    inputs[0]!.text = inputs[1]!.text.replace("state on", "State University on");
+    assert.equal(result(), undefined);
   });
 
   it("asks for a separate summary and edits its citations in the same two passes", async () => {
@@ -188,6 +229,28 @@ describe("source-grounded news writing", () => {
     assert.equal(result?.body.summary, undefined);
     assert.equal(result?.body.matters[0]!.text, submission().matters[0]!.text);
     assert.ok(JSON.stringify(requests[1]!.messages).includes('Opposition leader Jules Baker'));
+  });
+
+  it("keeps the type, scale and degree of certainty of casualty figures together", () => {
+    const inputs = structuredClone(material);
+    inputs[0]!.text += " The storm killed at least three people and injured over 1,700 on the coast.";
+    inputs[1]!.text += " An official reported nearly 1,800 injuries and 3 deaths.";
+    const check = (claim: string, sources = [1]) => parseDraft(JSON.stringify({
+      ...submission(), matters: [{ text: submission().matters[0]!.text + " " + claim, sources }],
+    }), inputs, null, fresh);
+    assert.ok(check("At least 3 people died. More than 1700 people were injured."));
+    assert.ok(check("The storm injured almost 1,800 people.", [2]));
+    assert.ok(check("Three people were killed.", [2]));
+    assert.throws(() => check("Three people were killed."));
+    assert.throws(() => check("The storm caused at least three injuries."));
+    assert.throws(() => check("Over 1,700 people died."));
+    assert.throws(() => check("The storm injured 1,800.", [2]));
+    assert.throws(() => check("More than 1,800 people were injured.", [2]));
+    assert.throws(() => check("The death toll rose to 1,800.", [1, 2]));
+    inputs[1]!.text += " A hospital received nine bodies. A broadcaster puts the toll at at least eight.";
+    assert.ok(check("The broadcaster reported at least eight dead.", [2]));
+    assert.throws(() => check("The storm kills eight in the capital.", [2]));
+    assert.throws(() => check("A total of eight people died.", [2]));
   });
 
   it("distinguishes daily rates from aggregate caps and financial amounts from percentages", () => {

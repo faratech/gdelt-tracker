@@ -42,3 +42,23 @@ export function unsupportedAttribution(text: string, cited: string[]): string[] 
   }
   return issues;
 }
+
+// An announcement is a fact, its completion is a separate event. Use
+// the current article body here. An older report about a plan should
+// never override a newer, confirmed account of what actually happened.
+const tentative = /\b(?:proposed|promised|potential|possible|expected|planned|threatened|anticipated|tentative|plans? to|promised to|expected to|intends? to|may|might|could) (return|visit|strike|closure|launch|opening|arrival|merger|sale|ban|invasion|departure|shutdown|deal|protest|transfer|takeover|walkout|trial|crossing|attack)\b/giu;
+const status = /\b(?:plans?|planned|seeks?|propos\w*|prepares?|preparing|promis\w*|vows?|possible|potential|could|may|might|would|expected|expects?|anticipated|warns?|threat\w*|approves?|rejects?|consider\w*|weigh\w*|intends?|eyes?|cancels?|cancelled|canceled|scraps?|delays?|postpon\w*|scheduled|due|if|whether|attempt\w*|push for|talks? on)\b/iu;
+
+export function overstatesPlan(headline: string, paragraphs: string[]): boolean {
+  if (status.test(headline)) return false;
+  const title = normalize(headline);
+  for (const text of paragraphs) {
+    for (const [, action] of text.matchAll(tentative)) {
+      // Only explicitly marked actions are compared. A discussion of
+      // next steps does not make every verb in the headline conditional.
+      const verb = action!.toLowerCase();
+      if (new RegExp(`\\b${verb}(?:s|es|ed)?\\b`, "u").test(title)) return true;
+    }
+  }
+  return false;
+}

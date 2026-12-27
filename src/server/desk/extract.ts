@@ -16,6 +16,9 @@ const content = /(?:article|story|entry|post|news)[-_ ]?(?:body|content|text|cop
 const wall = /\b(?:subscribe|sign in|log in|register|create an account|join (?:now|today)) (?:now )?to (?:continue|keep reading|read (?:this|the (?:rest|full|entire))|unlock (?:this|the))|(?:subscribers?|members?) only content|this article is (?:for|exclusive to) subscribers|you(?:'ve| have) reached (?:your|the) (?:monthly|free article) limit\b/iu;
 const challenge = /^(?:just a moment|access denied|enable javascript|security check|verify (?:that )?you|403 forbidden|page not found|robot check|attention required|log in|sign in|consent required)/iu;
 const filler = /^(?:advertisement|sponsored|copyright|all rights reserved|read (?:also|more|next)|also read|more on this|related (?:stories|articles)|join our|you may also like|download (?:the|our)|get (?:our|the) newsletter|reporting by|editing by|this (?:article|story) (?:originally appeared|was first published)|we (?:and our partners )?use cookies)\b/iu;
+// Standalone publication lines can appear inside the article container.
+// Their dates and times are metadata, not evidence about the event.
+const timestamp = /^(?:(?:last )?(?:updated|published|posted)(?: on)?[: ]+)?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,? )?(?:\d{1,2} [a-z]{3,9}|[a-z]{3,9} \d{1,2},?) (?:19|20)\d\d(?:[, |–—-]+(?:at )?\d{1,2}:\d\d(?::\d\d)?(?: ?[ap]\.?m\.?)?(?: [a-z]{2,5})?)?$/iu;
 export const noText = (s: string): boolean => /(?:^|[,\s:])(?:noai|nosnippet|noarchive|noindex|none|max-snippet\s*:\s*0)(?:$|[,\s;])/iu.test(s);
 const attr = (e: HTML.Element, name: string): string => e.attrs.find((a) => a.name === name)?.value ?? "";
 const label = (e: HTML.Element) => [attr(e, "class"), attr(e, "id"), attr(e, "itemprop"), attr(e, "data-testid")].join(" ");
@@ -91,7 +94,7 @@ export function extractReading(html: string, headline: string): Reading | null {
         if (tag === "p" || (tag === "div" && priority >= 2 && node.childNodes.every((c) => !("tagName" in c) || /^(?:em|a|strong|b|i|span|br)$/u.test(c.tagName)))) {
           const line = clean(text(node));
           if (wall.test(line)) reject = true;
-          if (line.length >= 32 && line.length <= 8000 && !filler.test(line) && !publisherFiller(line)) {
+          if (line.length >= 32 && line.length <= 8000 && !timestamp.test(line) && !filler.test(line) && !publisherFiller(line)) {
             const group = groups.get(container) ?? { priority, parts: [] };
             group.parts.push(line);
             groups.set(container, group);

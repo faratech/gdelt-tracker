@@ -4,9 +4,9 @@ import { Cache } from "../cache.ts";
 import { fullCount, paragraphsOf, sections, type NewsReport, type ReportBody, type ReportParagraph } from "../../shared/reports.ts";
 import { NewsError } from "../gdelt.ts";
 import { freeOptions } from "../openrouter.ts";
-import { unsupportedAttribution } from "./attribution.ts";
+import { overstatesPlan, unsupportedAttribution } from "./attribution.ts";
 import { copyNotes } from "./copy.ts";
-import { supportedLocation } from "./location.ts";
+import { reportedRegion, supportedLocation } from "./location.ts";
 import { quantities } from "./quantities.ts";
 import { review, ReviewError, type Repair } from "./review.ts";
 import type { Evidence } from "./evidence.ts";
@@ -37,7 +37,7 @@ const instructions = [
   "A paragraph is {\"text\":\"...\",\"sources\":[1,2]}. Cite one or two specific numbered reports supporting every claim. Never put citation numbers into prose. Use the same format for location and summary.",
   "location: Give the actual site or affected area, e.g. city, state or province, country, as named by your sources. Keep important qualifiers such as near, off or south of. For a national decision name the jurisdiction. For a multi-site event name the affected region or countries. Never substitute a publisher, team, company headquarters, dateline, airport of origin, actor or unrelated capital. If no place is established or relevant use {\"text\":\"\",\"sources\":[]}.",
   "summary: Write a standalone, cited news lead in 25–38 words. Start with who did what and the main consequence, WHERE (include country or region for international readers), and when if known. Add a concrete detail beyond the headline. Give the source of disputed information in the same sentence. Use only facts also in the article.",
-  "happened: 3–5 paragraphs. In the first sentence identify the event, place and supported time in fresh wording. Give the immediate result. Explain how the events unfolded and who confirmed what. Attribute casualty counts and accusations. Trace conflicting figures to their sources and time frames or omit the disputed number. Distinguish earlier accounts from the latest facts.",
+  "happened: 2–5 paragraphs. In the first sentence identify the event, place and supported time in fresh wording. Give the immediate result. Explain how the events unfolded and who confirmed what. Attribute casualty counts and accusations. Trace conflicting figures to their sources and time frames or omit the disputed number. Distinguish earlier accounts from the latest facts.",
   "background: 0–2 paragraphs on the most useful reported context, such as the earlier decision that led here, a prior comparison, the role of an unfamiliar organization, or what changed since the last event. Explain why it is relevant. Use an empty list if the sources lack context.",
   "matters: 1–3 paragraphs. Show exactly who is affected and how. Explain mechanisms, scale, meaningful comparisons or the practical implications of the decision using specific reported evidence. Never extrapolate a local impact, infer causation or use background figures as impact estimates.",
   "next: 1–2 paragraphs. Lead with a confirmed next action, deadline and responsible party. When no plans are announced, identify the precise outcome still unknown. Do not predict, speculate, invent reactions or write generic conclusions.",
@@ -82,12 +82,13 @@ function prompt(context: ReturnType<typeof background>, previous: NewsReport | n
   const plan = depth === "full"
     ? "Aim for 380–540 body words. Develop the sequence over 4 or 5 paragraphs (160–210 words). Give 1–2 paragraphs of reported background (70–110 words), 2 on consequences and responses (80–130 words) and 1–2 on what happens next. Include concrete perspectives from the available reporting."
     : depth === "standard" ? "Aim for 280–420 body words. Use 3–4 paragraphs to reconstruct the sequence. Give the most useful background and explain the consequences before the next steps."
-      : "Aim for 150–260 body words. Address the central development, immediate consequences and unresolved questions.";
+      : "Aim for 150–260 body words. Use 2–3 developed paragraphs for happened and usually one for each remaining section. Integrate each short fact with its context. Show how the news affects a specific person or group and identify any unresolved question.";
   const system = [
     instructions,
     `Return a JSON object with these exact keys: ${Object.keys(fields).join(", ")}. Only headline is a string. location and summary${previous ? " and change" : ""} must EACH be one object with text and sources. happened, background, matters and next must EACH be an array of such objects, even when there is only one paragraph. Never add citation markers to prose or supply prose instead of an object.`,
     "Use exactly the day or time stated in the source. Do not calculate a date from a weekday, even if publication dates are provided. A publisher timestamp is not the date of the event. Never combine a duration in one sentence with a start date from another. Use the reported dates separately when the timeline is ambiguous.",
     "Before drafting, compare accounts. Distinguish the trigger, main event, response and current situation. In each paragraph combine a verified claim with the specifics behind it, such as who took the action, where, for what stated reason and with what result. Use two or three short sentences, usually 35–55 words. Do not produce a list of isolated facts.",
+    "Read the headline on its own. A planned visit, possible return or proposed sale must still sound conditional. Name the source of a prediction in the sentence making it. A single witness, trader or official cannot speak for a whole community. Explain how a decision affects a specific person when the reporting supplies that detail.",
     plan, "Use a shorter story when evidence is thin. Never give an unsupported explanation to meet a length target.",
     ...(previous ? [
       "Use the previous edition only to judge what changed. Each fact must be supported by the current numbered reports. Drop earlier details if their supporting source is missing. Recheck times, dates, locations and attribution.",
@@ -167,7 +168,9 @@ export function parseDraft(raw: string, evidence: Evidence[], previous: NewsRepo
   const originals = evidence.map(({ source, text }) => `${source.title} ${text}`);
   const copies = new Set(originals.flatMap((s) => phrases(s, 12)));
   const repairs = new Map<string, Repair>();
-  const numbers = evidence.map((e, i) => new Set(quantities(originals[i]! + (e.source.publishedAt ? " " + new Date(e.source.publishedAt).toISOString().slice(0, 10) : ""))));
+  // A publishing timestamp may help put reports in order. Its month,
+  // day and year cannot substantiate a number in the story.
+  const numbers = originals.map((text) => new Set(quantities(text)));
   const used = new Set<string>();
   const written = new Set<string>();
   const read = (value: unknown, change = false): ReportParagraph => {
@@ -216,10 +219,10 @@ export function parseDraft(raw: string, evidence: Evidence[], previous: NewsRepo
   // Validate both against the final, cited evidence before choosing one.
   const headline = [parsed.headline, parsed.alternative].find((t): t is string =>
     typeof t === "string" && t.length <= 118 && t.trim().length >= 12 && !unsafe.test(t) &&
-    !written.has(plain(t)) && distinctive(t, titles) &&
+    !written.has(plain(t)) && distinctive(t, titles) && !overstatesPlan(t, [...written]) &&
     !unsupportedAttribution(t, originals.filter((_, i) => used.has(sources[i]!.id))).length &&
     quantities(t).every((value) => numbers.some((n, i) => used.has(sources[i]!.id) && n.has(value))));
-  if (!headline) throw new EditorialError("Recast the headline in original language. Remove unsupported numbers, dates and times.", repairs);
+  if (!headline) throw new EditorialError("Recast the headline in original language. Identify a plan or proposal as such. Remove unsupported numbers, dates and times.", repairs);
   const body: ReportBody = { headline: prose(headline, 118), ...paragraphs };
   const fromArticles = fullCount(sources.filter((s) => used.has(s.id)));
   if (!fromArticles || fromArticles < Math.min(2, fullCount(sources))) {
@@ -229,7 +232,7 @@ export function parseDraft(raw: string, evidence: Evidence[], previous: NewsRepo
     throw new EditorialError("Use 2 or more paragraphs in happened. Include enough concrete, supported details for 160–300 words overall.", repairs, "length");
   }
   const change = previous ? read(parsed.change, true) : null;
-  if ([...repairs.values()].some((r) => r.unsupported)) throw new EditorialError("Each quantity, age, date and time must occur in that paragraph’s cited material.", repairs, "figures");
+  if ([...repairs.values()].some((r) => r.unsupported)) throw new EditorialError("Check each quantity, date, age and time in this paragraph’s citations. Preserve whether a toll is deaths or injuries and whether the count is approximate or a lower or upper bound.", repairs, "figures");
   if ([...repairs.values()].some((r) => r.attribution)) throw new EditorialError("Check which action each historical date describes. Remove unsupported comparisons. Keep titles with the correct person and use attributed indirect speech.", repairs, "attribution");
   if (repairs.size) throw new EditorialError("Rewrite paragraphs with overlapping language.", repairs, "overlap");
   const repeated = [...copyNotes(paragraphsOf(body).map((p) => p.text)).values()].find((n) => n.required);
@@ -267,6 +270,12 @@ export function parseDraft(raw: string, evidence: Evidence[], previous: NewsRepo
       throw invalid("Verify the exact event location in the lead against the cited reports. Omit unsupported geography.");
     }
   }
+  if (!body.location) {
+    const texts = evidence.filter((e) => e.source.access === "article" || e.source.access === "passages")
+      .map((e) => ({ id: e.source.id, text: e.text }));
+    const region = (body.summary && reportedRegion(body.summary, texts)) ?? reportedRegion(body.happened[0]!, texts);
+    if (region) body.location = region;
+  }
   if (previous && change) {
     if (![...used].some((id) => fresh.has(id))) throw invalid();
     const old = paragraphsOf(previous).map((p) => plain(p.text));
@@ -284,6 +293,9 @@ const caveats = [
   /\b(?:unverified|unconfirmed|preliminary|disputed|unclear|unknown|not confirmed|not established|(?:not|never|cannot) (?:be |been )?(?:independently )?verified|could not (?:independently )?verify)\b/iu,
   /\b(?:at least|no fewer than|or more|minimum of)\b/iu,
   /\b(?:up to|as many as|at most|no more than|maximum of)\b/iu,
+  /\b(?:above|more than|over)(?= \d)/iu,
+  /\b(?:nearly|almost|just under)(?= \d)/iu,
+  /\b(?:roughly|about|approximately|around)(?= \d)/iu,
 ];
 const missingCaveat = (before: string, after: string) =>
   caveats.some((pattern) => pattern.test(before) && !pattern.test(after));

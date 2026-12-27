@@ -31,6 +31,7 @@ describe("event geography", () => {
     assert.ok(supportedLocation("South of Beirut, Lebanon", r, text));
     assert.ok(!supportedLocation("Beirut, Lebanon", r, text));
     assert.ok(!supportedLocation("South of Beirut, Canada", r, text));
+    assert.ok(!supportedLocation("South of Beirut, Canada", r, text + " Diplomats in Canada responded."));
     assert.ok(!supportedLocation("Paris, France", r, text + " The ministry held talks in Paris, France."));
     assert.ok(!supportedLocation("No location", r, text));
     assert.ok(!supportedLocation("<script>", r, text));
