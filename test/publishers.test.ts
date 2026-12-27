@@ -31,6 +31,21 @@ describe("reading public publisher pages", () => {
     assert.equal(extractReading(`<title>${title}</title><p>${start}</p>`, title), null);
   });
 
+  it("reads pages laid out with a sidebar and still drops the sidebar and restricted elements", () => {
+    const frame = `<title>${title}</title>
+      <div class="main main--with-sidebar"><main class="main-content main-content--with-sidebar">
+      <div class="article_body"><p>${start}</p><p>${middle}</p>
+      <div class="sidebar"><p>Unrelated items from a completely different article that should be excluded.</p></div>
+      <div class="page--has-sidebar paywall"><p>Protected material must never be used to complete a public article.</p></div>
+      <p data-nosnippet>Other content explicitly withheld by this publisher.</p><p>${end}</p></div>
+      </main></div>`;
+    assert.deepEqual(extractReading(frame, title)?.paragraphs, [start, middle, end]);
+    assert.equal(extractReading(frame.replace("main--with-sidebar", "main--sidebar"), title), null);
+    assert.equal(extractReading(frame.replace("main-content--with-sidebar", "paywall--with-sidebar"), title), null);
+    assert.equal(extractReading(frame.replace("<main", "<main hidden"), title), null);
+    assert.equal(extractReading('<meta name="robots" content="noai">' + frame, title), null);
+  });
+
   it("respects no-snippet directives, paywalls, access challenges, blocked AI input and size limits", () => {
     for (const signal of [
       '<meta name="robots" content="max-snippet:0">', '<meta name="GDELTTracker" content="noai">',
@@ -125,6 +140,22 @@ describe("selecting material for a story", () => {
     });
     assert.equal(count, 18);
     assert.deepEqual(evidence.map((e) => e.source.access), ["article", "article"]);
+  });
+
+  it("avoids counting a syndicated teaser or a location suffix as another account", async () => {
+    const title = "Engineers approve a return to the old harbour crossing";
+    const summary = "The passenger ferry can start operating again at the old wooden pier this weekend…";
+    const pool = [
+      record(1, { title, summary }),
+      record(2, { title: title + " in Halifax" }),
+      record(3, { title: "Service resumes after the safety inspection", summary }),
+      record(4, { title: title + " in Nova Scotia", summary: "Local bus drivers have a new timetable for the stop by the wharf." }),
+      record(5, { title: "Transit agency releases new schedule for harbour ferries" }),
+    ];
+    const evidence = await collectEvidence(pool, async (a) =>
+      a === pool[0] ? { paragraphs: [start, middle, end], published: null } : null);
+    assert.deepEqual(evidence.map((e) => e.source.domain), ["site1.com", "site4.com", "site5.com"]);
+    assert.deepEqual(evidence.map((e) => e.source.access), ["article", "excerpt", "headline"]);
   });
 
   it("budgets long articles by paragraph and keeps short supplementary material labelled", async () => {

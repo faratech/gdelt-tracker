@@ -13,7 +13,14 @@ const clocks = /\b(?:(noon|midday|midnight)|(1[0-2]|0?[1-9]|one|two|three|four|f
 const weekdays = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\b/giu;
 const calendar = /\b(?:(3[01]|[12]\d|0?[1-9])(?:st|nd|rd|th)?[ \t]+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b(?:\.?[ \t]+(3[01]|[12]\d|0?[1-9])(?:st|nd|rd|th)?\b)?/giu;
 
+// "Eleven years later" may refer to a different starting point from
+// the only year the article mentions. An explicit anchor requires the
+// same duration, direction and anchor in a single cited passage.
+const anchored = /\b(\d{1,4}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)[ -](year|month|week|day)s? (before|after|since) (?:[\p{L}’'-]+ ){0,7}((?:18|19|20)\d{2})\b/giu;
 function times(text: string, values: string[]): string {
+  for (const [, count, unit, direction, year] of text.matchAll(anchored)) {
+    values.push(`interval:${figures(count!)[0]}:${unit!.toLowerCase()}:${direction!.toLowerCase()}:${year}`);
+  }
   for (const [, day] of text.matchAll(weekdays)) values.push("weekday:" + day!.toLowerCase());
   for (const [, before, month, after] of text.matchAll(calendar)) {
     if (before || after) values.push("date:" + month!.slice(0, 3).toLowerCase() + ":" + Number(before ?? after));

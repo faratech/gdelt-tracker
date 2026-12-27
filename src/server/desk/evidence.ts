@@ -134,15 +134,27 @@ export async function collectEvidence(selected: Article[], read: Read): Promise<
   // Keep brief evidence labelled. A blocked page never becomes a full read.
   const titles = new Set(evidence.map((v) => plain(v.source.title)));
   const additional = new Set<string>();
+  const teasers = new Set(complete.map(({ a }) => publisherFiller(a.summary) ? "" : plain(clean(a.summary))));
   for (const a of selected) {
     if (evidence.length === 8 || additional.size >= 3) break;
     if (copies.has(a.url) || titles.has(plain(a.title)) || evidence.some((v) => v.source.url === a.url)) continue;
     const summary = publisherFiller(a.summary) ? "" : clean(a.summary);
     const excerpt = summary.replace(/([.!?。！？])\s+[^.!?。！？]*(?:…|\.{3})$/u, "$1");
     const text = /(?:…|\.{3})$/u.test(excerpt) || excerpt.length < 25 ? "" : excerpt;
+    // A wire headline often acquires a location suffix on a second
+    // site. A duplicate teaser or a longer version of the same headline
+    // does not give the writer an additional source of information.
+    const teaser = plain(summary);
+    if (teaser.length >= 60 && teasers.has(teaser)) continue;
+    const title = plain(a.title);
+    if (!text && [...titles].some((other) => {
+      const [short, long] = title.length < other.length ? [title, other] : [other, title];
+      return short.split(" ").length >= 6 && short.length >= long.length * 0.7 && long.startsWith(short + " ");
+    })) continue;
     const key = plain(text || a.title);
     if (additional.has(key) || complete.some((v) => plain(v.text).includes(key))) continue;
-    titles.add(plain(a.title));
+    titles.add(title);
+    teasers.add(teaser);
     additional.add(key);
     evidence.push({ source: reference(a, text ? "excerpt" : "headline", null), text, fingerprint: digest(plain(a.title) + "\n" + key) });
   }

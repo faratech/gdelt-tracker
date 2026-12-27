@@ -21,9 +21,14 @@ const attr = (e: HTML.Element, name: string): string => e.attrs.find((a) => a.na
 const label = (e: HTML.Element) => [attr(e, "class"), attr(e, "id"), attr(e, "itemprop"), attr(e, "data-testid")].join(" ");
 const clean = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u200b-\u200f\u202a-\u202e\ufeff]/gu, "").replace(/\s+/gu, " ").trim();
 
+// Layout modifiers describe a wrapper containing both an article and
+// a sidebar. Strip only that suffix, keeping other labels (and the
+// actual sidebar nested inside the wrapper) subject to the same checks.
+const layout = /(?:^|[ _-])(?:with|has|without|no)[-_](?:(?:left|right)[-_])?sidebar(?=$|[ _-])/giu;
+
 function skip(e: HTML.Element): boolean {
   return ignored.has(e.tagName) || e.attrs.some((a) => a.name === "hidden" || a.name === "data-nosnippet" || a.name === "inert") ||
-    attr(e, "aria-hidden") === "true" || /(?:display\s*:\s*none|visibility\s*:\s*hidden)/iu.test(attr(e, "style")) || noise.test(label(e));
+    attr(e, "aria-hidden") === "true" || /(?:display\s*:\s*none|visibility\s*:\s*hidden)/iu.test(attr(e, "style")) || noise.test(label(e).replace(layout, " "));
 }
 
 function text(e: HTML.Element, depth = 0): string {

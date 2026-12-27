@@ -205,6 +205,16 @@ describe("source-grounded news writing", () => {
     assert.throws(() => check("The number of ferry crossings fell by 10 percent."));
   });
 
+  it("requires the claimed start of a time interval in the same piece of evidence", () => {
+    const sources = structuredClone(material);
+    sources[0]!.text += " The route opened in 2007 and ran for three seasons. It returned 11 years later.";
+    const draft = submission();
+    draft.happened[0]!.text = "The ferry returned eleven years after its 2007 debut. " + draft.happened[0]!.text;
+    assert.throws(() => parseDraft(JSON.stringify(draft), sources, null, fresh));
+    sources[0]!.text += " It returned 11 years after the service began in 2007.";
+    assert.ok(parseDraft(JSON.stringify(draft), sources, null, fresh));
+  });
+
   it("checks clock times, weekdays and calendar days against the cited report", () => {
     const supported = structuredClone(material);
     supported[0]!.text += " The port will close on Sunday, May 3, from 6:30 a.m. to 12:00 p.m. local time.";
