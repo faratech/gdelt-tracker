@@ -33,6 +33,10 @@ export interface Candidate {
 const CONSEQUENCE = /\b(?:evacuat\w*|displac\w+|outages?|shutdowns?|ban(?:s|ned)?|recalls?|warning|emergency|ceasefire|outbreak|strike[sd]?|protests?|resigns?|resignation|elections?|verdict|ruling|sanctions?|layoffs?|closures?|inflation|interest rates?|public health|clinical trial|approves?|approved|passes (?:bill|law)|cancell?ed|suspends?|suspended|records? broken|champions?|title win)\b/iu;
 const WIRE = /\b(?:prnewswire|businesswire|globenewswire|globe newswire|accesswire|pr newswire|newsfile corp|cnw group)\b|\/(?:press[-_]?releases?|newswires?|sponsored[-_]?content|newsfile)\//iu;
 
+export function isPressRelease(article: Article): boolean {
+  return WIRE.test(article.url) || WIRE.test(article.summary);
+}
+
 /** Reduce echoes of a wire headline, mirror sites and repeated updates by
  * the same publisher. One recent pickup cannot reset the age of an old story. */
 export function assess(articles: Article[], now: number, topics?: ReadonlyMap<string, number>): Candidate {
@@ -50,7 +54,7 @@ export function assess(articles: Article[], now: number, topics?: ReadonlyMap<st
     if (sites.has(site)) continue;
     sites.add(site);
     unique.push(article);
-    if (WIRE.test(article.url) || WIRE.test(article.summary)) releases++;
+    if (isPressRelease(article)) releases++;
     if (URL.canParse(article.url)) {
       const path = new URL(article.url).pathname;
       if (path.length >= 28) paths.add(path);

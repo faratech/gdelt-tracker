@@ -128,6 +128,7 @@ export interface NewsroomStatus {
   articles: number;
   candidates: number;
   olderArticles: number;
+  supportingReports: number;
   latestTopicFile: number | null;
   topicMatches: number;
   sections: Record<string, number>;

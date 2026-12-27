@@ -3,10 +3,12 @@ import { describe, it } from "node:test";
 import { Archive } from "../src/server/archive.ts";
 import { assess, lineup, significance } from "../src/server/ranking.ts";
 import { QUARTER, Store } from "../src/server/store.ts";
-import { allStories, topStories, TopStories } from "../src/server/top.ts";
+import { addSupportingReports } from "../src/server/supporting.ts";
+import { allStories, inTurns, topStories, TopStories } from "../src/server/top.ts";
 import { pace } from "../src/shared/coverage.ts";
 import { idOf } from "../src/shared/links.ts";
 import { classify, sectionBit, sectionsOf, SECTIONS, type Section } from "../src/shared/sections.ts";
+import { toStory } from "../src/shared/stories.ts";
 import { HOUR, MINUTE } from "../src/shared/time.ts";
 import type { Article } from "../src/shared/types.ts";
 
@@ -156,5 +158,63 @@ describe("filing stories into sections", () => {
     assert.deepEqual(sectionsOf(reports("actor after cancer diagnosis")), ["culture"]);
     assert.deepEqual(sectionsOf(reports("plan for central bank to combat inflation")), ["business"]);
     assert.deepEqual(sectionsOf(reports("SpaceX launch program")), ["science"]);
+  });
+});
+
+describe("additional sources after ranking", () => {
+  const match = (groups: Article[][], outsiders: Article[], eligible: (a: Article) => boolean = () => true) =>
+    inTurns(addSupportingReports(groups, outsiders.map((a) => toStory([a])), eligible));
+  const original = (title: string, size = 5) => reports(title, size).map((a) => ({ ...a, title }));
+  const local = (title: string, summary = "", domain = "local.test"): Article =>
+    ({ ...reports("city desk", 1)[0]!, domain, title, summary, url: `https://${domain}/story` });
+
+  it("adds local reporting on a city named in two introductions without changing eligibility or order", async () => {
+    const story = original("People killed in crush at Cameroon stadium before Tiakola concert")
+      .map((a) => ({ ...a, summary: "A crowd surge before a stadium concert in Yaoundé, officials say." }));
+    const report = local("Tiakola Yaoundé Concert Toll Rises to 20 — Reports", "People were injured at Tiakola's concert in Yaoundé.");
+    const other = reports("downtown hospital expansion");
+    const before = await topStories([...story, ...other], undefined, now);
+    const after = await topStories([report, ...story, ...other], undefined, now);
+    assert.equal(after.supportingReports, 1);
+    assert.equal(after.candidates, before.candidates);
+    assert.deepEqual(after.top.map((g) => g.filter((a) => a !== report)), before.top);
+    assert.equal(allStories(after).filter((g) => g.includes(report)).length, 1);
+    assert.equal((await topStories([...story.slice(0, 4), report], undefined, now)).top.length, 0);
+    assert.equal(await match([story], [{ ...report, summary: "" }]), 0);
+    story.slice(1).forEach((a) => { a.summary = ""; });
+    assert.equal(await match([story], [report]), 0);
+  });
+
+  it("requires details of the event beyond shared names or a show title", async () => {
+    const sports = original("Falcons player Jamie Redford drives push toward playoffs");
+    const culture = original("Sisters in Arms fans slam drama prequel");
+    assert.equal(await match([sports], [local("Jamie Redford stars in Falcons victory")]), 0);
+    assert.equal(await match([culture], [local("Sisters in Arms confirms Helen's fate")]), 0);
+    assert.equal(await match([sports], [local("Jamie Redford drives Falcons rebound")]), 1);
+  });
+
+  it("avoids conflicting locations, ambiguous stories, excluded articles, duplicate URLs and publisher sites", async () => {
+    const title = "Crowd crush before Belmont concert in France";
+    const story = original(title);
+    const report = local("Belmont concert disrupted by crowd crush in France");
+    assert.equal(await match([story], [local(report.title.replace("France", "Peru"))]), 0);
+    assert.equal(await match([story, original(title)], [report]), 0);
+    assert.equal(await match([story], [report], () => false), 0);
+    assert.equal(await match([story], [{ ...report, url: story[0]!.url }]), 0);
+    assert.equal(await match([story], [local(report.title, "", "city.paper0.test")]), 0);
+    assert.equal(await match([story], [report, local(report.title, "", "city.local.test")]), 1);
+  });
+
+  it("uses only original accounts to corroborate matches and bounds additional reading", async () => {
+    const story = original("Belmont ferry crash closes marina pier");
+    story[0]!.title += " near Kingswood shipyard";
+    const first = local("Belmont ferry crash near Kingswood shipyard");
+    const second = local("Kingswood shipyard ferry crash", "", "second.test");
+    assert.equal(await match([story], [first, second]), 1);
+    assert.ok(story.includes(first));
+    assert.ok(!story.includes(second));
+    const others = Array.from({ length: 5 }, (_, i) => local(first.title, "", `extra${i}.test`));
+    assert.equal(await match([original(story[1]!.title)], others), 3);
+    assert.equal(await match([original(story[1]!.title, 23)], others), 1);
   });
 });

@@ -4,7 +4,8 @@ import { SECTIONS, type Section } from "../shared/sections.ts";
 import { HOUR } from "../shared/time.ts";
 import type { Article, Highlight, NewsroomStatus, Topic, TopResponse } from "../shared/types.ts";
 import type { Archive } from "./archive.ts";
-import { assess, lineup, type Candidate } from "./ranking.ts";
+import { assess, isPressRelease, lineup, type Candidate } from "./ranking.ts";
+import { addSupportingReports } from "./supporting.ts";
 
 export const TOP_HOURS = 12;
 const MAX_STORIES = 30;
@@ -42,6 +43,7 @@ export interface EditionLists {
   top: Article[][];
   sections: Record<Section, Article[][]>;
   candidates: number;
+  supportingReports: number;
 }
 
 /** Every section chooses its own leads. Never truncate the subject pool
@@ -66,7 +68,10 @@ export async function topStories(articles: Iterable<Article>, bar = BAR, now = D
       yield;
       sections[name] = lineup(pool, name, MAX_IN_SECTION);
     }
-    return { top, sections, candidates: pool.length };
+    const supportingReports = yield* addSupportingReports(allStories({ top, sections }),
+      stories.filter((s) => s.outlets < minimum),
+      (a) => isNews(a.title) && !isPressRelease(a) && !/\b(?:in photos|live updates|opinion|gallery|podcast)\b/iu.test(a.title));
+    return { top, sections, candidates: pool.length, supportingReports };
   }
   return inTurns(rank());
 }
@@ -312,7 +317,8 @@ export class TopStories {
     this.latest = { stories, leads, fetchedAt: Date.now() };
     this.stats = {
       asOf: this.latest.fetchedAt, windowHours: TOP_HOURS, articles: articles.length, olderArticles: older,
-      candidates: stories.candidates, latestTopicFile: graph?.latest || null, topicMatches: matched,
+      candidates: stories.candidates, supportingReports: stories.supportingReports,
+      latestTopicFile: graph?.latest || null, topicMatches: matched,
       sections: Object.fromEntries(Object.entries(stories.sections).map(([name, groups]) => [name, groups.length])),
     };
     this.onEdition?.(edition, stories.top.length, leads.size);
