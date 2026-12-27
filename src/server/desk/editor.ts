@@ -30,6 +30,7 @@ interface Job {
   key: string;
   priority: Priority;
   failures: number;
+  rotate: boolean;
   rank: number;
 }
 
@@ -169,7 +170,7 @@ export class Editor {
       const failures = same ? last.failures : 0;
       const priority = !top ? "section" : previous ? "update" : "front";
       const rank = !top ? 10 + failures : reread ? 8 : failures ? 2 + failures : Number(!!previous !== this.preferUpdate);
-      jobs.push({ story, key, priority, failures, rank });
+      jobs.push({ story, key, priority, failures, rank, rotate: same && last.reason === "review" });
     }
     return jobs.sort((a, b) => a.rank - b.rank);
   }
@@ -182,8 +183,12 @@ export class Editor {
     if (this.closed || this.running.size >= SLOTS) return;
     const now = this.now();
     let delay = MINUTE;
-    const job = this.jobs(now).find(({ priority }) => {
-      const wait = quota?.wait(priority, this.front, this.running.size) ?? 0;
+    const jobs = this.jobs(now);
+    const missing = jobs.filter((job) => job.priority === "front").length;
+    const waits = new Map<Priority, number>();
+    const job = jobs.find(({ priority }) => {
+      const wait = waits.get(priority) ?? quota?.wait(priority, this.front, this.running.size, missing) ?? 0;
+      waits.set(priority, wait);
       if (wait > 0) delay = Math.min(delay, wait);
       return !wait;
     });
@@ -195,9 +200,9 @@ export class Editor {
     this.schedule(500);
     let issue: DelayReason | undefined;
     try {
-      const result = await desk.request(id, articles, undefined, failures);
+      const result = await desk.request(id, articles, undefined, job.rotate ? failures : 0);
       if (!result) issue = "sources";
-      else if (result.checkedAt < now || (!this.closed && editions.get(id)?.key !== key)) issue = "review";
+      else if (result.checkedAt < now || (!this.closed && editions.get(id)?.key !== key)) issue = desk.delay(key);
     } catch (error) {
       if (!(error instanceof NewsError)) throw error;
       issue = error instanceof Unpublished ? "review" : "provider";

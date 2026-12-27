@@ -110,6 +110,49 @@ describe("using the free router throughout the day", () => {
     }
   });
 
+  it("carries the provider cooldown through service restarts", (t) => {
+    const log = new Editions(":memory:");
+    t.after(() => log.close());
+    let time = at;
+    const first = new FreeQuota(async () => null, () => time);
+    first.persist(log);
+    first.pause(new Response(null, { status: 429, headers: { "retry-after": "120" } }));
+    time += MINUTE;
+    const next = new FreeQuota(async () => null, () => time);
+    next.persist(log);
+    assert.throws(() => next.take(), busy);
+    assert.equal(next.wait("front", 30, 0), 61_000);
+    time += 61_000;
+    next.take();
+  });
+
+  it("restores background throughput gradually while leaving room for an in-flight review", () => {
+    let time = at;
+    const quota = new FreeQuota(async () => null, () => time);
+    quota.pause(new Response(null, { status: 429 }));
+    time += MINUTE + 1000;
+    for (let i = 0; i < 8; i++) quota.take();
+    assert.equal(quota.wait("front", 30, 0), MINUTE);
+    quota.take();
+    time += 10 * MINUTE;
+    for (let i = 0; i < 8; i++) quota.take();
+    assert.equal(quota.wait("front", 30, 0), 0);
+  });
+
+  it("keeps top stories moving when another application used much of the daily allowance", async () => {
+    let time = DAY / 2;
+    const quota = new FreeQuota(async () => snapshot(120), () => time);
+    await quota.refresh();
+    assert.equal(quota.wait("front", 30, 0), 0);
+    assert.ok(quota.wait("section", 30, 0) > 0);
+    assert.ok(quota.wait("front", 30, 1) > 0);
+    quota.take();
+    assert.ok(quota.wait("front", 30, 0) > 0);
+    time += 20 * MINUTE;
+    assert.equal(quota.wait("update", 30, 0, 0), 0);
+    assert.ok(quota.wait("section", 30, 0) > 0);
+  });
+
   it("paces automatic work conservatively when no valid metadata can be obtained", async () => {
     let time = DAY - 5 * MINUTE;
     const quota = new FreeQuota(async () => ({ data: { free_model_daily_requests: { limit: "1000", remaining: 1000 } } }), () => time);

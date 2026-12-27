@@ -8,6 +8,8 @@ export type Priority = "front" | "update" | "section";
 export interface FreeCallLog {
   callsSince(since: number): number[];
   recordCall(at: number): void;
+  pausedUntil(): number;
+  pauseUntil(time: number): void;
 }
 
 interface Counter {
@@ -53,6 +55,7 @@ export class FreeQuota {
 
   persist(log: FreeCallLog): void {
     this.log = log;
+    this.pausedUntil = Math.max(this.pausedUntil, log.pausedUntil());
     this.calls = log.callsSince(Math.min(this.date, this.now() - MINUTE));
   }
 
@@ -83,31 +86,41 @@ export class FreeQuota {
     return this.pending;
   }
 
-  private nextMinute(now: number, needed: number): number {
-    const at = this.calls.at(-(RPM - needed + 1));
+  private nextMinute(now: number, needed: number, rpm = RPM): number {
+    const at = this.calls.at(-(rpm - needed + 1));
     return at === undefined ? 0 : Math.max(0, at + MINUTE - now);
   }
 
   /** Return milliseconds to wait before starting another background story.
    * Allow one whole front page to start ahead of the daily pace. Additional
    * section coverage spends surplus capacity once the front page is served. */
-  wait(priority: Priority, front: number, running: number): number {
+  wait(priority: Priority, front: number, running: number, missing = front): number {
     const now = this.now();
     this.roll(now);
-    const needed = (running + 1) * 3;
-    const minute = Math.max(this.pausedUntil - now, this.nextMinute(now, needed));
+    if (this.pausedUntil > now) return this.pausedUntil - now;
+    // Another app or a specific provider may be using the same minute.
+    // After a cooldown, rebuild background throughput gradually. Readers
+    // and in-flight checks can still use all the remaining slots.
+    const rpm = this.pausedUntil ? Math.min(RPM, 10 + Math.floor((now - this.pausedUntil) / MINUTE)) : RPM;
+    const minute = this.nextMinute(now, (running + 1) * 3, rpm);
     if (minute > 0) return minute;
     // Until a key snapshot is available, use the published lower tier.
-    const local = this.calls.filter((t) => t >= this.date).length;
-    const { limit, remaining } = this.counter ?? { limit: 50, remaining: Math.max(0, 50 - local) };
+    const { limit, remaining } = this.counter ?? {
+      limit: 50, remaining: Math.max(0, 50 - this.calls.filter((t) => t >= this.date).length),
+    };
     const left = this.date + DAY - now;
     if (remaining < 2 + running * 3) return this.counter ? left : Math.min(left, MINUTE);
-    const burst = priority === "front" ? 3 * front : priority === "update" ? 2 * front : 0;
+    const burst = priority === "front" ? 3 * front : priority === "update" ? 3 * front - missing : 0;
     const paced = limit - Math.min(burst, Math.floor(limit / 2));
     const available = remaining - running * 3 - 2;
     if (paced <= 0 || available >= Math.floor(paced * left / DAY)) return 0;
-    // Reconcile account changes even during a long pause.
-    return Math.max(1, Math.min(5 * MINUTE, Math.ceil(left - DAY * (available + 1) / paced) + 1));
+    const delay = Math.max(1, Math.min(5 * MINUTE, Math.ceil(left - DAY * (available + 1) / paced) + 1));
+    if (running || priority === "section" || (priority === "update" && missing)) return delay;
+    // If another app spent much of the day’s quota, a fixed UTC target
+    // could otherwise starve the front page for hours. Space the remaining
+    // stories using the actual allowance left and the last local call.
+    const last = this.calls.at(-1);
+    return last === undefined ? 0 : Math.min(delay, Math.max(0, Math.ceil(last + 3 * left / remaining - now)));
   }
 
   /** Count the real outgoing request, so unchanged articles cost nothing. */
@@ -128,6 +141,7 @@ export class FreeQuota {
     const fallback = response.status === 429 ? MINUTE : 5 * MINUTE;
     this.pausedUntil = Math.max(this.pausedUntil, (hint || now + fallback) + 1000);
     this.probeAfter = 0;
+    this.log?.pauseUntil(this.pausedUntil);
     return Math.ceil((this.pausedUntil - now) / 1000);
   }
 }

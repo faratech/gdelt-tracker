@@ -186,6 +186,39 @@ describe("source-grounded news writing", () => {
     assert.equal(denied.requests.length, 3);
   });
 
+  it("resumes interrupted steps only for identical evidence and never caches an editorial rejection", async () => {
+    const busy = new NewsError("upstream_busy", "Delayed", 60);
+    const pause = sequence(submission(), busy, approval);
+    await assert.rejects(pause.write(material, null, fresh), busy);
+    assert.ok(await pause.write(material, null, fresh));
+    assert.equal(pause.requests.length, 3);
+    assert.deepEqual(pause.requests[1], pause.requests[2]);
+
+    const changed = sequence(submission(), busy, submission(), approval);
+    await assert.rejects(changed.write(material, null, fresh), busy);
+    const expanded = [...material, evidence(article(3))];
+    assert.ok(await changed.write(expanded, null, fresh));
+    assert.equal(changed.requests.length, 4);
+    assert.match(JSON.stringify(changed.requests[2]?.messages), /outlet3/);
+
+    const held = sequence(submission(), { ...approval, decision: "withhold" }, submission(), approval);
+    await assert.rejects(held.write(material, null, fresh), Unpublished);
+    assert.ok(await held.write(material, null, fresh));
+    assert.equal(held.requests.length, 4);
+  });
+
+  it("can choose a validated alternative from the same final call and refuses new numbers", async () => {
+    const draft = submission();
+    const original = draft.happened[1]!.text;
+    const copy = material[1]!.text.split("\n")[0]!;
+    draft.happened[1]!.text = copy;
+    const recover = sequence(draft, approval, { paragraphs: [copy], alternatives: [original] });
+    assert.equal((await recover.write(material, null, fresh))?.body.happened[1]?.text, original);
+    assert.equal(recover.requests.length, 3);
+    const invalid = sequence(draft, approval, { paragraphs: [copy], alternatives: [original + " There are 9700 passengers."] });
+    await assert.rejects(invalid.write(material, null, fresh), Unpublished);
+  });
+
   it("does not retry exhausted quota or consume extra calls for a confirmed repeat", async () => {
     const busy = sequence(new NewsError("upstream_busy", "Quota reached", 60));
     await assert.rejects(busy.write(material, null, fresh), NewsError);

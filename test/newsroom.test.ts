@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { Editions } from "../src/server/desk/editions.ts";
 import { Editor } from "../src/server/desk/editor.ts";
+import { editionKey } from "../src/server/desk/evidence.ts";
 import { NewsDesk } from "../src/server/desk/newsroom.ts";
 import { selection } from "../src/server/desk/service.ts";
 import { FreeQuota } from "../src/server/freeQuota.ts";
@@ -368,6 +369,22 @@ describe("automatic Top stories coverage", () => {
     assert.ok(desk.get("s0"));
     assert.equal(generations, 4);
     assert.equal(editor.coverage().waiting, 0);
+  });
+
+  it("recovers a reservation interrupted before a model response, without waiting an hour", async (t) => {
+    let time = at;
+    const now = () => time;
+    const editions = new Editions(":memory:");
+    const desk = new NewsDesk({ editions, read, allowed, write, now });
+    const editor = new Editor({ desk, editions, now, perHour: null, days: 7, idFor });
+    t.after(() => { editor.close(); editions.close(); });
+    editions.reserve(time, null, "s0", editionKey(desk.sources(groups[0]!)));
+    editor.accept([groups[0]!]);
+    await editor.work();
+    assert.equal(desk.get("s0"), null);
+    time += MINUTE;
+    await editor.work();
+    assert.ok(desk.get("s0"));
   });
 
   it("suspends automatic work on exhaustion and preserves the on-demand-only setting", async (t) => {

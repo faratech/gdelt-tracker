@@ -4,7 +4,7 @@ import { HOUR, MINUTE } from "../../shared/time.ts";
 import type { Article } from "../../shared/types.ts";
 import { Cache } from "../cache.ts";
 import { NewsError } from "../gdelt.ts";
-import type { Edition, Editions } from "./editions.ts";
+import type { DelayReason, Edition, Editions } from "./editions.ts";
 import { candidates, collectEvidence, editionKey } from "./evidence.ts";
 import { publication } from "./publisher.ts";
 import type { Read } from "./reading.ts";
@@ -27,7 +27,7 @@ export class NewsDesk {
   private readonly options: DeskOptions;
   private readonly pending = new Map<string, Promise<NewsReport | null>>();
   private readonly privateReports: Cache<NewsReport>;
-  private readonly unavailable: Cache<"empty" | "failed" | "busy">;
+  private readonly unavailable: Cache<"empty" | "failed" | "busy" | "interrupted">;
   private readonly now: () => number;
   private active = 0;
   private readonly waiting: (() => void)[] = [];
@@ -55,6 +55,14 @@ export class NewsDesk {
   /** Background scheduling and article requests must compare the same set. */
   sources(articles: Article[]): Article[] {
     return candidates(articles.filter((a) => this.options.allowed(a) && publication(a.url)), 24);
+  }
+
+  /** A failed refresh gives the reader the last good story. The editor
+   * still needs to distinguish missing evidence from a provider interruption. */
+  delay(key: string): DelayReason {
+    const issue = this.unavailable.get(key, 5 * MINUTE);
+    if (issue === "empty") return "sources";
+    return issue === "failed" ? "review" : "provider";
   }
 
   /** Give the reader a published edition immediately while a newer set of
@@ -105,7 +113,7 @@ export class NewsDesk {
     }
     const task = this.prepare(id, key, selected, last).catch((error: unknown) => {
       this.options.rejected?.(error instanceof Unpublished ? error.category : error instanceof NewsError ? error.code : "internal");
-      this.unavailable.set(key, error instanceof NewsError && error.code === "upstream_busy" ? "busy" : "failed");
+      this.unavailable.set(key, error instanceof Unpublished ? "failed" : error instanceof NewsError && error.code === "upstream_busy" ? "busy" : "interrupted");
       if (last && this.visible(last.report)) return last.report;
       throw error;
     }).finally(() => this.pending.delete(lock));

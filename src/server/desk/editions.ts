@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import type { NewsReport } from "../../shared/reports.ts";
-import { DAY, HOUR } from "../../shared/time.ts";
+import { DAY, HOUR, MINUTE } from "../../shared/time.ts";
 import { Cache } from "../cache.ts";
 
 export type DelayReason = "sources" | "review" | "provider";
@@ -41,6 +41,9 @@ export class Editions {
       ) STRICT;
       CREATE TABLE IF NOT EXISTS free_calls (at INTEGER NOT NULL) STRICT;
       CREATE INDEX IF NOT EXISTS by_call ON free_calls(at);
+      CREATE TABLE IF NOT EXISTS cooldown (
+        id INTEGER PRIMARY KEY CHECK(id=1), until INTEGER NOT NULL
+      ) STRICT;
     `);
   }
 
@@ -81,6 +84,14 @@ export class Editions {
     this.db.prepare("INSERT INTO free_calls VALUES (?)").run(at);
   }
 
+  pausedUntil(): number {
+    return Number(this.db.prepare("SELECT until FROM cooldown WHERE id=1").get()?.until ?? 0);
+  }
+
+  pauseUntil(time: number): void {
+    this.db.prepare("INSERT OR REPLACE INTO cooldown VALUES (1, ?)").run(time);
+  }
+
   /** Last selection tried per story, even if the sources were unavailable.
    * Separate from the budget so a new selection still costs a check. */
   attempted(now: number) {
@@ -90,7 +101,9 @@ export class Editions {
     `).all(now - HOUR);
     return new Map(rows.map((r) => [String(r.story), {
       at: Number(r.started), key: String(r.selection), failures: Number(r.failures),
-      reason: r.reason as DelayReason | null, retryAt: Number(r.retry_at ?? (Number(r.started) + HOUR)),
+      // A restart can interrupt a job between reserve and save/defer. The
+      // completed edition has its own check time, so recover lost work soon.
+      reason: r.reason as DelayReason | null, retryAt: Number(r.retry_at ?? (Number(r.started) + MINUTE)),
     }]));
   }
 
