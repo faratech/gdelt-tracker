@@ -1,3 +1,4 @@
+import { bounds } from "../shared/search.ts";
 import { findCountry } from "../shared/countries.ts";
 import type { SearchQuery } from "../shared/query.ts";
 import type { Section } from "../shared/sections.ts";
@@ -23,6 +24,7 @@ export interface State {
   tab: Tab;
   /** What was searched. query.country is set only for a country-only search. */
   query: SearchQuery;
+  invalidFilters: string | null;
   data: NewsResponse | null;
   /** Everything loaded, grouped. Filters are applied to this. */
   stories: Story[];
@@ -32,6 +34,8 @@ export interface State {
   paging: boolean;
   /** Stories kept in this browser, as they were when last seen. */
   kept: Story[];
+  /** Includes stories whose publishers are all hidden in this browser. */
+  savedCount: number;
   /** How far back the home page goes. */
   hours: number;
   loading: boolean;
@@ -45,6 +49,8 @@ export interface State {
   language: string | null;
   /** The moment being looked at. Only earlier reports are shown. Null for the latest. */
   at: number | null;
+  /** An optional selection within the full timeline. */
+  window: Period | null;
   /** Time is running: through one story, or through everything. */
   playing: "story" | "all" | null;
   /** The story on the globe. Null shows them all together. */
@@ -66,6 +72,9 @@ export interface State {
   /** Headlines in English, by article address. */
   translations: Map<string, string>;
   translating: boolean;
+  groupLanguages: boolean;
+  /** The server has a configured summary provider. */
+  aiAvailable: boolean;
   /** Show the English headlines, where there are any. */
   english: boolean;
   /** Summaries in English, by article address. They are fetched for the story being read. */
@@ -88,6 +97,13 @@ export interface Standing {
   gained: number | null;
 }
 
+/** Keep the original key for navigation while deriving the headline, artwork
+ * and excerpts from the same reports as the counts and exports. */
+export function visibleStory({ story, seen, outlets, countries }: Standing): Story {
+  if (!seen.length || seen.length === story.articles.length) return story;
+  return { key: story.key, articles: seen, outlets, countries, lead: seen.includes(story.lead) ? story.lead : seen[0]! };
+}
+
 export interface Moment {
   now: number;
   period: Period;
@@ -103,12 +119,18 @@ export interface Moment {
 /** The share of the period that counts as lately: 2 hours of the home page's 12. */
 const LATELY = 1 / 6;
 
-export function period(state: State): Period {
+export const period = (state: State): Period => state.window ?? fullPeriod(state);
+
+export function fullPeriod(state: State): Period {
+  if (state.view === "search" && state.query.range) {
+    const range = bounds(state.query.range);
+    return { from: range.from, to: Math.max(range.from + 1, Math.min(Date.now(), range.to)) };
+  }
   const to = state.data?.fetchedAt ?? Date.now();
   if (state.page && state.view === "home" && !isSaved(state)) {
     // Its own time, which may be long ago.
     const times = state.page.articles.flatMap((a) => a.seenAt ?? []);
-    const end = Math.max(...times) < to - DAY ? Math.max(...times) + HOUR : to;
+    const end = times.length && Math.max(...times) < to - DAY ? Math.max(...times) + HOUR : to;
     return { from: Math.min(end - state.hours * HOUR, ...times), to: end };
   }
   if (isSaved(state) && state.kept.length > 0) {
@@ -128,6 +150,7 @@ export function passes(state: State, ...ignore: Filter[]): (article: Article) =>
   return (a) =>
     (country === null || a.country === country) &&
     (language === null || a.language === language) &&
+    (!state.window || (a.seenAt !== null && a.seenAt >= state.window.from && a.seenAt <= state.window.to)) &&
     (at === null || (a.seenAt !== null && a.seenAt <= at));
 }
 
@@ -180,8 +203,10 @@ export function look(state: State, clock = Date.now()): Moment {
 function order(stories: Standing[], { rank, view }: State): Standing[] {
   const newest = (s: Standing): number => s.seen[0]?.seenAt ?? 0;
   const match = (s: Standing): number => Math.max(...s.seen.map((a) => a.relevance));
-  // One site can fill a search with near copies, so outlets count there; at home each outlet is already counted once.
-  const wide = (s: Standing): number => (view === "home" ? s.reach : s.outlets);
+  // Distinct outlets and different headlines both matter. An identical wire
+  // headline repeated by four sites should not beat three separate accounts.
+  const wide = (s: Standing): number => view === "home" ? s.reach
+    : s.outlets * Math.min(s.outlets, new Set(s.seen.map((a) => a.title.toLowerCase())).size);
   const scores: Record<Rank, (s: Standing) => number> = { covered: wide, rising: (s) => s.rising, newest, relevance: match };
   return stories
     .map((s) => ({ s, score: scores[rank](s), newest: newest(s) }))
@@ -214,9 +239,7 @@ export const summaryOf = (state: State, article: Article): string =>
 
 /** Every report of a story up to now, whatever the country filter. */
 export function everywhere(focus: Standing, state: State): Article[] {
-  return focus.story.articles.filter(
-    (a) => (state.language === null || a.language === state.language) && (state.at === null || (a.seenAt !== null && a.seenAt <= state.at)),
-  );
+  return focus.story.articles.filter(passes(state, "country"));
 }
 
 export const byTime = (ranked: Standing[]): Article[] => ranked.flatMap((s) => s.seen).sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0));

@@ -30,6 +30,7 @@ export const stepOfTime = ({ from, to }: Period, time: number | null): number =>
 export class Dock {
   private readonly play = h("button", { type: "button", id: "play", className: "solid round" });
   private readonly clock = h("strong", { id: "clock" });
+  private readonly range = h("button", { type: "button", className: "outline", id: "range-time" }, icon("time"), "Range");
   private readonly latest = h("button", { type: "button", id: "latest", className: "quiet" });
   private readonly gap = h("div", { className: "gap" }, h("span", null, "Incomplete before this"));
   private readonly marks = new Marks(STEPS, 1000, 56);
@@ -41,6 +42,7 @@ export class Dock {
     root.prepend(
       this.play,
       h("div", { className: "clock" }, this.clock, this.latest),
+      this.range,
       h("div", { className: "plot" }, h("div", { className: "plot-area" }, this.gap, this.marks.svg), this.scrub),
     );
     this.play.addEventListener("click", events.toggle);
@@ -59,11 +61,13 @@ export class Dock {
     }
     this.play.disabled = this.scrub.disabled = articles.length === 0 && at === null;
     this.clock.textContent = data ? formatMoment(at ?? period.to, period.to) : "";
-    this.latest.textContent = at === null ? "Latest news" : "Jump to latest";
+    this.range.disabled = !data || period.to <= period.from;
+    this.range.setAttribute("aria-pressed", String(!!state.window));
+    this.latest.textContent = at === null ? (state.window || state.query.range ? "End of range" : "Latest news") : "Jump to latest";
     this.latest.disabled = at === null;
     this.latest.hidden = !data;
     this.scrub.value = String(stepOfTime(period, at));
-    this.scrub.setAttribute("aria-valuetext", at === null ? "Latest" : formatMoment(at, period.to));
+    this.scrub.setAttribute("aria-valuetext", at === null ? `${this.latest.textContent} · ${this.clock.textContent}` : formatMoment(at, period.to));
     this.marks.update(articles, period, now);
 
     const covered = data?.coveredFrom ?? null;

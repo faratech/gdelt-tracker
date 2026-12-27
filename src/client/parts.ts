@@ -11,11 +11,12 @@ export function marked(text: string, words: string[]): (Node | string)[] {
   if (words.length === 0) return [text];
   const escaped = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"));
   // Short words only as whole words: "ai" is not in "said" or "air".
-  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(?:${escaped.join("|")})(?:s|es|'s|’s)?(?![\\p{Script=Latin}\\p{N}])`, "giu");
+  // Capture the leading boundary separately for browsers without lookbehind.
+  const pattern = new RegExp(`(^|[^\\p{L}\\p{N}])((?:${escaped.join("|")})(?:s|es|'s|’s)?)(?![\\p{Script=Latin}\\p{N}])`, "giu");
   const parts: (Node | string)[] = [];
   let from = 0;
   for (const match of text.matchAll(pattern)) {
-    parts.push(text.slice(from, match.index), h("mark", null, match[0]));
+    parts.push(text.slice(from, match.index + match[1]!.length), h("mark", null, match[2]!));
     from = match.index + match[0].length;
   }
   return [...parts, text.slice(from)].filter((part) => part !== "");
@@ -72,7 +73,7 @@ export function outletButton(domain: string): HTMLButtonElement {
   const button = h("button", { type: "button", className: "plain small", title: "Prefer or hide this outlet" }, icon("more"));
   button.dataset.outlet = domain;
   button.setAttribute("aria-label", `Options for ${siteName(domain)}`);
-  button.setAttribute("aria-haspopup", "menu");
+  button.setAttribute("aria-haspopup", "dialog");
   return button;
 }
 

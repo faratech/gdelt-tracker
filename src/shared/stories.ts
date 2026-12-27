@@ -124,13 +124,14 @@ interface Group extends Headline {
  * Group articles by headline. It yields between articles so that a caller with
  * tens of thousands can pause; use groupStories for all at once.
  */
-export function* grouping(articles: Iterable<Article>): Generator<void, Story[]> {
+export function* grouping(articles: Iterable<Article>, translations?: ReadonlyMap<string, string>): Generator<void, Story[]> {
   const items: { article: Article; words: Set<string> }[] = [];
   const uses = new Map<string, number>();
   const names = new Names();
   for (const article of articles) {
-    const words = headlineWords(article.title);
-    names.learn(article.title);
+    const text = translations?.get(article.url) ?? article.title;
+    const words = headlineWords(text);
+    names.learn(text);
     for (const word of words) uses.set(word, (uses.get(word) ?? 0) + 1);
     items.push({ article, words });
     yield;
@@ -145,7 +146,7 @@ export function* grouping(articles: Iterable<Article>): Generator<void, Story[]>
 
   for (const { article, words } of items) {
     yield;
-    const title = article.title.toLowerCase();
+    const title = (translations?.get(article.url) ?? article.title).toLowerCase();
     let group = byTitle.get(title);
     let weight = 0;
     for (const word of words) weight += weigh(word);
@@ -194,8 +195,8 @@ export function* grouping(articles: Iterable<Article>): Generator<void, Story[]>
   return groups.map((g) => toStory(g.articles));
 }
 
-export function groupStories(articles: Iterable<Article>): Story[] {
-  const steps = grouping(articles);
+export function groupStories(articles: Iterable<Article>, translations?: ReadonlyMap<string, string>): Story[] {
+  const steps = grouping(articles, translations);
   for (;;) {
     const { done, value } = steps.next();
     if (done) return value;
@@ -211,7 +212,7 @@ export function reach(articles: Article[], countries: number): number {
 
 /** @param prefers Outlets to take the headline from, where they have the story. */
 export function toStory(reports: Article[], prefers?: (article: Article) => boolean): Story {
-  const articles = reports.toSorted((a, b) => time(b) - time(a));
+  const articles = reports.slice().sort((a, b) => time(b) - time(a));
   const titles = new Map<string, number>();
   for (const { title } of articles) titles.set(title, (titles.get(title) ?? 0) + 1);
   // The headline most outlets use, then one with a picture, then the newest.

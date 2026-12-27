@@ -79,9 +79,12 @@ export async function fetchTranslations(
   let text = "";
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) return;
+    if (done) {
+      if (text.trim()) onBatch(JSON.parse(text) as Translation[]);
+      return;
+    }
     const lines = (text + value).split("\n");
     text = lines.pop() ?? "";
-    for (const line of lines) onBatch(JSON.parse(line) as Translation[]);
+    for (const line of lines) if (line.trim()) onBatch(JSON.parse(line) as Translation[]);
   }
 }

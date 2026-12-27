@@ -4,7 +4,7 @@ import { DAY, MINUTE, parseSeenDate, TIMESPANS, type Timespan } from "../shared/
 import type { Article, ErrorCode, NewsResponse } from "../shared/types.ts";
 import { Cache } from "./cache.ts";
 import { httpGet, type Get, type Reply } from "./httpGet.ts";
-import { relevance } from "./relevance.ts";
+import { scorer } from "./relevance.ts";
 
 /** GDELT publishes every 15 minutes, so asking sooner returns the same thing. */
 const FRESH_MS = 15 * MINUTE;
@@ -86,7 +86,14 @@ export class GdeltClient {
   /** The cached answer, if it is recent enough to use without asking GDELT. */
   cached(query: SearchQuery, refresh = false): NewsResponse | undefined {
     const maxAge = refresh ? REFRESH_MS : FRESH_MS;
-    return this.cache.get(queryKey(query), maxAge) ?? this.narrowed(query, maxAge);
+    const exact = this.cache.get(queryKey(query), maxAge);
+    return exact ? this.current(exact, query) : this.narrowed(query, maxAge);
+  }
+
+  private current(news: NewsResponse, query: SearchQuery): NewsResponse {
+    const since = this.options.now() - TIMESPANS[query.timespan].ms;
+    const articles = news.articles.filter((a) => a.seenAt === null || a.seenAt >= since);
+    return articles.length === news.articles.length ? news : { ...news, articles };
   }
 
   /** Answer from a wider search, if that one found everything there was. */
@@ -96,7 +103,7 @@ export class GdeltClient {
       for (const country of new Set([query.country, null])) {
         const wider = this.cache.get(queryKey({ ...query, timespan, country }), maxAge);
         if (!wider || wider.capped) continue;
-        const since = wider.fetchedAt - TIMESPANS[query.timespan].ms;
+        const since = this.options.now() - TIMESPANS[query.timespan].ms;
         return {
           ...wider,
           query: { q: query.q, timespan: query.timespan, country: query.country?.name ?? null },
@@ -111,7 +118,8 @@ export class GdeltClient {
 
   /** The last answer to a search, however old. */
   last(query: SearchQuery): NewsResponse | undefined {
-    return this.cached(query) ?? this.cache.get(queryKey(query), STALE_MS);
+    const news = this.cached(query) ?? this.cache.get(queryKey(query), STALE_MS);
+    return news && this.current(news, query);
   }
 
   /** @param left Aborted when the reader goes away, so that others need not wait behind them. */
@@ -163,13 +171,14 @@ export class GdeltClient {
         capped: articles.received >= MAX_RECORDS,
         articles: articles.list,
       };
-      this.cache.set(key, response);
-      return response;
+      const current = this.current(response, query);
+      this.cache.set(key, current);
+      return current;
     } catch (error) {
       // A rejected search is the person's to fix; an old answer would hide that.
       if (error instanceof NewsError && error.code === "bad_request") throw error;
       const old = this.cache.get(key, STALE_MS);
-      if (old) return { ...old, stale: true };
+      if (old) return { ...this.current(old, query), stale: true };
       throw error;
     }
   }
@@ -284,7 +293,8 @@ export function parseArticleList(body: string, keyword: string): ParsedArticles 
   const urls = new Set<string>();
   const titles = new Set<string>();
   const list: Article[] = [];
-  // Newest first, so that is the copy kept when outlets share a headline.
+  const score = scorer(keyword);
+  // For each outlet keep the newest copy of a headline.
   const newestFirst = (raw as Record<string, unknown>[]).toSorted(
     (a, b) => (parseSeenDate(b.seendate) ?? 0) - (parseSeenDate(a.seendate) ?? 0),
   );
@@ -294,8 +304,9 @@ export function parseArticleList(body: string, keyword: string): ParsedArticles 
     urls.add(url);
     const domain = str(item.domain) || new URL(url).hostname;
     const title = withoutOutlet(tidyTitle(str(item.title)), domain);
-    if (title !== "" && titles.has(title.toLowerCase())) continue;
-    titles.add(title.toLowerCase());
+    const headline = `${domain} ${title.toLowerCase()}`;
+    if (title !== "" && titles.has(headline)) continue;
+    titles.add(headline);
     const country = str(item.sourcecountry);
     list.push({
       url,
@@ -306,7 +317,7 @@ export function parseArticleList(body: string, keyword: string): ParsedArticles 
       domain,
       language: str(item.language),
       country: isPlaceless(url) ? "" : (findCountry(country)?.name ?? country),
-      relevance: relevance(title, keyword),
+      relevance: score(title),
     });
   }
   return { list, received: raw.length };

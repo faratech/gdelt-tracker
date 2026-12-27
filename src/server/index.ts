@@ -4,6 +4,13 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzip } from "node:zlib";
+import { coverage } from "../shared/coverage.ts";
+import { Metrics } from "./metrics.ts";
+import { configuredBriefing } from "./briefing.ts";
+import { newsDirectory } from "./storage.ts";
+import { toMatch } from "./match.ts";
+import { archiveOnly, bounds, searchFilters, utcDay } from "../shared/search.ts";
+import type { PublisherCounts, ServiceStatus } from "../shared/types.ts";
 import { findCountry } from "../shared/countries.ts";
 import { keywordProblem, type SearchQuery } from "../shared/query.ts";
 import { storyIn } from "../shared/links.ts";
@@ -29,6 +36,7 @@ const env = process.env;
 const port = intFromEnv("PORT", 8000);
 const host = env.HOST ?? "0.0.0.0";
 const sample = env.GDELT_FIXTURE === "1";
+const recording = sample ? readFileSync(new URL("./fixture.json", import.meta.url), "utf8") : null;
 const trustProxy = env.TRUST_PROXY === "1";
 const baseUrl = env.GDELT_API_BASE ?? "https://api.gdeltproject.org/api/v2/doc/doc";
 if (!URL.canParse(baseUrl)) throw new Error("GDELT_API_BASE is not a valid URL");
@@ -41,16 +49,20 @@ const gdelt = new GdeltClient({
   baseUrl,
   sample,
   translates: translator !== null,
-  ...(sample && {
-    get: fixtureGet(readFileSync(new URL("./fixture.json", import.meta.url), "utf8")),
+  ...(recording && {
+    get: fixtureGet(recording),
     spacingMs: 0,
   }),
 });
-const newsFolder = env.ARCHIVE_DIR || join(tmpdir(), "gdelt-tracker-news");
+const sampleArchive = recording ? new GdeltClient({
+  baseUrl, sample: true, translates: !!translator, spacingMs: 0, get: fixtureGet(recording, true),
+}) : null;
+const retentionDays = sample ? 7 : Math.max(1, intFromEnv("ARCHIVE_DAYS", 7));
+const newsFolder = sample || env.ARCHIVE === "0" ? "" : await newsDirectory(env);
 const archive =
   sample || env.ARCHIVE === "0"
     ? null
-    : openArchive(join(newsFolder, "news.db"), Math.max(1, intFromEnv("ARCHIVE_DAYS", 7)));
+    : openArchive(join(newsFolder, "news.db"), retentionDays);
 /** The recording is of one search, so the bar is lower than for a day of all news. */
 const SAMPLE_BAR = { outlets: 2, countries: 1 };
 const site = siteFrom(env);
@@ -65,6 +77,8 @@ const top = archive && keeper && new TopStories(archive, (a) => !removals.has(a)
 const archiveReady = Promise.race([archive?.loaded, new Promise((r) => setTimeout(r, 15_000).unref())]);
 const quickLimiter = new RateLimiter(120, MINUTE);
 const countLimiter = new RateLimiter(20, MINUTE);
+const briefings = configuredBriefing(env);
+const summaryLimiter = new RateLimiter(5, MINUTE);
 const MAX_COUNTS = 20;
 const MAX_SUMMARIES = 24;
 const MAX_IN_SITEMAP = 10_000;
@@ -82,7 +96,10 @@ const STATUS = {
   upstream_busy: 503,
 } as const;
 
+const metrics = new Metrics();
 const server = createServer((req, res) => {
+  const began = performance.now();
+  res.once("finish", () => metrics.record(performance.now() - began, res.statusCode));
   handle(req, res).catch((error: unknown) => {
     if (error instanceof NewsError) return sendError(req, res, error);
     console.error(error);
@@ -93,20 +110,46 @@ const server = createServer((req, res) => {
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-  if (req.method !== "GET" && req.method !== "HEAD") {
-    res.writeHead(405, { Allow: "GET, HEAD" }).end();
-    return;
-  }
   if (!URL.canParse(req.url ?? "/", "http://localhost")) {
     throw new NewsError("bad_request", "That address is not valid.");
   }
   const url = new URL(req.url ?? "/", "http://localhost");
+  if (url.pathname === "/api/summary") {
+    if (!briefings) throw new NewsError("not_found", "AI summaries are disabled.");
+    if (req.method !== "POST") {
+      res.writeHead(405, { Allow: "POST" }).end();
+      return;
+    }
+    // Explicit action only. Cross-origin forms and link prefetches cannot
+    // trigger inference. User-provided text is never forwarded to the model.
+    if (req.headers["x-gdelt-request"] !== "summary" || req.headers["sec-fetch-site"] === "cross-site") {
+      throw new NewsError("bad_request", "Request a summary from the story page.");
+    }
+    limit(summaryLimiter, req);
+    const params = url.searchParams;
+    const story = params.get("story");
+    let articles: Article[];
+    if (story) {
+      articles = (await pageOf(story))?.articles ?? [];
+    } else {
+      const query = parseQuery(params);
+      const news = archiveOnly(query) ? await localNews(query) : await combine(query, gdelt.last(query));
+      articles = news?.articles ?? [];
+    }
+    return sendJson(req, res, 200, await briefings.summarize(params.getAll("source"), articles));
+  }
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    res.writeHead(405, { Allow: "GET, HEAD" }).end();
+    return;
+  }
 
   switch (url.pathname) {
     case "/api/news":
       return news(req, res, url.searchParams);
     case "/api/top":
-      return topNews(req, res, url.searchParams);
+      return sendJson(req, res, 200, await topNews(req, url.searchParams));
+    case "/api/coverage":
+      return coverageStats(req, res, url.searchParams);
     case "/api/story":
       return story(req, res, url.searchParams);
     case "/api/topics":
@@ -115,6 +158,20 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       return counts(req, res, url.searchParams);
     case "/api/translations":
       return translations(req, res, url.searchParams);
+    case "/api/status": {
+      const progress = archive?.progress;
+      const status: ServiceStatus = {
+        mode: sample ? "sample" : archive ? "archive" : "search",
+        retentionDays: sample || archive ? retentionDays : 0,
+        checkedAt: progress?.updatedAt ?? null,
+        latestFile: progress?.latestFile ?? null,
+        coveredFrom: progress?.coveredFrom ?? null,
+        translations: !!translator,
+        summaries: !!briefings,
+        ...metrics.snapshot(),
+      };
+      return sendJson(req, res, 200, status);
+    }
     case "/healthz":
       res.writeHead(200, { "Content-Type": "text/plain" }).end("ok");
       return;
@@ -158,16 +215,17 @@ async function news(req: IncomingMessage, res: ServerResponse, params: URLSearch
   limit(quickLimiter, req);
   await archiveReady;
 
+  if (archiveOnly(query)) return sendJson(req, res, 200, await localNews(query));
   let full = gdelt.cached(query, refresh);
   if (params.get("quick") === "1") {
     // Only what is in memory: an open page asks often, and must not use up GDELT's limit.
-    const known = combine(query, full);
+    const known = await combine(query, full);
     if (known) sendJson(req, res, 200, known);
     else res.writeHead(204).end();
     return;
   }
   if (!full && params.get("wait") !== "1") {
-    const quick = combine(query, undefined);
+    const quick = await combine(query, undefined);
     if (quick) return sendJson(req, res, 200, quick);
   }
   if (!full) {
@@ -177,10 +235,10 @@ async function news(req: IncomingMessage, res: ServerResponse, params: URLSearch
     res.on("close", () => left.abort());
     full = await gdelt.search(query, refresh, left.signal);
   }
-  sendJson(req, res, 200, combine(query, full));
+  sendJson(req, res, 200, await combine(query, full));
 }
 
-async function topNews(req: IncomingMessage, res: ServerResponse, params: URLSearchParams) {
+async function topNews(req: IncomingMessage, params: URLSearchParams): Promise<TopResponse> {
   const section = params.get("section");
   if (section !== null && !isSection(section)) throw new NewsError("bad_request", "Unknown section.");
   limit(quickLimiter, req);
@@ -189,7 +247,28 @@ async function topNews(req: IncomingMessage, res: ServerResponse, params: URLSea
   // Without an archive there is nothing to work them out from.
   const response: TopResponse = found ?? { hours: 0, fetchedAt: Date.now(), sample, stories: [] };
   const stories = response.stories.map((articles) => shown(articles, site, removals)).filter((articles) => articles.length > 0);
-  sendJson(req, res, 200, { ...response, stories });
+  return { ...response, stories };
+}
+
+/** Aggregate the same publication-safe reports exposed by the existing APIs.
+ * This endpoint never spends an upstream full-text request. */
+async function coverageStats(req: IncomingMessage, res: ServerResponse, params: URLSearchParams) {
+  limit(countLimiter, req);
+  if (!params.has("q")) {
+    if (["from", "to", "country", "domain", "language", "timespan"].some((name) => params.has(name))) {
+      throw new NewsError("bad_request", "Include a keyword when filtering the archive.");
+    }
+    const data = await topNews(req, params);
+    const period = { from: data.fetchedAt - data.hours * HOUR, to: data.fetchedAt };
+    return sendJson(req, res, 200, { ...coverage(data.stories.flat(), period), sample, fetchedAt: data.fetchedAt, source: "top" });
+  }
+  const query = parseQuery(params);
+  if (params.has("section") || !toMatch(query.q)) throw new NewsError("bad_request", "Use an archive search or a section.");
+  await archiveReady;
+  const data = await localNews(query);
+  const period = query.range ? bounds(query.range) : { from: data.fetchedAt - TIMESPANS[query.timespan].ms, to: data.fetchedAt };
+  period.to = Math.min(period.to, Date.now());
+  sendJson(req, res, 200, { ...coverage(data.articles, period), sample, fetchedAt: data.fetchedAt, source: "archive", capped: data.capped, coveredFrom: data.coveredFrom });
 }
 
 /** A story with a page of its own, less what is not to be shown. */
@@ -265,20 +344,38 @@ async function sampleTop(section: Section | null): Promise<TopResponse> {
 /** Count what each saved search has gained since it was last looked at. */
 async function counts(req: IncomingMessage, res: ServerResponse, params: URLSearchParams) {
   const response: CountsResponse = { counts: [] };
-  for await (const { found, since } of savedSearches(req, params)) response.counts.push(found && gained(found, since));
+  if (params.get("byPublisher") === "1") response.byPublisher = [];
+  for await (const { found, since } of savedSearches(req, params)) response.counts.push(gained(found, since, response.byPublisher));
   sendJson(req, res, 200, response);
 }
 
 /** The newest stories of each saved search. */
 async function topics(req: IncomingMessage, res: ServerResponse, params: URLSearchParams) {
   const response: TopicsResponse = { topics: [] };
+  if (params.get("byPublisher") === "1") response.byPublisher = [];
   for await (const { found, since } of savedSearches(req, params)) {
-    response.topics.push(found && { fresh: gained(found, since), stories: await newestStories(found) });
+    const fresh = gained(found, since, response.byPublisher);
+    response.topics.push(found && fresh !== null ? { fresh, stories: await newestStories(found, !!response.byPublisher) } : null);
   }
   sendJson(req, res, 200, response);
 }
 
-const gained = (articles: Article[], since: number): number => articles.filter((a) => (a.seenAt ?? 0) > since).length;
+function gained(articles: Article[] | null, since: number, details?: (PublisherCounts | null)[]): number | null {
+  if (!articles) {
+    details?.push(null);
+    return null;
+  }
+  const counts = details && new Map<string, number>();
+  let total = 0;
+  for (const { seenAt, domain } of articles) {
+    if ((seenAt ?? 0) > since) {
+      total++;
+      if (counts) counts.set(domain, (counts.get(domain) ?? 0) + 1);
+    }
+  }
+  if (counts) details?.push([...counts]);
+  return total;
+}
 
 /** Each search in the request, with what the archive has for it. */
 async function* savedSearches(req: IncomingMessage, params: URLSearchParams): AsyncGenerator<{ found: Article[] | null; since: number }> {
@@ -288,7 +385,14 @@ async function* savedSearches(req: IncomingMessage, params: URLSearchParams): As
   const asked = searches.map((s) => ({ query: parseQuery(s), since: Number(s.get("since")) }));
   await archiveReady;
   for (const { query, since } of asked) {
-    const found = archive?.search(query)?.articles;
+    if (query.range && bounds(query.range).to <= Date.now() - retentionDays * DAY) {
+      yield { found: null, since };
+      continue;
+    }
+    let found: Article[] | undefined;
+    if (sample && params.get("includeSample") === "1" && toMatch(query.q)) {
+      found = await localNews(query).then((answer) => answer.articles).catch(() => undefined);
+    } else found = (await archive?.find(query))?.articles;
     yield { found: found ? shown(found, site, removals) : null, since };
     // Let other requests in between.
     await new Promise((resolve) => setImmediate(resolve));
@@ -300,15 +404,36 @@ function limit(rate: RateLimiter, req: IncomingMessage): void {
   if (wait > 0) throw new NewsError("rate_limited", "That is a lot of searches in a minute.", wait);
 }
 
+/** Fixed dates and publisher filters refer to local data only. Never silently
+ * replace a historical query with the last day of upstream news. */
+async function localNews(query: SearchQuery): Promise<NewsResponse> {
+  if (query.range && bounds(query.range).to <= Date.now() - retentionDays * DAY) {
+    throw new NewsError("bad_request", `The archive keeps the last ${retentionDays} days. Choose a more recent date.`);
+  }
+  if (sampleArchive) {
+    const data = await sampleArchive.search({ q: query.q, timespan: query.range ? "7d" : query.timespan, country: query.country });
+    const range = query.range && bounds(query.range);
+    const articles = data.articles.filter((a) =>
+      (!range || (a.seenAt !== null && a.seenAt >= range.from && a.seenAt < range.to)) &&
+      (!query.language || a.language.toLowerCase() === query.language.toLowerCase()) &&
+      (!query.domain || a.domain === query.domain || a.domain.endsWith(`.${query.domain}`)));
+    return { ...data, articles: shown(articles, site, removals), archiveOnly: true, pending: false };
+  }
+  if (!archive) throw new NewsError("bad_request", "This search requires the news archive, which is disabled.");
+  const answer = await combine(query, undefined);
+  if (!answer) throw new NewsError("upstream_busy", "The archive is still loading.", 10);
+  return { ...answer, pending: false, archiveOnly: true };
+}
+
 /** What to answer a search with, if anything is known yet. */
-function combine(query: SearchQuery, full: NewsResponse | undefined): NewsResponse | undefined {
-  const all = joined(query, full);
+async function combine(query: SearchQuery, full: NewsResponse | undefined): Promise<NewsResponse | undefined> {
+  const all = await joined(query, full);
   return all && { ...all, articles: shown(all.articles, site, removals) };
 }
 
 /** Join GDELT's results, if there are any yet, with the server's own headline matches. */
-function joined(query: SearchQuery, full: NewsResponse | undefined): NewsResponse | undefined {
-  const quick = archive?.search(query);
+async function joined(query: SearchQuery, full: NewsResponse | undefined): Promise<NewsResponse | undefined> {
+  const quick = await archive?.find(query);
   if (!quick) return full;
   const base: NewsResponse = full ?? {
     query: { q: query.q, timespan: query.timespan, country: query.country?.name ?? null },
@@ -324,17 +449,19 @@ function joined(query: SearchQuery, full: NewsResponse | undefined): NewsRespons
   // GDELT's results come without summaries.
   const summaries = new Map(quick.articles.map((a) => [a.url, a.summary]));
   const urls = new Set(base.articles.map((a) => a.url));
-  const titles = new Set(base.articles.map((a) => a.title.toLowerCase()));
-  const extra = quick.articles.filter((a) => !urls.has(a.url) && !titles.has(a.title.toLowerCase()));
+  const titleKey = (a: Article) => `${a.domain} ${a.title.toLowerCase()}`;
+  const titles = new Set(base.articles.map(titleKey));
+  const extra = quick.articles.filter((a) => !urls.has(a.url) && !titles.has(titleKey(a)));
   // GDELT gives its best matches, not its newest, so a capped answer may miss any hour.
   const complete = full !== undefined && !full.capped && !full.stale;
-  const start = Date.now() - TIMESPANS[query.timespan].ms;
+  const start = query.range ? bounds(query.range).from : Date.now() - TIMESPANS[query.timespan].ms;
   const reached = quick.capped ? (quick.articles.at(-1)?.seenAt ?? 0) : quick.coveredFrom;
   return {
     ...base,
+    fetchedAt: Math.max(base.fetchedAt, quick.updatedAt),
     capped: base.capped || quick.capped,
     coveredFrom: !complete && reached > start + HOUR ? reached : null,
-    articles: [...base.articles.map((a) => (a.summary ? a : { ...a, summary: summaries.get(a.url) ?? "" })), ...extra],
+    articles: [...base.articles.filter((a) => a.seenAt === null || a.seenAt >= start).map((a) => (a.summary ? a : { ...a, summary: summaries.get(a.url) ?? "" })), ...extra],
   };
 }
 
@@ -344,9 +471,11 @@ function joined(query: SearchQuery, full: NewsResponse | undefined): NewsRespons
  * supplied is translated, never text from the request.
  */
 async function translations(req: IncomingMessage, res: ServerResponse, params: URLSearchParams) {
+  limit(quickLimiter, req);
   const query = parseQuery(params);
-  const news = combine(query, gdelt.last(query));
-  if (!translator || !news) throw new NewsError("not_found", "There is nothing to translate.");
+  if (!translator) throw new NewsError("not_found", "There is nothing to translate.");
+  const news = archiveOnly(query) ? await localNews(query) : await combine(query, gdelt.last(query));
+  if (!news) throw new NewsError("not_found", "There is nothing to translate.");
   const urls = new Set(params.getAll("url").slice(0, MAX_SUMMARIES));
   const batches = (signal: AbortSignal) =>
     urls.size > 0
@@ -384,7 +513,11 @@ function parseQuery(params: URLSearchParams): SearchQuery {
   const name = params.get("country");
   const country = name ? findCountry(name) : null;
   if (country === undefined) throw new NewsError("bad_request", "Unknown country.");
-  return { q, timespan, country };
+  const filters = searchFilters(params);
+  if (typeof filters === "string") throw new NewsError("bad_request", filters);
+  if (filters.range && filters.range.to > utcDay(Date.now())) throw new NewsError("bad_request", "Choose an end date no later than today (UTC).");
+  if (archiveOnly(filters) && !toMatch(q)) throw new NewsError("bad_request", "This archive search needs words or phrases without GDELT operators.");
+  return { q, timespan, country, ...filters };
 }
 
 function clientAddress(req: IncomingMessage): string {

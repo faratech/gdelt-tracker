@@ -1,0 +1,163 @@
+// Exercise the built HTTP server, SQLite reader and ingestion workers offline.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { gzipSync } from "node:zlib";
+import { Store, QUARTER } from "../src/server/store.ts";
+import { idOf } from "../src/shared/links.ts";
+import { utcDay } from "../src/shared/search.ts";
+import { DAY, HOUR, MINUTE } from "../src/shared/time.ts";
+
+async function start(t, env) {
+  const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "dist/server.js"], {
+    env: { PATH: process.env.PATH, PORT: "0", HOST: "127.0.0.1", GDELT_API_BASE: "http://127.0.0.1:1", TRANSLATE: "0", ...env },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const exited = once(child, "exit");
+  t.after(async () => {
+    child.kill();
+    await exited;
+  });
+  const line = await Promise.race([once(child.stdout, "data").then(([text]) => String(text)), exited.then(() => "")]);
+  const port = /localhost:(\d+)/.exec(line)?.[1];
+  assert.ok(port, "server started");
+  return (path, options) => fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(8000), ...options });
+}
+
+const source = (n, domain = "press.example", country = "France") => ({
+  url: `https://${domain}/report/${n}`, domain, country, language: "English", image: "https://img.example/pic.jpg",
+  summary: "Detailed news about the harbour. ".repeat(12), title: "Harbour flood disrupts ferry services",
+});
+
+const summary = { method: "POST", headers: { "X-GDELT-Request": "summary" } };
+
+test("historical queries, coverage, alerts and AI share the same publication-safe archive", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "gdelt-http-"));
+  const now = Date.now();
+  const yesterday = Math.floor(now / DAY) * DAY - DAY;
+  const date = utcDay(yesterday);
+  const startOfFile = yesterday + 12 * HOUR;
+  const a = source(1), b = source(2, "city.press.example", "India"), hidden = source(3, "hidden.example");
+  const store = new Store(join(folder, "news.db"));
+  try {
+    // Cover every time the updater will ask for, including a quarter boundary
+    // during this test. No requests to GDELT are needed.
+    store.setNote("outlets", gzipSync(""));
+    for (let at = Math.floor(now / QUARTER) * QUARTER + QUARTER; at >= now - 2 * DAY - 2 * QUARTER; at -= QUARTER) {
+      let entries = null;
+      if (at === startOfFile) entries = [a, b, hidden, { ...source(4), title: "Harbour strike", language: "French" }];
+      if (at === startOfFile + HOUR) entries = Array.from({ length: 2001 }, (_, i) => ({
+        ...source(100 + i, "national.example"), title: `Storm bulletin number ${i}`, summary: "",
+      }));
+      if (at === startOfFile - HOUR) entries = [{ ...source(5), title: "Storm bulletin for ferry passengers", summary: "" }];
+      store.add(at + MINUTE, entries);
+      store.add(at + 2 * MINUTE, null);
+    }
+  } finally {
+    store.close();
+  }
+  const removed = join(folder, "removed");
+  await writeFile(removed, hidden.url + "\n");
+  const calls = [];
+  const model = createServer(async (req, res) => {
+    let body = "";
+    for await (const part of req) body += part;
+    calls.push({ body, token: req.headers.authorization });
+    const content = JSON.stringify({ points: [{ text: "Ferries have stopped.", sources: [1, 2] }] });
+    res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+  });
+  model.listen(0, "127.0.0.1");
+  await once(model, "listening");
+  t.after(() => model.close());
+  const get = await start(t, { ARCHIVE_DIR: folder, ARCHIVE_DAYS: "2", PUBLIC_SITE: "1", REMOVED_FILE: removed,
+    SUMMARY_URL: `http://127.0.0.1:${model.address().port}/generate`, SUMMARY_MODEL: "test-model", SUMMARY_API_KEY: "test-secret" });
+  t.after(() => rm(folder, { recursive: true, force: true }));
+
+  assert.equal(await (await get("/healthz")).text(), "ok");
+  const period = `from=${date}&to=${date}`;
+  const q = `q=harbour&${period}&language=English&domain=press.example`;
+  const results = await Promise.all(Array.from({ length: 6 }, () => get(`/api/news?${q}`).then((r) => r.json())));
+  const first = results[0];
+  for (const result of results) assert.deepEqual(result, first);
+  assert.equal(first.archiveOnly, true);
+  assert.equal(first.pending, false);
+  assert.equal(first.articles.length, 2);
+  assert.deepEqual(first.articles.map((item) => item.url), [a.url, b.url]);
+  assert.equal(first.articles[0].image, null);
+  assert.ok(first.articles[0].summary.length <= 150);
+  const stats = await (await get(`/api/coverage?q=harbour&${period}`)).json();
+  assert.equal(stats.reports, 3);
+  assert.equal(stats.countries, 2);
+  assert.equal(stats.outlets, 2);
+  assert.equal(stats.languages, 2);
+  assert.equal(stats.timeline.reduce((n, bin) => n + bin.reports, 0), 3);
+  assert.deepEqual(stats.period, { from: yesterday, to: yesterday + DAY });
+  assert.equal(stats.source, "archive");
+  assert.doesNotMatch(JSON.stringify(stats), /hidden\.example/);
+  const broad = await (await get(`/api/news?q=storm&${period}`)).json();
+  assert.equal(broad.capped, true);
+  assert.equal(broad.articles.length, 2000);
+  const narrow = await (await get(`/api/news?q=storm&${period}&domain=press.example`)).json();
+  assert.equal(narrow.articles.length, 1, "filter before limiting");
+  assert.equal(narrow.capped, false);
+  const saved = new URLSearchParams();
+  saved.append("s", q + "&since=0");
+  saved.append("s", q + "&country=India&since=0");
+  saved.append("s", q + "&since=" + now);
+  assert.deepEqual(await (await get(`/api/counts?${saved}`)).json(), { counts: [2, 1, 0] });
+  assert.deepEqual((await (await get(`/api/topics?${saved}`)).json()).topics.map((topic) => topic.fresh), [2, 1, 0]);
+  const expected = [[[a.domain, 1], [b.domain, 1]], [[b.domain, 1]], []];
+  assert.deepEqual((await (await get(`/api/counts?byPublisher=1&${saved}`)).json()).byPublisher, expected);
+  const topics = await (await get(`/api/topics?byPublisher=1&${saved}`)).json();
+  assert.deepEqual(topics.byPublisher, expected);
+  assert.deepEqual(topics.topics[0].stories[0].publishers, [a.domain, b.domain]);
+  assert.doesNotMatch(JSON.stringify(topics), /hidden\.example/);
+  for (const url of [
+    "/api/news?q=storm&from=2026-02-31&to=2026-03-01",
+    "/api/news?q=storm&from=2000-01-01&to=2000-01-01",
+    "/api/news?q=storm&domain=invalid/", "/api/news?q=storm&language=bad%3Aname",
+    `/api/news?q=theme:climate&${period}`, "/api/coverage?from=2001-01-01",
+    "/api/coverage?q=harbour&section=sport", "/api/coverage?q=theme:climate",
+  ]) assert.equal((await get(url)).status, 400, url);
+
+  const status = await (await get("/api/status")).json();
+  assert.equal(status.mode, "archive");
+  assert.equal(status.retentionDays, 2);
+  assert.equal(status.summaries, true);
+  assert.equal(status.latestFile, startOfFile + HOUR + MINUTE);
+  assert.ok(status.checkedAt > now - MINUTE && status.requests >= 10 && status.p95Ms >= 0);
+  assert.doesNotMatch(JSON.stringify(status), /secret|harbour|\\.db|localhost|127\\.0\\.0\\.1/);
+  const brief = `/api/summary?q=harbour&${period}`;
+  assert.equal((await get(brief)).status, 405);
+  assert.equal((await get(brief, { method: "POST" })).status, 400);
+  assert.equal((await get(brief + "&source=" + idOf(hidden.url), summary)).status, 404);
+  assert.equal(calls.length, 0);
+  const ids = [idOf(a.url), idOf(b.url)];
+  const url = brief + ids.map((id) => `&source=${id}`).join("");
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(await (await get(url, summary)).json(), { points: [{ text: "Ferries have stopped.", sources: ids }] });
+  }
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].token, "Bearer test-secret");
+  const prompt = JSON.parse(JSON.parse(calls[0].body).messages[1].content);
+  assert.equal(prompt[0].excerpt, first.articles[0].summary);
+  assert.doesNotMatch(calls[0].body, /https:|hidden\.example|test-secret/);
+});
+
+test("a search-only installation has no archive or model and never substitutes live news for history", async (t) => {
+  const get = await start(t, { ARCHIVE: "0" });
+  assert.equal((await get("/api/summary?story=test", summary)).status, 404);
+  assert.equal((await get("/api/news?q=flood&language=English")).status, 400);
+  assert.equal((await get("/api/coverage?q=flood")).status, 400);
+  assert.equal((await get("/api/news?q=flood&quick=1")).status, 204);
+  assert.equal((await get("/api/translations?q=flood&language=English")).status, 404);
+  const status = await (await get("/api/status")).json();
+  assert.equal(status.mode, "search");
+  assert.equal(status.summaries, false);
+  assert.equal(status.retentionDays, 0);
+});

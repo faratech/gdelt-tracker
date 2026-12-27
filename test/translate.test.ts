@@ -57,6 +57,16 @@ describe("translation", () => {
     assert.equal(calls.length, 1);
   });
 
+  it("only caches non-empty results and retries gaps in a partial batch", async () => {
+    let index = 0;
+    const { calls, run } = setUp(async () => index++ === 0 ? ["First", "  "] : ["Second", "Third"]);
+    const articles = [article(1, "French"), article(2, "French"), article(3, "French")];
+    assert.deepEqual((await run(articles)).map((t) => t.text), ["First"]);
+    assert.deepEqual((await run(articles)).map((t) => t.text), ["First", "Second", "Third"]);
+    assert.equal((await run(articles)).length, 3);
+    assert.deepEqual(calls, [["fr", 3], ["fr", 2]]);
+  });
+
   it("carries on with other languages when one fails, and does not keep trying it", async () => {
     const { calls, run } = setUp(async (code, texts) => {
       if (code === "fr") throw new Error("no model");
@@ -87,5 +97,7 @@ describe("sample data", () => {
     assert.equal(await count('"football"'), 0);
     const van = await count('"van"');
     assert.ok(van > 0 && van < 150);
+    assert.equal(await count("(van OR football)"), van);
+    assert.equal(await count("earthquake -van"), await count("earthquake") - van);
   });
 });

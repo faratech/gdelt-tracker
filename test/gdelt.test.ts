@@ -81,6 +81,19 @@ describe("GdeltClient", () => {
     assert.equal(calls.length, 1);
   });
 
+  it("ages reports out of cached and narrowed rolling queries while keeping the wider copy", async () => {
+    const time = 1_000_000_000;
+    const almostOld = new Date(time - 59 * MINUTE).toISOString().replace(/[-:]|\.\d+/g, "");
+    const hour = { ...query(), timespan: "1h" as const };
+    const { client, advance } = setUp([ok(article(1, { seendate: almostOld }))]);
+    assert.equal((await client.search(hour)).articles.length, 1);
+    await client.search(query());
+    advance(2 * MINUTE);
+    assert.equal(client.cached(hour)?.articles.length, 0);
+    assert.equal(client.cached({ ...hour, country: findCountry("France") ?? null })?.articles.length, 0);
+    assert.equal(client.cached(query())?.articles.length, 1);
+  });
+
   it("gives up a search nobody waits for, so the next one does not queue behind it", async () => {
     const asked: string[] = [];
     const { client } = setUp([], {

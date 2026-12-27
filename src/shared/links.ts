@@ -1,6 +1,9 @@
 // The addresses of stories, which the page and the server both make.
 
 const ids = new Map<string, string>();
+// A long-lived server and a tab that stays open for days both see new URLs
+// forever. Memoization only needs to cover a few recent result pages.
+const MAX_IDS = 8192;
 
 /** A short name for an address, for links to a story and for remembering what was read. */
 export function idOf(url: string): string {
@@ -13,6 +16,7 @@ export function idOf(url: string): string {
       b = Math.imul(b ^ code, 0x5bd1e995);
     }
     id = ((a >>> 0) * 2 ** 20 + ((b >>> 0) % 2 ** 20)).toString(36);
+    if (ids.size >= MAX_IDS) ids.clear();
     ids.set(url, id);
   }
   return id;

@@ -63,7 +63,7 @@ const REPORTS_IN_BRIEF = 8;
 const STORIES_IN_BRIEF = 3;
 
 /** The newest stories among the articles of a search. Those with several outlets come before single reports. */
-export async function newestStories(articles: Article[]): Promise<Topic["stories"]> {
+export async function newestStories(articles: Article[], byPublisher = false): Promise<Topic["stories"]> {
   const stories = await inTurns(grouping(articles));
   const newest = (s: Story): number => s.articles[0]?.seenAt ?? 0;
   return stories
@@ -73,6 +73,7 @@ export async function newestStories(articles: Article[]): Promise<Topic["stories
       outlets: s.outlets,
       countries: s.countries,
       newest: newest(s),
+      ...(byPublisher && { publishers: [...new Set(s.articles.map((a) => a.domain))] }),
       articles: [s.lead, ...onePerOutlet(s.articles).filter((a) => a !== s.lead)].slice(0, REPORTS_IN_BRIEF),
     }));
 }

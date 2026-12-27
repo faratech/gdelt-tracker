@@ -1,5 +1,4 @@
-// Drives the built app in Chromium on sample data. Needs Playwright, which is
-// preinstalled in Claude Code cloud sessions: npm run test:browser
+// Drives the built app in Chromium on sample data. Run npm run test:browser.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -7,18 +6,21 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
+import { workflows } from "./workflows.mjs";
 
 const require = createRequire(import.meta.url);
 let chromium;
 try {
   ({ chromium } = require("playwright"));
 } catch {
-  console.error("Playwright is not installed. Run: npm install --no-save playwright && npx playwright install chromium");
+  console.error("Playwright is not installed. Run: npm ci && npx playwright install chromium");
   process.exit(1);
 }
 
+// Don't inherit the operator's model credentials, public-site options or archive path.
+const sampleEnv = { PATH: process.env.PATH, PORT: "0", HOST: "127.0.0.1", GDELT_FIXTURE: "1", GDELT_RATE_LIMIT: "1000" };
 const server = spawn(process.execPath, ["dist/server.js"], {
-  env: { ...process.env, PORT: "0", HOST: "127.0.0.1", GDELT_FIXTURE: "1", GDELT_RATE_LIMIT: "1000" },
+  env: sampleEnv,
   stdio: ["ignore", "pipe", "inherit"],
 });
 const [line] = await once(server.stdout, "data");
@@ -28,12 +30,17 @@ const folder = await mkdtemp(join(tmpdir(), "gdelt-tracker-test-"));
 const removed = join(folder, "removed");
 await writeFile(removed, "");
 const publicServer = spawn(process.execPath, ["dist/server.js"], {
-  env: { ...process.env, PORT: "0", HOST: "127.0.0.1", GDELT_FIXTURE: "1", GDELT_RATE_LIMIT: "1000", PUBLIC_SITE: "1", SITE_NAME: "Example & News", CONTACT: "remove@example.com", REMOVED_FILE: removed },
+  env: { ...sampleEnv, PUBLIC_SITE: "1", SITE_NAME: "Example & News", CONTACT: "remove@example.com", REMOVED_FILE: removed },
   stdio: ["ignore", "pipe", "inherit"],
 });
 const [publicLine] = await once(publicServer.stdout, "data");
 const publicBase = /http:\S+/.exec(String(publicLine))[0];
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH }).catch(async (error) => {
+  server.kill();
+  publicServer.kill();
+  await rm(folder, { recursive: true, force: true });
+  throw error;
+});
 let failed = 0;
 
 async function check(name, options, run) {
@@ -58,7 +65,7 @@ async function check(name, options, run) {
     failed++;
     console.log(`FAIL ${name}\n     ${error.message.split("\n").slice(0, 6).join("\n     ")}`);
   } finally {
-    await context.close();
+    await context.close().catch(() => undefined);
   }
 }
 
@@ -798,17 +805,22 @@ const checks = [
   }],
 ];
 
+checks.push(...workflows({ open, openStory, cards, articles, links, places, stories, base }));
 // Every page draws a globe, so only a few run at once.
-const queue = checks.values();
-await Promise.all(
-  Array.from({ length: Math.max(2, availableParallelism()) }, async () => {
-    for (const [name, options, run] of queue) await check(name, options, run);
-  }),
-);
-
-await browser.close();
-server.kill();
-publicServer.kill();
-await rm(folder, { recursive: true });
-console.log(failed === 0 ? "All browser checks passed" : `${failed} failed`);
+const selected = checks.filter(([name]) => name.includes(process.env.TEST_PATTERN ?? ""));
+const queue = selected.values();
+try {
+  assert.ok(selected.length, "TEST_PATTERN did not match any browser checks");
+  await Promise.all(
+    Array.from({ length: Math.min(4, availableParallelism(), selected.length) }, async () => {
+      for (const [name, options, run] of queue) await check(name, options, run);
+    }),
+  );
+} finally {
+  await browser.close().catch(() => undefined);
+  server.kill();
+  publicServer.kill();
+  await rm(folder, { recursive: true, force: true });
+}
+console.log(failed === 0 ? `All ${selected.length} browser checks passed` : `${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

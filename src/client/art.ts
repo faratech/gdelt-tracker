@@ -39,6 +39,8 @@ function mapOf(story: Story): HTMLElement | null {
   frame.addEventListener("pointerenter", start);
   if (!played.has(story.key)) {
     starts.set(canvas, () => {
+      // Keep only a recent reading history in a long-running tab.
+      if (played.size >= 500) played.delete(played.values().next().value!);
       played.add(story.key);
       start();
     });

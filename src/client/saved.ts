@@ -1,10 +1,11 @@
-import { findCountry } from "../shared/countries.ts";
-import { keywordProblem, paramsFromQuery, queryKey, type SearchQuery } from "../shared/query.ts";
+import { keywordProblem, paramsFromQuery, queryFromParams, queryKey, type SearchQuery } from "../shared/query.ts";
 import { isTimespan } from "../shared/time.ts";
+import { searchFilters } from "../shared/search.ts";
 import { toStory, type Story } from "../shared/stories.ts";
-import type { Article, CountsResponse, Topic } from "../shared/types.ts";
+import type { Article, CountsResponse, PublisherCounts, Topic } from "../shared/types.ts";
 import { fetchTopics } from "./api.ts";
 import { storage } from "./dom.ts";
+import type { Outlets } from "./prefs.ts";
 
 export interface Saved {
   query: SearchQuery;
@@ -12,6 +13,8 @@ export interface Saved {
   seen: number;
   /** Articles since then. Null if not known. */
   fresh: number | null;
+  /** New reports needed for an in-app alert. Zero turns alerts off. */
+  threshold: number;
   /** Its newest stories, once the home page has asked for them. */
   topic: Topic | null;
 }
@@ -25,9 +28,11 @@ const KEY = "saved";
 /** Searches kept in this browser, newest first. */
 export class SavedSearches {
   private list: Saved[] = read();
+  private readonly outlets: Outlets;
   onChange: () => void = () => undefined;
 
-  constructor() {
+  constructor(outlets: Outlets) {
+    this.outlets = outlets;
     // Another tab may change them.
     window.addEventListener("storage", (event) => {
       if (event.key !== KEY) return;
@@ -40,6 +45,36 @@ export class SavedSearches {
     return this.list;
   }
 
+  /** Detach pending counts collected under the previous preferences. */
+  resetOutlets(): void {
+    this.list = this.list.map((item) => ({ ...item, fresh: null, topic: null }));
+    this.onChange();
+  }
+
+  private request(asked: Saved[]): URLSearchParams {
+    const params = toParams(asked);
+    if (this.outlets.all("hide").length) params.set("byPublisher", "1");
+    return params;
+  }
+
+  private visibleCount(total: number | null | undefined, counts?: PublisherCounts | null): number | null {
+    if (!counts) return total ?? null;
+    return counts.reduce((n, [domain, count]) => this.outlets.of(domain) === "hide" ? n : n + count, 0);
+  }
+
+  private visibleTopic(topic: Topic): Topic {
+    const stories = topic.stories.flatMap((story) => {
+      const articles = story.articles.filter((a) => this.outlets.of(a.domain) !== "hide");
+      if (!articles.length) return [];
+      const preferred = articles.findIndex((a) => this.outlets.of(a.domain) === "prefer");
+      if (preferred > 0) articles.unshift(...articles.splice(preferred, 1));
+      const outlets = story.publishers?.filter((d) => this.outlets.of(d) !== "hide").length ?? story.outlets;
+      const newest = articles.length === story.articles.length ? story.newest : Math.max(...articles.map((a) => a.seenAt ?? 0));
+      return [{ ...story, articles, outlets, newest }];
+    });
+    return { ...topic, stories };
+  }
+
   find(query: SearchQuery): Saved | undefined {
     const key = queryKey(query);
     return this.list.find((s) => queryKey(s.query) === key);
@@ -49,9 +84,15 @@ export class SavedSearches {
   toggle(query: SearchQuery, seen: number): boolean {
     const known = this.find(query);
     if (!known && this.list.length >= MAX_SAVED) return false;
-    this.list = known ? this.list.filter((s) => s !== known) : [{ query, seen, fresh: 0, topic: null }, ...this.list];
+    this.list = known ? this.list.filter((s) => s !== known) : [{ query, seen, fresh: 0, threshold: query.range ? 0 : 1, topic: null }, ...this.list];
     this.write();
     return true;
+  }
+
+  setThreshold(saved: Saved, threshold: number): void {
+    if (!this.list.includes(saved) || !validThreshold(threshold)) return;
+    saved.threshold = threshold;
+    this.write();
   }
 
   /** Note what has been shown, so that only newer articles count as new. */
@@ -63,14 +104,21 @@ export class SavedSearches {
     this.write();
   }
 
-  async count(): Promise<void> {
-    if (this.list.length === 0) return;
-    const asked = [...this.list];
-    const response = await fetch(`/api/counts?${toParams(asked)}`).catch(() => null);
-    if (!response?.ok) return;
-    const { counts } = (await response.json()) as CountsResponse;
-    asked.forEach((saved, i) => (saved.fresh = counts[i] ?? null));
-    this.onChange();
+  async count(skip = 0): Promise<void> {
+    let changed = false;
+    const searches = this.list.slice(skip).filter((item) => !item.query.range);
+    for (const asked of batches(searches)) {
+      const seen = asked.map((s) => s.seen);
+      const response = await fetch(`/api/counts?${this.request(asked)}`, { signal: AbortSignal.timeout(20_000) }).catch(() => null);
+      const data = response?.ok ? await response.json().catch(() => null) as CountsResponse | null : null;
+      asked.forEach((saved, i) => {
+        const fresh = this.visibleCount(data?.counts?.[i], data?.byPublisher?.[i]);
+        if (saved.seen !== seen[i] || fresh === saved.fresh) return;
+        saved.fresh = fresh;
+        changed = true;
+      });
+    }
+    if (changed) this.onChange();
   }
 
   /** The searches whose stories the home page shows. */
@@ -79,31 +127,57 @@ export class SavedSearches {
   }
 
   async loadTopics(): Promise<void> {
-    const asked = [...this.onHome()];
-    if (asked.length === 0) return;
-    const answer = await fetchTopics(toParams(asked), new AbortController().signal).catch(() => null);
-    if (!answer) return;
-    asked.forEach((saved, i) => {
-      saved.topic = answer.topics[i] ?? null;
-      saved.fresh = saved.topic?.fresh ?? saved.fresh;
-    });
-    this.onChange();
+    if (this.list.length > ON_HOME) void this.count(ON_HOME);
+    const searches = this.onHome();
+    for (const asked of batches(searches)) {
+      const seen = asked.map((s) => s.seen);
+      const answer = await fetchTopics(this.request(asked), AbortSignal.timeout(20_000)).catch(() => null);
+      asked.forEach((saved, i) => {
+        if (saved.seen !== seen[i]) return;
+        const topic = answer?.topics[i];
+        if (answer) saved.topic = topic ? this.visibleTopic(topic) : null;
+        saved.fresh = saved.query.range ? 0 : this.visibleCount(topic?.fresh, answer?.byPublisher?.[i]);
+      });
+    }
+    if (searches.length) this.onChange();
   }
 
   private write(): void {
-    storage.set(KEY, JSON.stringify(this.list.map(({ query, seen }) => [String(paramsFromQuery(query)), seen])));
+    storage.set(KEY, JSON.stringify(this.list.map(({ query, seen, threshold }) => [String(paramsFromQuery(query)), seen, threshold])));
     this.onChange();
   }
 }
 
+/** Non-Latin search terms grow substantially when the nested search is
+ * URL-encoded. Keep even a full watchlist below common HTTP line limits. */
+function* batches(searches: readonly Saved[]): Generator<Saved[]> {
+  let group: Saved[] = [];
+  let length = 0;
+  for (const item of searches) {
+    const size = toParams([item]).toString().length;
+    if (group.length && length + size > 7400) {
+      yield group;
+      group = [];
+      length = 0;
+    }
+    group.push(item);
+    length += size;
+  }
+  if (group.length) yield group;
+}
+
 function toParams(searches: readonly Saved[]): URLSearchParams {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams({ includeSample: "1" });
   for (const { query, seen } of searches) {
     const search = paramsFromQuery(query);
     search.set("since", String(seen));
     params.append("s", String(search));
   }
   return params;
+}
+
+function validThreshold(value: unknown): value is number {
+  return typeof value === "number" && [0, 1, 3, 5, 10, 25, 50].includes(value);
 }
 
 /** Read what is stored, dropping anything unusable. */
@@ -116,13 +190,13 @@ function read(): Saved[] {
   }
   if (!Array.isArray(stored)) return [];
   return stored.slice(0, MAX_SAVED).flatMap((entry: unknown): Saved[] => {
-    const [address, seen] = Array.isArray(entry) ? (entry as unknown[]) : [];
+    const [address, seen, threshold] = Array.isArray(entry) ? (entry as unknown[]) : [];
     if (typeof address !== "string" || typeof seen !== "number") return [];
     const params = new URLSearchParams(address);
     const q = params.get("q") ?? "";
     const timespan = params.get("timespan");
-    if (keywordProblem(q) || !isTimespan(timespan)) return [];
-    return [{ query: { q, timespan, country: findCountry(params.get("country")) ?? null }, seen, fresh: null, topic: null }];
+    if (keywordProblem(q) || !isTimespan(timespan) || typeof searchFilters(params) === "string") return [];
+    return [{ query: queryFromParams(params), seen, fresh: null, threshold: validThreshold(threshold) ? threshold : 0, topic: null }];
   });
 }
 
@@ -160,4 +234,12 @@ export function writeStories(stories: Story[]): void {
   // Keep the first report, which marks where the story began.
   const short = ({ articles }: Story): Article[] => (articles.length <= MAX_REPORTS ? articles : [...articles.slice(0, MAX_REPORTS - 1), ...articles.slice(-1)]);
   storage.set(STORIES_KEY, JSON.stringify(stories.map(short)));
+}
+
+/** Hiding a publisher changes the view, never the stored copy. */
+export function visibleSaved(stories: Story[], outlets: Outlets): Story[] {
+  return stories.flatMap((story) => {
+    const articles = story.articles.filter((a) => outlets.of(a.domain) !== "hide");
+    return articles.length ? [toStory(articles, (a) => outlets.of(a.domain) === "prefer")] : [];
+  });
 }

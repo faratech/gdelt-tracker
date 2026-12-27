@@ -52,7 +52,11 @@ export class Translator {
           if (signal.aborted) return;
           const texts = await this.enqueue(() => this.batch(code, batch.map((a) => a[part]), signal));
           if (!texts) break;
-          yield batch.map((a, n) => ({ url: a.url, text: texts[n] ?? a[part] }));
+          const translated = batch.flatMap((a, n) => {
+            const text = texts[n];
+            return text ? [{ url: a.url, text }] : [];
+          });
+          if (translated.length && !signal.aborted) yield translated;
         }
       }
     }
@@ -62,14 +66,17 @@ export class Translator {
     return this.cache.get(`${code} ${title}`, Infinity);
   }
 
-  private async batch(code: LanguageCode, titles: string[], signal: AbortSignal): Promise<string[] | null> {
+  private async batch(code: LanguageCode, titles: string[], signal: AbortSignal): Promise<(string | undefined)[] | null> {
     // While this waited, its reader may have left or another may have asked for the same.
     if (signal.aborted || this.failed.get(code, RETRY_MS)) return null;
-    const missing = titles.filter((t) => this.known(code, t) === undefined);
+    const missing = [...new Set(titles.filter((t) => this.known(code, t) === undefined))];
     try {
       const translated = missing.length > 0 ? await this.backend.translate(code, missing) : [];
-      missing.forEach((title, i) => this.cache.set(`${code} ${title}`, translated[i]?.trim() || title));
-      return titles.map((t) => this.known(code, t) ?? t);
+      missing.forEach((title, i) => {
+        const text = translated[i]?.trim();
+        if (text) this.cache.set(`${code} ${title}`, text);
+      });
+      return titles.map((t) => this.known(code, t));
     } catch (error) {
       this.failed.set(code, true);
       this.log(`Translating from "${code}" failed: ${error instanceof Error ? error.message : String(error)}`);

@@ -1,3 +1,4 @@
+import { filterLabel } from "../shared/search.ts";
 import { idOf } from "../shared/links.ts";
 import type { Story } from "../shared/stories.ts";
 import { isSection, SECTIONS } from "../shared/sections.ts";
@@ -14,10 +15,14 @@ import { hasForeign } from "./loader.ts";
 import { age, siteName } from "./parts.ts";
 import { toPlaces } from "../shared/places.ts";
 import type { Saved, SavedSearches } from "./saved.ts";
-import { asked, candidates, countBy, everywhere, extent, headline, isSaved, look, passes, type Moment, type Rank, type Standing, type State, type Tab } from "./state.ts";
+import { asked, candidates, countBy, everywhere, extent, headline, isSaved, look, passes, visibleStory, type Moment, type Rank, type Standing, type State, type Tab } from "./state.ts";
 import { StoryPage } from "./story.ts";
 
 export const el = {
+  queryInfo: byId("query-info", HTMLButtonElement),
+  groupRow: byId("group-row", HTMLLabelElement),
+  group: byId("group-languages", HTMLInputElement),
+  readingList: byId("reading-list", HTMLElement),
   search: byId("search", HTMLFormElement),
   q: byId("q", HTMLInputElement),
   fresh: byId("fresh", HTMLSpanElement),
@@ -114,6 +119,19 @@ export class PageView {
     this.globe = new Globe(byId("globe", HTMLCanvasElement), byId("stage", HTMLDivElement), actions.selectCountry, (free) => {
       el.follow.hidden = !free;
     });
+    const sphere = byId("sphere", HTMLButtonElement);
+    const flat = byId("flat", HTMLButtonElement);
+    const project = (map: boolean) => {
+      this.globe.project(map);
+      sphere.setAttribute("aria-pressed", String(!map));
+      flat.setAttribute("aria-pressed", String(map));
+      const name = map ? "map" : "globe";
+      setIcon(el.expand, state.globe ? "close" : "expand", state.globe ? `Close the ${name}` : `Show the ${name} in full`);
+      storage.set("projection", map ? "map" : "globe");
+    };
+    sphere.addEventListener("click", () => project(false));
+    flat.addEventListener("click", () => project(true));
+    project(storage.get("projection") === "map");
     const keep = ({ story }: Standing): void => actions.keep(story);
     this.list = new StoryList(byId("list", HTMLOListElement), { hover: actions.hover, keep, prefers: actions.prefers });
     this.page = new StoryPage(el.story, { back: actions.back, step: actions.step, replay: actions.replay, keep, swap: actions.swap, prefers: actions.prefers, country: actions.selectCountry });
@@ -128,7 +146,7 @@ export class PageView {
     const reading = state.reading && moment.focus !== null;
 
     const place = home ? "" : `${state.query.q} | `;
-    document.title = `${reading && moment.focus ? `${headline(state, moment.focus.story.lead).title} | ` : place}${el.home.textContent}`;
+    document.title = `${reading && moment.focus ? `${headline(state, visibleStory(moment.focus).lead).title} | ` : place}${el.home.textContent}`;
     if (document.activeElement !== el.q) el.q.value = home ? "" : state.query.q;
     document.body.classList.toggle("globe-full", state.globe);
     document.body.classList.toggle("no-pictures", !state.pictures);
@@ -140,23 +158,27 @@ export class PageView {
     this.renderTabs();
     el.listPage.hidden = reading;
     el.story.hidden = !reading;
-    if (reading) this.page.update(state, moment);
+    el.readingList.hidden = !reading || moment.ranked.length < 2;
+    if (!reading || matchMedia("(max-width: 900px)").matches) this.renderControls();
+    if (reading) {
+      this.page.update(state, moment);
+      if (!el.readingList.hidden) this.renderReadingList();
+    }
     else {
       this.renderHeading();
-      this.renderControls();
       this.renderNotice();
       this.renderTopics();
       this.list.update(state, moment, home && state.tab === "top" && !state.country && state.at === null ? this.topics : null);
     }
     this.renderStatus();
     this.renderSaved();
-    this.renderSide();
+    this.renderSide(moment);
   }
 
   /** The globe, the countries and the chart, for one story or for all that are listed. */
-  renderSide(): void {
+  renderSide(moment = look(this.state)): void {
     const { state } = this;
-    const moment = (this.moment = look(state));
+    this.moment = moment;
     const { focus, shown, ranked, now, period } = moment;
     const story = shown ?? null;
     const articles = story ? everywhere(story, state) : ranked.flatMap((s) => s.story.articles).filter(passes(state, "country"));
@@ -166,14 +188,15 @@ export class PageView {
     const charted = (story ? story.story.articles : candidates(state).flatMap((s) => s.articles)).filter(passes(state, "time"));
     this.dock.update(state, charted, period, now);
 
-    el.shown.textContent = story ? headline(state, story.story.lead).title : state.globe ? this.heading() : "Where these stories are reported";
+    el.shown.textContent = story ? headline(state, visibleStory(story).lead).title : state.globe ? this.heading() : "Where these stories are reported";
     el.shown.dir = "auto";
     const { outlets, where } = extent(story ? story.seen : ranked.flatMap((s) => s.seen));
     el.extent.textContent = outlets === 0 ? (state.data ? "No reports" : "") : `${plural(outlets, "outlet")} ${where}`;
     el.replay.hidden = articles.length < 2;
     el.readShown.hidden = !focus;
     el.previous.disabled = el.next.disabled = ranked.length < 2;
-    setIcon(el.expand, state.globe ? "close" : "expand", state.globe ? "Close the globe" : "Show the globe in full");
+    const projection = byId("flat", HTMLButtonElement).getAttribute("aria-pressed") === "true" ? "map" : "globe";
+    setIcon(el.expand, state.globe ? "close" : "expand", state.globe ? `Close the ${projection}` : `Show the ${projection} in full`);
 
     const listed = places.slice(0, PLACES);
     const most = listed[0]?.outlets ?? 1;
@@ -222,12 +245,38 @@ export class PageView {
     }
   }
 
+  /** Keep neighbouring stories in reach on larger displays. */
+  private renderReadingList(): void {
+    const { state, moment } = this;
+    const selected = moment.focus?.story.key;
+    const at = moment.ranked.findIndex((s) => s.story.key === selected);
+    const start = Math.max(0, Math.min(at - 3, moment.ranked.length - 12));
+    const shown = moment.ranked.slice(start, start + 12).map(visibleStory);
+    const signature = JSON.stringify([selected, state.country, state.query, shown.map((story) => [story.key, headline(state, story.lead).title])]);
+    if (el.readingList.dataset.for === signature) return;
+    el.readingList.dataset.for = signature;
+    const rows = shown.map((story) => {
+      const link = h("a", { dir: "auto", href: addressOf(state, { story: idOf(story.key), title: story.lead.title }) }, headline(state, story.lead).title);
+      link.dataset.go = link.dataset.replace = "";
+      if (story.key === selected) link.setAttribute("aria-current", "true");
+      return link;
+    });
+    el.readingList.replaceChildren(h("h3", null, this.heading()), ...rows);
+    const selectedRow = rows[at - start];
+    el.readingList.scrollTop = selectedRow && selectedRow.offsetTop + selectedRow.offsetHeight > el.readingList.clientHeight
+      ? (rows[Math.max(0, at - start - 1)]?.offsetTop ?? 0) : 0;
+  }
+
   private renderHeading(): void {
     const { state } = this;
     el.title.textContent = this.heading();
+    const filter = state.view === "search" ? filterLabel(state.query) : "";
+    el.queryInfo.hidden = !filter;
+    if (filter) el.queryInfo.textContent = `${filter} · Edit search`;
     const known = state.view === "search" && this.saved.find(asked(state)) !== undefined;
     el.save.hidden = state.view === "home";
-    const label = known ? "Saved to your topics" : "Save to your topics";
+    el.save.disabled = !!state.invalidFilters;
+    const label = known ? "On watchlist" : "Add to watchlist";
     if (el.save.textContent !== label) el.save.replaceChildren(icon("star"), label);
     el.save.setAttribute("aria-pressed", String(known));
     el.missing.hidden = state.wanted === null || state.loading || state.adding || state.paging || state.data === null;
@@ -248,7 +297,8 @@ export class PageView {
     const { state } = this;
     const saved = this.saved.onHome();
     const now = Date.now();
-    const signature = JSON.stringify([saved.map((s) => [s.query.q, s.query.timespan, s.fresh, s.topic?.stories.map((t) => [t.articles[0]?.url, Math.floor((now - t.newest) / 60_000)])])]);
+    const signature = JSON.stringify(saved.map((s) => [s.query.q, s.query.timespan, filterLabel(s.query), s.query.country?.name, s.fresh,
+      s.topic?.stories.map((t) => [t.articles[0]?.url, t.articles[0]?.title, t.outlets, Math.floor((now - t.newest) / 60_000)])]));
     if (this.topics.dataset.for === signature) return;
     this.topics.dataset.for = signature;
     if (saved.length === 0) {
@@ -274,8 +324,8 @@ export class PageView {
     return h(
       "section",
       { className: "topic" },
-      h("h4", null, go(addressOf(place), "topic-link", [query.q, query.country?.name].filter(Boolean).join(", ")), fresh ? h("span", { className: "count" }, `${fresh.toLocaleString()} new`) : null),
-      topic && stories.length === 0 ? h("p", { className: "quiet-note" }, `Nothing in the ${TIMESPANS[query.timespan].description}.`) : null,
+      h("h4", null, go(addressOf(place), "topic-link", [query.q, query.country?.name, filterLabel(query)].filter(Boolean).join(", ")), fresh && !query.range ? h("span", { className: "count" }, `${fresh.toLocaleString()} new`) : null),
+      topic && stories.length === 0 ? h("p", { className: "quiet-note" }, query.range ? "Nothing in these dates." : `Nothing in the ${TIMESPANS[query.timespan].description}.`) : null,
       h("ul", null, ...stories.map(({ articles, outlets, newest }) => {
         const [lead] = articles;
         return lead ? h("li", null, go(addressOf(place, { story: idOf(lead.url) }), "topic-story", lead.title), h("p", { className: "meta" }, age(newest, now), h("span", null, outlets === 1 ? siteName(lead.domain) : plural(outlets, "outlet")))) : null;
@@ -297,7 +347,7 @@ export class PageView {
       }
     }
     for (const input of el.rank.querySelectorAll("input")) input.checked = input.value === state.rank;
-    el.timespan.hidden = home;
+    el.timespan.hidden = home || !!state.query.range;
     el.timespan.value = state.query.timespan;
 
     const everything = candidates(state).flatMap((s) => s.articles);
@@ -308,8 +358,10 @@ export class PageView {
     el.language.hidden = !state.language && el.language.options.length < 3;
     el.englishRow.hidden = !state.data?.translates || !hasForeign(state.data.articles);
     el.english.checked = state.english;
+    el.groupRow.hidden = el.englishRow.hidden || !state.english;
+    el.group.checked = state.groupLanguages;
     el.translating.textContent = state.translating ? "translating…" : "";
-    el.clear.hidden = !state.country && !state.language;
+    el.clear.hidden = !state.country && !state.language && !state.window;
 
     el.hideRead.checked = state.hideRead;
     el.pictures.checked = state.pictures;
@@ -331,7 +383,7 @@ export class PageView {
     };
     const topics = TOPICS.filter((t) => !list.some((s) => s.query.q === t)).map((q) => link(q, { q, timespan: "24h", country: null }, null));
     const kept = list.map(({ query, fresh }) =>
-      link([query.q, query.country?.name, query.timespan === "24h" ? null : TIMESPANS[query.timespan].description].filter(Boolean).join(", "), query, fresh),
+      link([query.q, query.country?.name, filterLabel(query), query.range || query.timespan === "24h" ? null : TIMESPANS[query.timespan].description].filter(Boolean).join(", "), query, fresh),
     );
     // Rebuilding under the pointer or the focus would lose a click.
     const signature = [...kept, ...topics].map((b) => b.textContent).join("|");
@@ -361,6 +413,8 @@ export class PageView {
         summary.push(`${plural(moment.listed.length, "story", "stories")}, ${plural(articles, "article")}`);
         parts.push(`${summary[0]}, updated ${formatAge(data.fetchedAt, Date.now()).toLowerCase()}.`);
       }
+      if (data.archiveOnly && !data.sample) parts.push("Archive search.");
+      if (state.window) parts.push("Time range selected.");
       if (state.adding) parts.push("Checking GDELT for more…");
       else if (state.failure) {
         const how = state.failure.code === "upstream_busy" ? "busy" : "not answering";
@@ -393,11 +447,17 @@ export class PageView {
     if (moment.listed.length > 0) return null;
     if (moment.ranked.length > 0) return say("You have read everything here", "Stories come back when they gain new reports.", button("Show read stories", actions.showRead, true));
     if (isSaved(state)) {
+      if (state.kept.length === 0 && state.savedCount) {
+        return say("Saved stories are hidden", "All their outlets are hidden. Your saved copies are still in this browser.",
+          button("Review outlets", () => byId("outlets", HTMLButtonElement).click(), true));
+      }
       if (state.kept.length === 0) return say("No saved stories yet", "Use the star beside a story to keep it here.", button("See the top stories", () => actions.goTo("top"), true));
     } else if (!data) {
       if (state.failure) {
         const { title, advice } = explain(state.failure, state.retrying);
-        return say(title, advice, state.failure.code === "bad_request" ? null : button(state.retrying ? "Try now" : "Try again", actions.retry, true));
+        return say(title, advice, state.failure.code === "bad_request"
+          ? button("Edit search", () => byId("advanced", HTMLButtonElement).click(), true)
+          : button(state.retrying ? "Try now" : "Try again", actions.retry, true));
       }
       return say(state.view === "home" ? "Finding the top stories" : `Searching for ${state.query.q}`, state.adding ? "Nothing matches in headlines or summaries so far. GDELT is now checking the full text of articles, which can take a minute." : "");
     }
@@ -418,6 +478,7 @@ export class PageView {
       return say("Search for a topic to begin", "This server does not keep the articles needed to work out the top stories.");
     }
     const { q, country, timespan } = state.query;
+    if (data?.archiveOnly) return say("No archived reports match", "Try a different period or remove a publisher or language filter.", button("Edit search", () => byId("advanced", HTMLButtonElement).click(), true));
     if (data?.sample) {
       return say(
         `Nothing about ${q} in the sample data`,
@@ -448,7 +509,8 @@ function completeness(state: State): string[] {
     ];
   }
   const lines = ["Reports with similar headlines are shown as one story. This is done by a program, so now and then a story is split or two are joined."];
-  if (data.pending) {
+  if (data.archiveOnly) lines.push("Only archived headlines and summaries are searched for this view.");
+  else if (data.pending) {
     lines.push("So far these match in the headline or summary. GDELT's own search also reads the full text of articles. It is slower, and what it finds is added here by itself.");
   } else {
     lines.push("These come from GDELT's search of full articles, and from headlines and summaries.");

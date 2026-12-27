@@ -6,6 +6,7 @@ import type { Choice, Outlets } from "./prefs.ts";
 /** The menu beside a report, and the list of outlets that were chosen. Returns what opens the menu. */
 export function setUpOutlets(outlets: Outlets, onChange: () => void): (button: HTMLElement, domain: string) => void {
   const menu = byId("outlet-menu", HTMLDivElement);
+  const popup = byId("outlet-popup", HTMLDialogElement);
   const dialog = byId("outlets-dialog", HTMLDialogElement);
   const list = byId("outlets-list", HTMLDivElement);
 
@@ -59,16 +60,17 @@ export function setUpOutlets(outlets: Outlets, onChange: () => void): (button: H
       const element = h("button", { type: "button" }, label);
       element.setAttribute("role", "menuitem");
       element.addEventListener("click", () => {
-        menu.hidePopover();
+        popup.close();
         choose(domain, choice);
       });
       return element;
     };
     menu.replaceChildren(now === "prefer" ? item(`Stop preferring ${name}`, null) : item(`Prefer ${name}`, "prefer"), item(`Hide ${name}`, "hide"));
-    menu.showPopover();
+    popup.setAttribute("aria-label", `Options for ${name}`);
+    popup.showModal();
     const box = button.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, Math.min(box.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8))}px`;
-    menu.style.top = `${box.bottom + menu.offsetHeight + 8 > innerHeight ? box.top - menu.offsetHeight - 4 : box.bottom + 4}px`;
+    popup.style.left = `${Math.max(8, Math.min(box.right - popup.offsetWidth, innerWidth - popup.offsetWidth - 8))}px`;
+    popup.style.top = `${Math.max(8, box.bottom + popup.offsetHeight + 8 > innerHeight ? box.top - popup.offsetHeight - 4 : box.bottom + 4)}px`;
     menu.querySelector("button")?.focus();
   };
 }

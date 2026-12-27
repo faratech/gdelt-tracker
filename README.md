@@ -2,20 +2,20 @@
 
 ![The home page: a lead story and a list of stories with pictures and summaries, beside a globe, a list of countries and a time chart](assets/ui.png)
 
-Find and read the news from outlets around the world. The home page lists the most covered stories of the last 12 hours, in sections. Open one to compare what each outlet says about it and to go to the full articles, while a globe shows where it is reported. Search covers the last 7 days, using live data from the [GDELT Project](https://www.gdeltproject.org/).
+Find and read the news from outlets around the world. The home page lists the most covered stories of the last 12 hours, in sections. Open one to compare reports and see where it is covered. Search rolling periods or specific dates in a local archive of data from the [GDELT Project](https://www.gdeltproject.org/).
 
-It is one TypeScript project: a small Node server and a browser page. No API key or database server is needed: the last week of news is kept in one file.
+The TypeScript server includes a SQLite archive. The tracker runs without a database service, subscription or API key. AI summaries are optional and off by default.
 
 ## Run it
 
-You need [Node.js](https://nodejs.org/) 22.21 or newer.
+Use [Node.js](https://nodejs.org/) 22.21 or newer with SQLite, FTS5 and contentless delete support. The tested version is in [`.nvmrc`](.nvmrc). The build checks SQLite support and uses the pinned esbuild compiler if Node lacks native TypeScript support.
 
 ```bash
 git clone https://github.com/faratech/gdelt-tracker.git
 ```
 
 ```bash
-cd gdelt-tracker && npm install && npm start
+cd gdelt-tracker && npm ci && npm start
 ```
 
 Then open <http://localhost:8000>.
@@ -23,20 +23,23 @@ Then open <http://localhost:8000>.
 To try it without contacting GDELT, use the recorded sample data. It holds only articles about earthquakes, so other searches find little or nothing, and the page says so.
 
 ```bash
-GDELT_FIXTURE=1 npm start
+GDELT_FIXTURE=1 TRANSLATE=0 PHOTOS=0 HOST=127.0.0.1 npm start
 ```
 
 ## Use it
 
 - **The home page** ranks stories by how widely they are covered, or by what is rising or newest. **Top stories** need at least 5 outlets in 3 countries, and the sections (World, Politics, Business, Technology, Science, Health, Sport and Culture) at least 3 outlets. Both use English headlines only. A story's section comes from the outlets' own web addresses and the words in headlines, so a few land in the wrong one.
 - **Open a story** to read its best summary, **What outlets say** (each different summary, with copies of the same text folded together), and all its reports. Links open the full article on the outlet's site. Summaries are the outlets' own, so some are missing or cut short.
-- **Stories** group reports with similar headlines: those that share the same names and the same happening, and not only a place or a stock phrase. This is done by comparing words, so it can split or join stories wrongly, and reports in different languages stay apart.
+- **Stories** group similar headlines. In search results, turn on **In English** and **Group translations** to compare translated headlines with English ones. Reports without translations retain their original text. Headline matching can split or combine stories incorrectly. Identical headlines from different publishers count as separate reports. Search ranking rewards both the number of outlets and the number of distinct headlines.
 - **Search** the last hour to 7 days. All words have to match, in any order, and are marked in the results. Use quotes for an exact phrase, brackets for either of two words, and `-` to leave a word out, as in `"interest rates" (cut OR rise) -crypto`.
-- **Your topics:** save a search, and its 3 newest stories appear on the home page with a count of new articles. The star beside a story keeps it under **Saved**. Up to 20 searches and 20 stories are kept.
+- **Advanced search** builds a query from words, phrases, alternatives and exclusions. Custom dates are inclusive UTC calendar days. A publisher domain includes subdomains. A date, domain or original language filter uses the local headline and summary archive. The rolling time options still include GDELT full-text search. **Filters** also lets you narrow current results, change picture settings or hide read stories.
+- **Watchlist** holds up to 20 searches. The first six appear under **Your topics** on the home page with up to three recent stories apiece. Type a topic to track the last 24 hours or save a filtered search from its results. The star beside a story keeps it under **Saved**. Up to 20 stories can be saved.
+- **In-page alerts** count new matching archive reports since the search was last opened. Pick a threshold per rolling search. New searches start at one report. Previously saved searches start with alerts off. Fixed dates do not trigger alerts. Checks run every two minutes while the page is visible. No email or background notifications are sent. Counts can be incomplete while the archive is loading, for capped results and for upstream-only operators.
 - **Read stories** are dimmed. If one gains reports, the list says how many. **Hide read** leaves the others.
-- **Outlets:** the three dots beside a report let you prefer or hide its outlet. Preferred outlets supply the headline and summary where they can, and hidden ones disappear from lists, counts and the globe. The newspaper button lists your choices.
+- **Outlets** can be preferred or hidden from the three-dot menu beside a report. Preferred outlets supply the headline and summary where they can. Hidden ones disappear from lists, watchlist counts, saved stories and the globe. The newspaper button lists your choices. Unhiding a publisher restores its saved reports.
 - **The globe** lights up the countries whose outlets report the story you point at, or all that are listed. That may not be where it happened. Taller beams mean more outlets. Select a country to see only its outlets. Outlets whose country is not known are not on the globe, nor are over 70 sites of one syndicated network that are named after places they do not publish from. The arrows button shows the globe on the whole page, where you can also scroll or pinch to zoom. On a phone, use the globe button. The shading is daylight at the time shown.
-- **Time** can be played or dragged in the chart. Stories, countries and counts change to what was known then. **Watch it spread** plays one story from its first report. Shaded hours may be incomplete.
+- **Map** switches the globe to a flat world map. On small screens, use the Map button on the bottom bar to open either view. Country buttons offer the same filter as selecting the map.
+- **Time** can be played or dragged in the chart. **Range** limits reports to a start and end within the timeline. Choose **Full period** to reset. **Watch it spread** plays one story from its first report. Shaded hours may be incomplete.
 - **Colour** is the age of the newest report: under 1 hour, under 6 hours, or older.
 - **New articles** are looked for every 2 minutes while the page is open. A button offers them, and nothing moves until you press it.
 - **Headlines are shown in English**, translated on the server, and so are the summaries of a story you open. Untick the box to see them all as written, or use **See original** for one. **Read in English** opens the whole article in Google Translate.
@@ -44,10 +47,12 @@ GDELT_FIXTURE=1 npm start
 - **Links to stories last.** Each story from the home page or a section has a page of its own, with every report since it began. Shared links show its headline, and the map if it has one. Results of a search have no such page, so links to them stop working once the articles are older than the search.
 - **Day by day:** each day has a page with its 10 most widely reported stories, such as `/day/2026-12-25`, from the day the server first ran.
 - **Feeds** for news readers: `/feed.xml` has each story once, when 20 outlets in 3 countries report it, and `/daily.xml` has the stories of each finished day.
-- **Share or export** copies a link to the view, or downloads the articles shown as CSV or JSON.
+- **Analytics** analyzes the currently selected results or the open story. Compare countries or publishers, inspect counts in 24 equal time intervals and track repeated names as exact phrases. These suggestions use capitalization in displayed headlines and may contain false matches. **Customize** remembers which panels you want to see.
+- **Breaking coverage** flags a story when at least three new publishers joined during the final hour and at least twice as many joined as in the preceding hour. They must span two or more countries and have at least two different headlines. This is a measure of coverage growth. It does not verify an event. The comparison needs two hours of results.
+- **Share or export** copies a link, downloads the selected articles as CSV or JSON, or creates a printable HTML research report with original links, first-seen times, breakdowns and coverage limitations. The report is generated in your browser. Open the downloaded file and print it to save a PDF. URLs preserve searches, archive filters and countries. The on-screen time selection, local display filters and hidden publishers stay local.
 - **Keys:** `/` searches, `J` and `K` move between stories, and `Esc` goes back.
 
-Saved items, read stories, the pictures setting and outlet choices are kept in your browser only.
+Saved items, thresholds, read history, panel visibility, projection, theme and outlet choices are stored in this browser. Saved queries and last-seen times are sent to this server for counts. If you hide publishers, the browser asks for a breakdown by domain and excludes those publishers locally. A saved story can survive removal from the live feed. Shared links and reports include only tracker parameters, omitting unrelated link parameters and fragments.
 
 ## Settings
 
@@ -62,11 +67,14 @@ All settings are environment variables, and all are optional.
 | `GDELT_API_BASE` | `https://api.gdeltproject.org/api/v2/doc/doc` | Where to find GDELT |
 | `GDELT_FIXTURE` | off | Set to `1` to use recorded sample data |
 | `ARCHIVE` | on | Set to `0` to keep no articles. Searches then wait for GDELT, and there are no top stories, live updates or counts |
-| `ARCHIVE_DIR` | a temporary folder | Where to keep the news archive, about 2.5 GB. A lasting folder saves loading it again after a restart |
+| `ARCHIVE_DIR` | `$XDG_DATA_HOME/gdelt-tracker/news` or `~/.local/share/gdelt-tracker/news` | Persistent directory for `news.db` and `stories.db`. Docker and the systemd installer set explicit paths. |
 | `STORY_DAYS` | `365` | Days to keep the page of a story after its last report. `0` keeps them for good |
-| `ARCHIVE_DAYS` | `7` | Days of news to keep. Fewer take less disk |
+| `ARCHIVE_DAYS` | `7` | Days of news to keep, minimum 1. Longer retention uses more disk and download bandwidth. |
 | `TRANSLATE` | on | Set to `0` to turn translation off |
 | `TRANSLATE_DIR` | a temporary folder | Where to keep downloaded translation models |
+| `SUMMARY_URL` | unset | Full URL of an administrator-selected model service. Use HTTPS or loopback HTTP. |
+| `SUMMARY_MODEL` | unset | Model identifier. Set this together with `SUMMARY_URL` to offer AI summaries. |
+| `SUMMARY_API_KEY` | unset | Optional server-side bearer token for the summary service. |
 | `PUBLIC_SITE` | off | Set to `1` for a copy open to the public: no photos, and at most 150 characters of each summary |
 | `PHOTOS` | on, or off with `PUBLIC_SITE` | `0` or `1` to choose whether outlets' photos are shown |
 | `SITE_NAME` | `GDELT tracker` | What the site calls itself, on its pages, in feeds and in pictures for shared links. At most 40 characters |
@@ -117,14 +125,16 @@ Run a single instance. The cache and the spacing between GDELT requests are kept
 
 ## How a search works
 
-1. **Straight away**, the server searches its own copy of the last 7 days of articles, by headline and summary, in well under a second. The copy comes from the [article lists](https://blog.gdeltproject.org/announcing-the-gdelt-article-list-rss-feed/) GDELT publishes as files.
+1. **Straight away**, a read-only SQLite worker searches local headlines and summaries. Identical simultaneous requests share work. A short cache holds up to 12 answers and tracks archive progress and quarter-hour changes. The copy comes from the [article lists](https://blog.gdeltproject.org/announcing-the-gdelt-article-list-rss-feed/) GDELT publishes as files.
 2. **When GDELT answers**, its own results are added. They take longer, but GDELT searches the full text of articles in every language.
 
 If GDELT is busy, the first results stay and the page says what is missing. Searches using GDELT's own operators, such as `theme:` or `tone>5`, go only to GDELT.
 
 ### The news archive
 
-It looks after itself. At the first start it loads the newest 12 hours in a few seconds, then the rest of the week in the background, which took 2 minutes in a test on a fast connection (about 800 MB). The page says how far back it reaches meanwhile. After that it looks for new articles every 2 minutes, drops those over 7 days old, and fetches again whatever it missed, for example while the server was off. If the file is damaged, or was made by an older version, it is loaded again. Everything in it is a copy of public files, so it needs no backup.
+Set `ARCHIVE_DIR` to keep using an existing installation or to choose a persistent volume. With no explicit path, the first start copies an owned `stories.db` from the old temporary `gdelt-tracker-news` folder when there is no destination yet. It uses SQLite backup so committed changes in the write-ahead log are included. The original stays in place. The rolling news index is rebuilt from public files at the new path. Existing v2 indexes used in place keep serving older records as the new searchable publisher and language tags roll in.
+
+The updater prioritizes the newest 12 hours, then fills the rest of the configured period in the background. A week can require about 800 MB of downloads and several GB of disk. The data status button shows the newest downloaded file, the last check and the start of continuous coverage. Every two minutes the updater looks for new files, retries missing ones and drops files older than the configured retention period with a quarter-hour margin. A damaged or incompatible news index can be rebuilt from public files.
 
 The pages of stories are in a file of their own beside it, `stories.db`, which cannot be loaded again. Back it up if links should outlast the disk.
 
@@ -155,6 +165,20 @@ Headlines and summaries are translated by the server itself, using the open mode
 
 `npm run update-models` picks up Mozilla's newer models.
 
+## Optional AI summaries
+
+The default server has no summary provider and sends no model requests. To enable the **AI summary** button for an open story, point the server at a trusted model service that accepts the following chat request format. A loopback service may use HTTP.
+
+```bash
+SUMMARY_URL=http://127.0.0.1:9000/v1/chat/completions SUMMARY_MODEL=your-local-model npm start
+```
+
+The reader can review the selected sources before choosing **Generate summary**. The tracker sends up to eight displayed publishers, headlines and short excerpts to the configured service. It applies public-site shortening and source removals first. Private saved stories are excluded. The request contains `model`, `messages`, `stream: false`, `temperature: 0` and `max_tokens: 450`. The system message specifies a JSON answer. The user message contains a numbered list of reports. The service must return a JSON string in `choices[0].message.content`, for example `{"points":[{"text":"Two outlets reported a closure.","sources":[1,2]}]}`.
+
+The tracker accepts one to three points, each with valid source numbers. It renders plain text and links citations to the original articles. Citation checks cannot establish the truth of a claim. Always verify summaries against the source material.
+
+The model may charge per request and may retain submitted text. Choose the provider and access controls accordingly. The server limits summary requests to five per minute per client, runs at most two generations at once, times out after 25 seconds, and reuses up to 32 recent answers for ten minutes. The API key stays on the server.
+
 ## API
 
 `GET /api/news`
@@ -164,15 +188,34 @@ Headlines and summaries are translated by the server itself, using the open mode
 | `q` | yes | Search term, up to 200 characters |
 | `timespan` | no | `1h`, `6h`, `24h` (default), `3d` or `7d` |
 | `country` | no | Country name, such as `South Korea` |
+| `from` and `to` | no | Inclusive dates in `YYYY-MM-DD` format, UTC. Supply both. Overrides `timespan`. |
+| `domain` | no | Publisher host such as `example.com`, including subdomains |
+| `language` | no | Original language name such as `French` |
 | `wait` | no | `1` waits for GDELT's own results. Without it, an answer may be marked `pending` |
-| `quick` | no | `1` answers only from memory, never asks GDELT, and sends `204` if there is nothing to answer from |
+| `quick` | no | `1` uses the archive and cached results, never requests a new GDELT full-text search, and sends `204` when neither has an answer |
 | `refresh` | no | `1` asks GDELT again if the cached answer is over 2 minutes old |
 
-The reply is a `NewsResponse`, and errors are an `ErrorResponse`; both are defined in [`src/shared/types.ts`](src/shared/types.ts). `GET /api/translations` takes the same parameters, for a search already made. It sends the headlines in English as they are ready: each line is a JSON list of `Translation`. Repeat `url` for up to 24 articles to get their summaries instead.
+The reply is a `NewsResponse` and errors are an `ErrorResponse`, both defined in [`src/shared/types.ts`](src/shared/types.ts). Date, domain and language constraints set `archiveOnly: true` and `pending: false`. They require an archive and cannot be combined with GDELT-only operators. Dates after today, invalid dates and periods entirely outside retention return `400`. Check `coveredFrom` and `capped` for partial results.
 
-`GET /api/top` gives the home page's stories, as a `TopResponse`. `section` picks one of `world`, `politics`, `business`, `technology`, `science`, `health`, `sport` and `culture`. `GET /api/story` gives one story that has a page, by the `id` in its address, as a `StoryResponse`. `GET /api/counts` counts new articles for up to 20 searches: repeat `s`, each an encoded search with a `since` time in milliseconds. `GET /api/topics` takes the same, and adds the 3 newest stories of each, as a `TopicsResponse`.
+`GET /api/translations` takes the same parameters for an existing search. It streams newline-delimited JSON lists of `Translation`. Repeat `url` for up to 24 articles to request their summaries. Missing translations leave the original visible and can be retried.
 
-Error statuses are `400` (bad search), `429` (too many searches), `502` (GDELT failed) and `503` (GDELT is busy).
+`GET /api/top` gives the home page's stories, as a `TopResponse`. `section` picks one of `world`, `politics`, `business`, `technology`, `science`, `health`, `sport` and `culture`. `GET /api/story` gives one story that has a page, by the `id` in its address, as a `StoryResponse`.
+
+`GET /api/counts` counts new articles for up to 20 searches. Repeat `s`, each an encoded search with a `since` time in milliseconds. `GET /api/topics` takes the same parameters and adds up to three stories for each search. Both routes support `byPublisher=1` for an optional `byPublisher` array in request order. Each entry lists `[domain, newReportCount]` pairs or is `null` for an unavailable search. With this option, topic stories also include their publisher domains.
+
+`GET /api/coverage` aggregates top stories or a `section`. Pass `q` and optional archive filters to analyze an archive search. This route never starts a GDELT full-text request. It returns totals, distinct headlines, unknown countries and times, 24 time bins, publisher, country and language breakdowns and estimated names. See [`Coverage`](src/shared/coverage.ts). Times are epoch milliseconds. The returned `period.to` for a past calendar day is the exclusive start of the next UTC day. Each report URL counts once. Counts reflect the loaded selection and may be capped. Geography describes the publisher. Browser Analytics can differ because it includes local filters, hidden publishers, translations and any available full-text matches.
+
+```text
+GET /api/news?q=earthquake&domain=example.com&language=English
+GET /api/coverage?q=earthquake&timespan=7d&country=Japan
+GET /api/coverage?section=world
+```
+
+`GET /api/status` reports archive mode, retention, latest successful file, progress, enabled services, uptime, total requests, server errors and p95 latency in milliseconds for the last 512 completed responses. It omits client addresses and searches. `GET /healthz` remains a lightweight liveness check.
+
+`POST /api/summary` is available only when a provider is configured. Send the header `X-GDELT-Request: summary`, a `story` ID or the search parameters of an existing result, and one to eight repeated `source` parameters using the report IDs from [`idOf`](src/shared/links.ts). There is no request body. Source IDs are verified against currently available server records. The response contains `points` with `text` and an array of cited report IDs in `sources`.
+
+Error statuses include `400` for bad requests, `404` for unavailable resources, `429` for rate limits, `502` for an upstream failure and `503` for temporary unavailability.
 
 ## Develop it
 
@@ -183,10 +226,18 @@ npm run dev
 This rebuilds and restarts on every change. Before committing, run:
 
 ```bash
-npm run typecheck && npm test
+npm run typecheck && npm test && npm run test:server
 ```
 
-`npm run test:browser` drives the built page in Chromium and needs [Playwright](https://playwright.dev/), which Claude Code cloud sessions already have. Those sessions also install the dependencies by themselves, through `.claude/settings.json`.
+Playwright is pinned in the lockfile. Install its Chromium build with `npx playwright install chromium`, or point `CHROMIUM_PATH` to a locally installed executable. Run the suites in sequence as each builds the same `dist` directory.
+
+```bash
+npm run test:browser
+npm run test:session
+npm run benchmark
+```
+
+The server suite uses a seeded archive and a mock model endpoint on loopback. The browser tests use recorded or generated data. The session test measures retained heap, DOM nodes and listeners under repeated searches and simulated live updates. The [performance notes](docs/performance.md) describe the three-million-article benchmark, its costs and how to reproduce it.
 
 ```
 src/shared/   types, countries, story grouping, addresses, map layout, time and query rules used by both sides

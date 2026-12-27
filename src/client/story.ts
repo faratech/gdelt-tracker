@@ -2,10 +2,11 @@ import { sought } from "../shared/query.ts";
 import type { Article } from "../shared/types.ts";
 import { accounts, bestAccount, type Account } from "../shared/accounts.ts";
 import { formatMoment } from "./dock.ts";
-import { h, plural } from "./dom.ts";
+import { openBriefing } from "./briefing.ts";
+import { byId, h, plural } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { age, marked, outletButton, Pages, picture, siteName, starButton } from "./parts.ts";
-import { extent, headline, isForeign, sameStory, summaryOf, type Moment, type Standing, type State } from "./state.ts";
+import { extent, headline, isForeign, isSaved, sameStory, summaryOf, visibleStory, type Moment, type Standing, type State } from "./state.ts";
 
 export interface StoryEvents {
   back: () => void;
@@ -27,6 +28,7 @@ export class StoryPage {
   private readonly events: StoryEvents;
   private readonly pages: Pages;
   private signature = "";
+  private displayed: Standing["story"] | null = null;
   private subject = "";
   private all = false;
   private latest: (() => void) | null = null;
@@ -43,10 +45,15 @@ export class StoryPage {
   update(state: State, moment: Moment): void {
     const { focus, now, ranked } = moment;
     if (!focus) return;
+    if (focus.story !== this.displayed) {
+      // A refresh can correct an account without changing its URL.
+      this.displayed = focus.story;
+      this.signature = this.pictured = "";
+    }
     const draw = (force: boolean): void => {
       const signature = JSON.stringify([
-        focus.story.key, focus.story.lead.url, focus.seen.length, focus.seen[0]?.url, Math.floor(now / 60_000), state.country, state.english, state.translations.size, state.summaries.size,
-        [...state.originals], sameStory(state.kept, focus.story) !== undefined, this.all, ranked.length, focus.story.articles.map(this.events.prefers).filter(Boolean).length,
+        focus.story.key, focus.story.lead.url, focus.seen.map((a) => a.url), Math.floor(now / 60_000), state.country, state.english, state.translations.size, state.summaries.size,
+        [...state.originals], state.aiAvailable, sameStory(state.kept, focus.story) !== undefined, this.all, ranked.length, focus.story.articles.map(this.events.prefers).filter(Boolean).length,
       ]);
       if (!force && signature === this.signature) return;
       this.signature = signature;
@@ -61,11 +68,10 @@ export class StoryPage {
       this.pages.reset();
       this.pictured = "";
     }
-    // A map changes with the reports. A photo stays.
-    const pictured = `${focus.story.key} ${this.image?.classList.contains("map") ? focus.story.articles.length : ""}`;
-    if (pictured !== this.pictured || !this.image) {
-      this.image = picture(focus.story, "wide");
-      this.pictured = `${focus.story.key} ${this.image?.classList.contains("map") ? focus.story.articles.length : ""}`;
+    const pictured = JSON.stringify([focus.story.key, focus.seen.map((a) => a.url)]);
+    if (pictured !== this.pictured) {
+      this.image = focus.seen.length ? picture(visibleStory(focus), "wide") : null;
+      this.pictured = pictured;
     }
     draw(false);
   }
@@ -75,7 +81,8 @@ export class StoryPage {
   }
 
   private draw(state: State, { now, period, ranked }: Moment, focus: Standing): void {
-    const { story, seen } = focus;
+    const { seen } = focus;
+    const story = visibleStory(focus);
     const { events } = this;
     const { lead } = story;
     const words = state.view === "search" ? sought(state.query.q) : [];
@@ -88,16 +95,25 @@ export class StoryPage {
 
     const heading = h("h2", { dir: "auto", tabIndex: -1, id: "story-title" }, ...marked(title, words));
     const { outlets, where } = extent(seen);
-    const first = story.articles.findLast((a) => a.seenAt !== null);
+    const first = seen.findLast((a) => a.seenAt !== null);
+    const distinct = new Set(seen.map((a) => a.title.toLowerCase())).size;
     const facts =
       seen.length === 0
         ? h("p", { className: "facts" }, `No reports${state.country ? ` from ${state.country}` : ""}${state.at === null ? "." : ` by ${formatMoment(state.at, period.to)}.`}`)
         : h("p", { className: "facts" }, age(seen[0]?.seenAt ?? null, now), h("span", null, h("b", null, plural(outlets, "outlet")), ` ${where}`), first?.seenAt ? h("span", null, `First seen ${formatMoment(first.seenAt, period.to)}`) : null);
 
-    const best = bestAccount(story, events.prefers);
+    if (distinct < seen.length) facts.append(h("span", null, plural(distinct, "distinct headline")));
+    const best = seen.length ? bestAccount(story, events.prefers) : null;
     const main = best ?? lead;
     const read = h("a", { className: "solid button", href: main.url, target: "_blank", rel: "noopener noreferrer", id: "read" }, `Read at ${siteName(main.domain)}`);
-    const actions = h("div", { className: "actions" }, read, story.articles.length > 1 && button("Watch it spread", "outline", events.replay, "play"), starButton(sameStory(state.kept, story) !== undefined, () => events.keep(focus)));
+    const analyze = button("Analyze coverage", "outline", () => byId("analytics", HTMLButtonElement).click(), "chart");
+    analyze.id = "story-analysis";
+    const actions = h("div", { className: "actions" }, seen.length > 0 && read,
+      focus.story.articles.length > 1 && button("Watch it spread", "outline", events.replay, "play"),
+      seen.length > 0 && analyze,
+      state.aiAvailable && !isSaved(state) && seen.length > 0 && button("AI summary", "outline", () => openBriefing(state, focus)),
+      seen.length > 0 && focus.story.articles.length === 1 && outletButton(lead.domain),
+      starButton(sameStory(state.kept, focus.story) !== undefined, () => events.keep(focus)));
 
     const intro = best && h("div", { className: "intro" }, h("p", { dir: "auto" }, ...marked(summaryOf(state, best), words)), h("p", { className: "meta" }, h("span", null, `Summary by ${siteName(best.domain)}`), this.swap(state, best)));
     const parts: (HTMLElement | null)[] = [
@@ -124,7 +140,7 @@ export class StoryPage {
       }
     }
 
-    if (story.articles.length > 1) {
+    if (focus.story.articles.length > 1) {
       parts.push(h("h3", { id: "reports-title" }, `All ${plural(seen.length, "report")}`));
       const reports = h("ol", { className: "reports" }, ...seen.slice(0, this.pages.shown).map((a) => this.report(a, a === first, state, now, words)));
       parts.push(reports);

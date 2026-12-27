@@ -1,19 +1,24 @@
 import { findCountry } from "../shared/countries.ts";
 import { idOf } from "../shared/links.ts";
-import { keywordProblem, type SearchQuery } from "../shared/query.ts";
+import { setUpWatchlist } from "./watchlist.ts";
+import { setUpAnalytics } from "./analytics.ts";
+import { snapshot } from "./report.ts";
+import { setUpSearch } from "./search.ts";
+import { keywordProblem, queryKey, type SearchQuery } from "../shared/query.ts";
 import type { Story } from "../shared/stories.ts";
 import { isTimespan, MINUTE, TIMESPANS } from "../shared/time.ts";
 import type { StoryResponse } from "../shared/types.ts";
 import { addressOf, hasPage, readAddress, type Place } from "./address.ts";
 import { setUpDialogs, toast } from "./dialogs.ts";
+import { setUpRange } from "./timeRange.ts";
 import { STEPS } from "./dock.ts";
 import { byId, h, storage } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
 import { Loader, newestSeen } from "./loader.ts";
 import { setUpOutlets } from "./outlets.ts";
 import { Outlets, ReadStories, storyWith } from "./prefs.ts";
-import { MAX_SAVED, MAX_STORIES, readStories, SavedSearches, writeStories } from "./saved.ts";
-import { asked, candidates, look, period, sameStory, type State } from "./state.ts";
+import { MAX_SAVED, MAX_STORIES, readStories, SavedSearches, visibleSaved, writeStories } from "./saved.ts";
+import { asked, candidates, look, period, sameStory, visibleStory, type State } from "./state.ts";
 import { el, PageView, prefersEnglish, setIcon } from "./view.ts";
 
 /** How long each step of a replay is shown. */
@@ -31,6 +36,8 @@ const here = (): Place => readAddress(location, entry().tab);
 
 const { story: wanted, ...start } = here();
 const outlets = new Outlets();
+let storedStories = readStories();
+const savedView = () => ({ kept: visibleSaved(storedStories, outlets), savedCount: storedStories.length });
 const state: State = {
   ...start,
   wanted,
@@ -38,7 +45,7 @@ const state: State = {
   stories: [],
   page: null,
   paging: false,
-  kept: readStories(),
+  ...savedView(),
   hours: 12,
   loading: false,
   adding: false,
@@ -46,6 +53,7 @@ const state: State = {
   retrying: false,
   language: null,
   at: null,
+  window: null,
   playing: null,
   focus: null,
   reading: false,
@@ -57,6 +65,8 @@ const state: State = {
   hideRead: storage.get("hide-read") === "1",
   translations: new Map(),
   translating: false,
+  groupLanguages: storage.get("group-languages") === "1",
+  aiAvailable: false,
   english: prefersEnglish(),
   summaries: new Map(),
   originals: new Set(),
@@ -84,8 +94,8 @@ function follow(): void {
   const { story, ...next } = here();
   const { query } = state;
   const same =
-    state.data !== null && next.view === state.view && next.tab === state.tab &&
-    (next.view === "home" || (next.query.q === query.q && next.query.timespan === query.timespan && (query.country === null || query.country.name === next.country)));
+    state.data !== null && !next.invalidFilters && next.view === state.view && next.tab === state.tab &&
+    (next.view === "home" || (queryKey({ ...next.query, country: null }) === queryKey({ ...query, country: null }) && (query.country === null || query.country.name === next.country)));
   stop();
   state.globe = false;
   state.hover = null;
@@ -103,7 +113,7 @@ function follow(): void {
     if (state.reading !== wasReading || state.reading) focusOn();
     return;
   }
-  Object.assign(state, next, { rank: "covered", focus: null, reading: false, at: null, data: null, stories: [] });
+  Object.assign(state, next, { rank: "covered", focus: null, reading: false, at: null, window: null, data: null, stories: [] });
   el.suggest.hidden = true;
   view.globe.follow();
   scrollTo(0, 0);
@@ -122,7 +132,7 @@ function useAddress(path: string): void {
 function focusOn(): void {
   const { focus } = view.moment;
   if (state.reading) byId("story-title", HTMLHeadingElement).focus({ preventScroll: true });
-  else if (lastRead) document.querySelector<HTMLElement>(`[data-key="${CSS.escape(lastRead)}"] .story-link`)?.focus({ preventScroll: true });
+  else if (lastRead) view.list.restoreFocus(lastRead);
   lastRead = focus?.story.key ?? lastRead;
 }
 let lastRead: string | null = null;
@@ -146,7 +156,9 @@ function search(query: Partial<SearchQuery>): void {
   // A new topic starts afresh; a new period keeps the country that was chosen.
   const kept = country?.name ?? (query.q === undefined ? state.country : null);
   state.data = null;
-  go(addressOf(state, { view: "search", query: { ...state.query, ...query, country: null }, country: kept }));
+  const next = query.q === undefined ? { ...state.query, ...query } : { timespan: state.query.timespan, ...query, q: query.q };
+  if (query.timespan && !query.range) delete next.range;
+  go(addressOf(state, { view: "search", query: { ...next, country: null }, country: kept }));
 }
 
 function openStory(story: Story, replace: boolean): void {
@@ -226,13 +238,14 @@ function closeGlobe(): void {
 }
 
 function keep(story: Story): void {
-  const known = sameStory(state.kept, story);
-  if (!known && state.kept.length >= MAX_STORIES) {
+  const known = sameStory(storedStories, story);
+  if (!known && storedStories.length >= MAX_STORIES) {
     toast(`You can save up to ${MAX_STORIES} stories. Remove one first.`);
     return;
   }
-  state.kept = known ? state.kept.filter((s) => s !== known) : [story, ...state.kept];
-  writeStories(state.kept);
+  storedStories = known ? storedStories.filter((s) => s !== known) : [story, ...storedStories];
+  writeStories(storedStories);
+  Object.assign(state, savedView());
   toast(known ? "Removed from saved stories" : "Story saved. Find it under Saved.");
   view.render();
   // Removing the last one leaves nothing to read.
@@ -312,21 +325,28 @@ function replay(): void {
 
 // ---- Set-up ----------------------------------------------------------------
 
-const saved = new SavedSearches();
+const saved = new SavedSearches(outlets);
+let headlineFrame = 0;
 const loader = new Loader(state, outlets, {
   render: () => {
     if (state.playing && state.at === null) stop();
     if (state.wanted && !state.reading && (state.data || state.page)) openWanted();
     view.render();
   },
-  headlines: () => view.render(),
+  headlines: () => {
+    if (headlineFrame) return;
+    headlineFrame = requestAnimationFrame(() => {
+      headlineFrame = 0;
+      view.render();
+    });
+  },
   opened: useAddress,
   waiting: (label) => {
     el.newArticles.hidden = label === "";
     el.newArticles.textContent = label;
   },
   shown: () => {
-    if (state.view === "search") saved.markSeen(asked(state), newestSeen(state.stories));
+    if (state.view === "search") saved.markSeen(asked(state), newestSeen(state));
   },
 });
 const view = new PageView(state, saved, {
@@ -341,7 +361,7 @@ const view = new PageView(state, saved, {
   back: backToList,
   prefers: loader.prefers,
   hover: (key) => {
-    if (state.hover === key || state.playing || state.globe) return;
+    if (state.hover === key || state.playing || state.globe || state.reading) return;
     state.hover = key;
     view.renderSide();
   },
@@ -364,7 +384,28 @@ const view = new PageView(state, saved, {
   },
   retry: () => void loader.load({ keep: state.data !== null }),
 });
-saved.onChange = () => view.render();
+setUpRange(state, (window) => {
+  stop();
+  state.window = window;
+  state.at = null;
+  state.hover = null;
+  view.render();
+});
+const builder = setUpSearch(state, search, () => {
+  loader.regroup();
+  view.render();
+}, (available) => {
+  if (state.aiAvailable === available) return;
+  state.aiAvailable = available;
+  if (state.reading) view.render();
+});
+const watchlist = setUpWatchlist(saved, search, () => builder.open(true));
+const capture = () => snapshot(state, view.moment);
+setUpAnalytics(capture, saved, watchlist.track);
+saved.onChange = () => {
+  watchlist.update();
+  view.render();
+};
 
 /** The home page shows stories of the saved searches, and other pages only a count of what is new. */
 const refreshSaved = (): Promise<void> => (state.view === "home" ? saved.loadTopics() : saved.count());
@@ -376,26 +417,46 @@ function setHideRead(hide: boolean): void {
 }
 
 /** After a choice of outlets: work everything out again without the hidden ones. */
-const chooseOutlet = setUpOutlets(outlets, () => {
+function applyOutlets(): void {
+  const wasReading = state.reading;
+  const selected = view.moment.focus?.story;
+  Object.assign(state, savedView());
   loader.regroup();
-  view.render();
-  if (!state.reading && !el.story.hidden) backToList();
-});
+  if (selected) {
+    const current = sameStory(candidates(state), selected);
+    state.focus = current?.key ?? null;
+    if (!current) state.reading = false;
+    else if (wasReading && !hasPage(state) && current.key !== selected.key) {
+      history.replaceState(history.state, "", addressOf(state, { story: idOf(current.key), title: current.lead.title }));
+    }
+  }
+  saved.resetOutlets();
+  void refreshSaved();
+  if (wasReading && !state.reading) {
+    if (entry().fromList) history.back();
+    else go(addressOf(state), { replace: true });
+  }
+}
+const chooseOutlet = setUpOutlets(outlets, applyOutlets);
 
 function clearFilters(): void {
   state.language = null;
+  state.window = null;
+  state.at = null;
+  stop();
   if (state.country) selectCountry(null);
   else view.render();
 }
 
 setUpDialogs(
   () => state,
+  capture,
   () =>
-    (state.reading && view.moment.focus ? [view.moment.focus] : view.moment.listed).flatMap(({ story, seen }) =>
-      seen.map((a) => ({
+    (state.reading && view.moment.focus ? [view.moment.focus] : view.moment.listed).flatMap((standing) =>
+      standing.seen.map((a) => ({
         ...a,
         titleEnglish: a.language === "English" ? a.title : (state.translations.get(a.url) ?? null),
-        story: story.lead.title,
+        story: visibleStory(standing).lead.title,
       })),
     ),
 );
@@ -416,7 +477,7 @@ document.addEventListener("click", (event) => {
     event.preventDefault();
     // Pressed again, a section is loaded afresh.
     if (link.href === location.href) state.data = null;
-    go(link.getAttribute("href") ?? "/");
+    go(link.getAttribute("href") ?? "/", { replace: link.hasAttribute("data-replace") });
     return;
   }
   const dots = target?.closest<HTMLElement>("[data-outlet]");
@@ -426,7 +487,7 @@ document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
   if (!(event.target instanceof Element)) return;
   // Dialogs, menus and fields have their own use for keys.
-  if (event.target.closest("dialog, input:not([type=checkbox], [type=radio]), select, [popover]") || document.querySelector("dialog[open], :popover-open")) return;
+  if (event.target.closest("dialog, input:not([type=checkbox], [type=radio]), select") || document.querySelector("dialog[open]")) return;
   if (event.key === "Escape") backToList();
   else if (state.globe) return;
   else if (event.key === "/") {
@@ -466,8 +527,8 @@ el.search.addEventListener("keydown", (event) => {
 el.suggest.addEventListener("pointerdown", (event) => event.preventDefault());
 el.save.addEventListener("click", () => {
   const known = saved.find(asked(state)) !== undefined;
-  if (!saved.toggle(asked(state), newestSeen(state.stories))) toast(`You can save up to ${MAX_SAVED} searches. Remove one first.`);
-  else toast(known ? "Removed from your topics" : "Saved. Its newest stories are on the home page.");
+  if (!saved.toggle(asked(state), newestSeen(state))) toast(`You can save up to ${MAX_SAVED} searches. Remove one first.`);
+  else toast(known ? "Removed from your watchlist" : "Added to your watchlist. Find recent stories under Your topics.");
 });
 el.replay.addEventListener("click", replay);
 el.readShown.addEventListener("click", () => {
@@ -509,6 +570,7 @@ el.language.addEventListener("change", () => {
 el.english.addEventListener("change", () => {
   state.english = el.english.checked;
   storage.set("english", state.english ? "1" : "0");
+  if (state.groupLanguages) loader.regroup();
   loader.retranslate();
   view.render();
 });
@@ -541,11 +603,13 @@ history.scrollRestoration = "manual";
 window.addEventListener("popstate", follow);
 window.addEventListener("storage", (event) => {
   // Another tab changed them.
-  if (event.key === "stories") state.kept = readStories();
-  else if (event.key === "read") state.read.reload();
+  if (event.key === "stories") {
+    storedStories = readStories();
+    Object.assign(state, savedView());
+  } else if (event.key === "read") state.read.reload();
   else if (event.key === "outlets") {
     outlets.reload();
-    loader.regroup();
+    return applyOutlets();
   } else return;
   view.render();
 });

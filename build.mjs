@@ -65,6 +65,7 @@ const client = {
 const server = {
   entryPoints: {
     server: "src/server/index.ts",
+    "search-worker": "src/server/searchWorker.ts",
     "archive-worker": "src/server/archiveWorker.ts",
     "preview-worker": "src/server/previewWorker.ts",
     "translate-worker": "src/server/translate/worker.ts",

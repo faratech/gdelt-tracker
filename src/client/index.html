@@ -21,22 +21,32 @@
   <div id="progress" hidden></div>
 
   <header>
-    <h1><a id="home" href="/" data-go>{{name}}</a></h1>
+    <h1><a id="home" href="/" data-go><svg class="brand" aria-hidden="true" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15"/><g fill="none" stroke-width="1.6" transform="rotate(25 16 16)"><ellipse cx="16" cy="16" rx="7" ry="14"/><path d="M2 16h28M4 9q12 4 24 0M4 23q12-4 24 0"/></g></svg>{{name}}</a></h1>
     <form id="search" role="search">
       <button id="submit" class="plain" type="submit" data-icon="search" aria-label="Search"></button>
       <label class="visually-hidden" for="q">Search the news</label>
       <input id="q" name="q" type="search" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Search the news">
       <span id="fresh" hidden></span>
+      <button id="advanced" type="button" data-icon="filters" aria-label="Advanced search"><span>Advanced</span></button>
       <div id="suggest" hidden></div>
     </form>
     <div class="tools">
-      <button id="open-globe" class="plain" type="button" data-icon="world" aria-label="Show the globe"></button>
+      <button id="freshness" class="quiet" type="button" aria-label="Data status" aria-haspopup="dialog">Data status</button>
       <button id="outlets" class="plain" type="button" data-icon="outlets" aria-label="Your outlets"></button>
       <button id="share" class="plain" type="button" data-icon="share" aria-label="Share or export"></button>
       <button id="help" class="plain" type="button" data-icon="help" aria-label="How to use this page"></button>
       <button id="theme" class="plain" type="button" data-icon="theme" aria-label="Switch theme"></button>
     </div>
-    <nav id="tabs" aria-label="Sections"></nav>
+    <div class="navigation">
+      <nav id="tabs" aria-label="Sections"></nav>
+      <nav id="workspace" aria-label="News tools">
+        <a class="small-screen" href="/" data-go><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 9-8 9 8v9H3ZM10 20v-6h4v6"/></svg>News</a>
+        <button class="small-screen" id="phone-filters" type="button" data-icon="filters">Filters</button>
+        <button id="open-globe" type="button" data-icon="world" aria-label="Map and globe">Map</button>
+        <button id="watchlist" type="button" data-icon="bell">Watchlist<span id="alerts" hidden></span></button>
+        <button id="analytics" type="button" data-icon="chart">Analytics</button>
+      </nav>
+    </div>
   </header>
 
   <div id="page">
@@ -46,30 +56,42 @@
           <h2 id="title">Loading</h2>
           <button id="save" type="button" class="outline" aria-pressed="false" hidden></button>
         </div>
-        <p id="status-line"><span id="status"></span> <span class="together"><button id="about" class="link" type="button" popovertarget="about-text">How complete is this?</button> <button id="refresh" class="plain small" type="button" data-icon="refresh" aria-label="Check for newer articles"></button></span> <!-- feeds --><a id="days" class="link" href="/day">Day by day</a><!-- /feeds --></p>
+        <p id="status-line"><span id="status"></span> <span class="together"><button id="about" class="link" type="button" aria-haspopup="dialog">How complete is this?</button> <button id="refresh" class="plain small" type="button" data-icon="refresh" aria-label="Check for newer articles"></button></span> <!-- feeds --><a id="days" class="link" href="/day">Day by day</a><!-- /feeds --></p>
         <p id="summary" class="visually-hidden" aria-live="polite"></p>
-        <div id="filters">
+        <button id="query-info" type="button" class="quiet" hidden></button>
+        <div class="filter-bar">
           <fieldset id="rank" class="segments">
             <legend class="visually-hidden">Order of stories</legend>
           </fieldset>
+          <button id="filters-toggle" type="button" data-icon="filters" aria-controls="filters" aria-expanded="true">Filters</button>
+        </div>
+        <div id="filter-slot">
+        <div id="filters">
           <select id="timespan" aria-label="Period"></select>
           <select id="country" aria-label="Country"></select>
           <select id="language" aria-label="Language"></select>
           <label id="english-row" hidden><input id="english" type="checkbox"> In English <span id="translating" aria-live="polite"></span></label>
+          <label id="group-row" hidden><input id="group-languages" type="checkbox"> Group translations</label>
           <label id="pictures-row"><input id="pictures" type="checkbox"> Pictures</label>
           <label id="hide-read-row"><input id="hide-read" type="checkbox"> Hide read</label>
           <button id="clear" class="link" type="button" hidden>Clear filters</button>
+        </div>
         </div>
         <button id="new-articles" class="solid" type="button" hidden></button>
         <p id="missing" hidden>The story in this link is no longer available.</p>
         <div id="notice" hidden></div>
         <ol id="list"></ol>
       </div>
+      <nav id="reading-list" aria-label="Other stories" hidden></nav>
       <!-- story --><article id="story" aria-labelledby="story-title" hidden></article><!-- /story -->
     </main>
 
     <aside id="side" aria-label="Where and when">
       <div class="side-head">
+        <div class="projection" role="group" aria-label="Map projection">
+          <button type="button" id="sphere" aria-pressed="true">Globe</button>
+          <button type="button" id="flat" aria-pressed="false">Map</button>
+        </div>
         <h2 id="shown"></h2>
         <p id="extent"></p>
         <div class="actions" id="globe-actions">
@@ -100,9 +122,69 @@
     <p>What you read, save or hide is kept in this browser only. <!-- feeds -->Feeds: <a href="/feed.xml">big stories</a>, <a href="/daily.xml">each day</a>. <!-- /feeds --><a href="/licenses.txt">Licences</a></p>
   </footer>
 
-  <div id="outlet-menu" popover role="menu"></div>
-  <div id="about-text" popover></div>
+  <dialog id="outlet-popup" aria-label="Outlet options">
+    <div id="outlet-menu" role="menu" aria-label="Outlet options"></div>
+  </dialog>
+  <dialog id="about-dialog" aria-labelledby="about-title">
+    <div class="dialog-head">
+      <h2 id="about-title">How complete is this?</h2>
+      <button class="plain" type="button" data-close data-icon="close" aria-label="Close"></button>
+    </div>
+    <div id="about-text"></div>
+  </dialog>
 
+  <dialog id="advanced-dialog" aria-labelledby="advanced-title" class="panel">
+    <div class="dialog-head">
+      <h2 id="advanced-title">Advanced search</h2>
+      <button class="plain" type="button" data-close data-icon="close" aria-label="Close"></button>
+    </div>
+    <form id="builder" autocomplete="off">
+      <div class="form-grid">
+        <label class="full">All words or search expression<input id="required" maxlength="200" placeholder="climate policy"></label>
+        <label>Exact phrase<input id="phrase" maxlength="190" placeholder="clean energy"></label>
+        <label>Any of these words<input id="any" maxlength="190" placeholder="solar wind"></label>
+        <label>Exclude words<input id="exclude" maxlength="190" placeholder="advertisement"></label>
+        <label>Publisher country<input id="source-country" list="country-options" placeholder="Everywhere"></label>
+        <datalist id="country-options"></datalist>
+        <label class="full">Period<select id="search-period"></select></label>
+        <label class="date-field" hidden>From (UTC)<input type="date" id="from"></label>
+        <label class="date-field" hidden>Through (UTC)<input type="date" id="to"></label>
+        <label>Publisher domain<input type="text" id="domain" list="domain-options" placeholder="example.com"></label>
+        <datalist id="domain-options"></datalist>
+        <label>Original language<input id="source-language" list="language-options" placeholder="Any language"></label>
+        <datalist id="language-options"></datalist>
+      </div>
+      <p class="helper" id="archive-hint"></p>
+      <p id="builder-error" role="alert" hidden></p>
+      <div class="actions form-end"><button type="reset">Reset</button><button type="submit" class="solid" data-icon="search">Search</button></div>
+    </form>
+  </dialog>
+  <dialog id="filters-dialog" aria-labelledby="filters-title" class="panel">
+    <div class="dialog-head"><h2 id="filters-title">Filter results</h2><button class="plain" type="button" data-close data-icon="close" aria-label="Close"></button></div>
+    <div id="drawer"></div>
+    <button id="filter-time" type="button" data-icon="time">Select a time range</button>
+    <div class="actions form-end"><button type="button" id="edit-search">Advanced search</button><button class="solid" type="button" data-close>Done</button></div>
+  </dialog>
+  <dialog id="range-dialog" aria-labelledby="range-title" class="panel">
+    <div class="dialog-head"><h2 id="range-title">Select a time range</h2><button class="plain" type="button" data-close data-icon="close" aria-label="Close"></button></div>
+    <div id="range-content"></div>
+  </dialog>
+  <dialog id="status-dialog" aria-labelledby="data-title" class="panel">
+    <div class="dialog-head"><h2 id="data-title">Data status</h2><button class="plain" data-icon="close" type="button" data-close aria-label="Close"></button></div>
+    <div id="data-status" aria-live="polite"></div>
+  </dialog>
+  <dialog id="watch-dialog" aria-labelledby="watch-title" class="panel">
+    <div class="dialog-head"><h2 id="watch-title">Watchlist</h2><button class="plain" type="button" data-close data-icon="close" aria-label="Close"></button></div>
+    <div id="watch-content"></div>
+  </dialog>
+  <dialog id="analysis-dialog" aria-labelledby="analysis-title" class="panel">
+    <div class="dialog-head"><h2 id="analysis-title">Coverage analytics</h2><button class="plain" type="button" data-close data-icon="close" aria-label="Close"></button></div>
+    <div id="analysis-content"></div>
+  </dialog>
+  <dialog id="briefing-dialog" aria-labelledby="briefing-title" class="panel">
+    <div class="dialog-head"><h2 id="briefing-title">AI summary</h2><button class="plain" type="button" data-close data-icon="close" aria-label="Close"></button></div>
+    <div id="briefing-content"></div>
+  </dialog>
   <dialog id="share-dialog" aria-labelledby="share-title">
     <div class="dialog-head">
       <h2 id="share-title">Share or export</h2>
@@ -118,6 +200,7 @@
     <div class="row">
       <button id="export-csv" type="button">Download CSV</button>
       <button id="export-json" type="button">Download JSON</button>
+      <button id="export-report" type="button">Research report</button>
     </div>
   </dialog>
 
@@ -129,7 +212,13 @@
     <p>Start from a section, or search for a topic. All your words have to match, in any order. Use quotes for an exact phrase, brackets for either of two words, and a minus sign to leave a word out: <kbd>"interest rates" (cut OR rise) -crypto</kbd></p>
     <dl>
       <dt>Stories</dt>
-      <dd>Reports with similar headlines are shown as one story. Open it to compare what outlets say, then read the full article at the outlet you choose. Reports in different languages stay separate.</dd>
+      <dd>Reports with similar headlines are shown as one story. Open it to compare what outlets say, then read the full article at the outlet you choose. In search results, enable Group translations to match translated and English headlines. Untranslated reports keep their original headlines.</dd>
+      <dt>Advanced search</dt>
+      <dd>Use the sliders in the search bar to build a query. Fixed UTC dates, publisher domains and original languages use archived headlines and summaries.</dd>
+      <dt>Watchlist</dt>
+      <dd>Save a search, then choose how many new articles trigger its alert. Alerts are checked while this tab is visible.</dd>
+      <dt>Analytics</dt>
+      <dd>Compare publishers or their countries, follow names in headlines and download a report for the displayed stories. Multiple websites can publish the same account.</dd>
       <dt>Read and unread</dt>
       <dd>Stories you have opened are dimmed. If they gain reports, the list says how many.</dd>
       <dt>Outlets</dt>

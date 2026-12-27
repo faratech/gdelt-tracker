@@ -16,6 +16,8 @@ export interface Article {
 
 export interface NewsResponse {
   query: { q: string; timespan: string; country: string | null };
+  /** Only matching article list entries, without a full-text request. */
+  archiveOnly?: boolean;
   /** When GDELT answered, in epoch milliseconds. */
   fetchedAt: number;
   /** True when GDELT could not be reached and this is an earlier answer. */
@@ -53,21 +55,34 @@ export interface StoryResponse {
   articles: Article[];
 }
 
+/** Citations are IDs of reports already displayed by this browser. */
+export interface Briefing {
+  points: { text: string; sources: string[] }[];
+}
+
+export const BRIEFING_SOURCES = 8;
+
 /** The newest stories of a search, in brief. */
 export interface Topic {
   /** Articles gained since the time that was asked about. */
   fresh: number;
-  stories: { outlets: number; countries: number; newest: number; /** A few of its reports. */ articles: Article[] }[];
+  stories: { outlets: number; countries: number; newest: number; publishers?: string[]; /** A few of its reports. */ articles: Article[] }[];
 }
+
+/** Optional detail lets the browser exclude hidden publishers without
+ * giving the server the reader's list of preferences. */
+export type PublisherCounts = [domain: string, reports: number][];
 
 /** One for each search asked about, or null if that needs GDELT's own search. */
 export interface TopicsResponse {
   topics: (Topic | null)[];
+  byPublisher?: (PublisherCounts | null)[];
 }
 
 /** How many articles a search has gained, or null if that needs GDELT's own search. */
 export interface CountsResponse {
   counts: (number | null)[];
+  byPublisher?: (PublisherCounts | null)[];
 }
 
 /** One headline or summary in English. /api/translations sends a list of these on each line. */
@@ -86,4 +101,19 @@ export type ErrorCode =
 
 export interface ErrorResponse {
   error: { code: ErrorCode; message: string; retryAfter?: number };
+}
+
+/** Operational information without visitor identifiers, search terms or paths. */
+export interface ServiceStatus {
+  mode: "sample" | "archive" | "search";
+  retentionDays: number;
+  checkedAt: number | null;
+  latestFile: number | null;
+  coveredFrom: number | null;
+  translations: boolean;
+  summaries: boolean;
+  uptimeSeconds: number;
+  requests: number;
+  errors: number;
+  p95Ms: number | null;
 }

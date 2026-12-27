@@ -1,4 +1,6 @@
 import { TIMESPANS } from "../shared/time.ts";
+import { filterLabel } from "../shared/search.ts";
+import { downloadReport, type Snapshot } from "./report.ts";
 import { byId, h, plural } from "./dom.ts";
 import { download, fileName, toCsv, toJson, type ExportedArticle } from "./export.ts";
 import type { State } from "./state.ts";
@@ -13,13 +15,13 @@ export function toast(message: string): void {
   toastTimer = setTimeout(() => element.classList.remove("is-shown"), 4000);
 }
 
-/** Set up both dialogs. Esc and focus handling come with the dialog element. */
-export function setUpDialogs(getState: () => State, getArticles: () => ExportedArticle[]): void {
+/** Native dialogs provide Escape and focus handling. */
+export function setUpDialogs(getState: () => State, capture: () => Snapshot, getArticles: () => ExportedArticle[]): void {
   const share = byId("share-dialog", HTMLDialogElement);
   const help = byId("help-dialog", HTMLDialogElement);
 
-  for (const dialog of [share, help, byId("outlets-dialog", HTMLDialogElement)]) {
-    dialog.querySelector("[data-close]")?.addEventListener("click", () => dialog.close());
+  for (const dialog of document.querySelectorAll("dialog")) {
+    for (const control of dialog.querySelectorAll("[data-close]")) control.addEventListener("click", () => dialog.close());
     dialog.addEventListener("click", (event) => {
       if (event.target !== dialog) return;
       const box = dialog.getBoundingClientRect();
@@ -33,20 +35,30 @@ export function setUpDialogs(getState: () => State, getArticles: () => ExportedA
   const link = byId("share-link", HTMLInputElement);
   const csv = byId("export-csv", HTMLButtonElement);
   const json = byId("export-json", HTMLButtonElement);
+  const report = byId("export-report", HTMLButtonElement);
+  let articles: ExportedArticle[] = [];
+  let analysis: Snapshot | null = null;
+  share.addEventListener("close", () => {
+    analysis = null;
+    articles = [];
+  });
 
   byId("help", HTMLButtonElement).addEventListener("click", () => help.showModal());
+  byId("about", HTMLButtonElement).onclick = () => byId("about-dialog", HTMLDialogElement).showModal();
   byId("share", HTMLButtonElement).addEventListener("click", () => {
     const { query, country, view } = getState();
-    link.value = location.href;
-    const about = view === "home" ? "The most covered news stories" : `News about ${query.q}`;
-    const when = view === "home" ? "right now" : TIMESPANS[query.timespan].description;
-    const text = `${about}${country ? ` from ${country}` : ""}, ${when}`;
+    analysis = capture();
+    link.value = analysis.url;
+    const about = view === "home" || getState().reading ? analysis.title : `News about ${query.q}`;
+    const when = view === "search" && !query.range ? TIMESPANS[query.timespan].description : "";
+    const text = [about, country, when, view === "search" && filterLabel(query)].filter(Boolean).join(" · ");
     byId("share-links", HTMLParagraphElement).replaceChildren(...shareLinks(link.value, text));
 
-    const count = getArticles().length;
+    articles = getArticles();
+    const count = articles.length;
     byId("export-title", HTMLHeadingElement).textContent =
       count === 0 ? "Nothing to download yet" : `Download ${plural(count, "article")}`;
-    csv.disabled = json.disabled = count === 0;
+    csv.disabled = json.disabled = report.disabled = count === 0;
     share.showModal();
   });
 
@@ -64,8 +76,8 @@ export function setUpDialogs(getState: () => State, getArticles: () => ExportedA
 
   const save = (extension: "csv" | "json"): void => {
     const { query, view, hours } = getState();
-    const articles = getArticles();
-    const name = view === "home" ? fileName("top stories", `${hours}h`, extension) : fileName(query.q, query.timespan, extension);
+    const span = query.range ? `${query.range.from}-${query.range.to}` : query.timespan;
+    const name = view === "home" ? fileName("top stories", `${hours}h`, extension) : fileName(query.q, span, extension);
     if (extension === "csv") download(name, "text/csv;charset=utf-8", toCsv(articles));
     else download(name, "application/json", toJson(articles));
     toast(`Downloaded ${name}`);
@@ -73,6 +85,10 @@ export function setUpDialogs(getState: () => State, getArticles: () => ExportedA
   };
   csv.addEventListener("click", () => save("csv"));
   json.addEventListener("click", () => save("json"));
+  report.addEventListener("click", () => {
+    if (analysis) downloadReport(analysis);
+    share.close();
+  });
 }
 
 function shareLinks(url: string, text: string): HTMLAnchorElement[] {

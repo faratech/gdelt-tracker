@@ -2,6 +2,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { findCountry } from "../shared/countries.ts";
+import type { SearchFilters } from "../shared/search.ts";
 import { MINUTE } from "../shared/time.ts";
 import type { Article } from "../shared/types.ts";
 import { toIndexed } from "./match.ts";
@@ -37,9 +38,18 @@ const TABLES = `
 export class Store {
   private readonly db: DatabaseSync;
   private readonly statements = new Map<string, StatementSync>();
+  /** Existing installations can keep their archive. Until older files expire,
+   * ranges containing them use the exact SQL predicates without index hints. */
+  private readonly taggedAfter: number;
 
   /** @param afresh Throw away what the file holds. */
-  constructor(path: string, afresh = false) {
+  constructor(path: string, afresh = false, readOnly = false) {
+    if (readOnly) {
+      this.db = new DatabaseSync(path, { readOnly: true });
+      this.db.exec("PRAGMA busy_timeout = 2000; PRAGMA cache_size = -32000");
+      this.taggedAfter = this.tagBoundary();
+      return;
+    }
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     let db: DatabaseSync | undefined;
     try {
@@ -54,6 +64,12 @@ export class Store {
     }
     if (!db) throw new Error("The news archive could not be opened.");
     this.db = db;
+    this.taggedAfter = this.tagBoundary();
+  }
+
+  private tagBoundary(): number {
+    const value = this.note("tags-after");
+    return value ? Number(Buffer.from(value).toString()) : Number.MAX_SAFE_INTEGER;
   }
 
   private sql(text: string): StatementSync {
@@ -69,6 +85,12 @@ export class Store {
     return new Set(this.sql("SELECT time FROM files").all().map((row) => Number(row.time)));
   }
 
+  /** A successful file download, as distinct from the last attempted poll. */
+  latestFile(): number | null {
+    const last = this.sql("SELECT time FROM files WHERE found = 1 ORDER BY time DESC LIMIT 1").get();
+    return last ? Number(last.time) : null;
+  }
+
   /** Add one file's articles, or note that there is none for this time. */
   add(time: number, entries: Entry[] | null): void {
     this.together(() => {
@@ -81,7 +103,7 @@ export class Store {
       // Last first, so that the newest-first order keeps the order of the file.
       for (const { url, title, image, domain, language, country, summary } of entries.slice(0, PER_MINUTE).reverse()) {
         article.run(id, url, title, summary, image, domain, language, country);
-        words.run(id, toIndexed(title), toIndexed(summary), placeWord(country));
+        words.run(id, toIndexed(title), toIndexed(summary), `${placeWord(country)} ${domainWords(domain)} ${languageWord(language)}`);
         id++;
       }
     });
@@ -111,12 +133,31 @@ export class Store {
   }
 
   /** Matches in the index's own syntax (see toMatch), newest first. */
-  *search(match: string, since: number, country: string | null): Generator<Omit<Article, "relevance">> {
-    const place = country === null ? "" : ` AND place : "${placeWord(country)}"`;
-    // Prepared anew, as another search may start before this one has been read to its end.
-    const rows = this.db
-      .prepare("SELECT a.* FROM words JOIN articles a ON a.id = words.rowid WHERE words MATCH ? AND words.rowid >= ? ORDER BY words.rowid DESC")
-      .iterate(`{title summary} : (${match})${place}`, idFrom(Math.ceil(since / QUARTER) * QUARTER));
+  *search(match: string, since: number, country: string | null, until?: number, filters: SearchFilters = {}): Generator<Omit<Article, "relevance">> {
+    const start = idFrom(Math.ceil(since / QUARTER) * QUARTER);
+    let place = country === null ? "" : ` AND place : "${placeWord(country)}"`;
+    if (start > this.taggedAfter) {
+      if (filters.domain) place += ` AND place : "${domainWords(filters.domain)}"`;
+      if (filters.language) place += ` AND place : "${languageWord(filters.language)}"`;
+    }
+    const where = ["words MATCH ?", "words.rowid >= ?"];
+    const args: (string | number)[] = [`{title summary} : (${match})${place}`, start];
+    if (until !== undefined) {
+      where.push("words.rowid < ?");
+      args.push(idFrom(until));
+    }
+    if (filters.domain) {
+      where.push("(a.domain = ? COLLATE NOCASE OR a.domain LIKE ?)");
+      args.push(filters.domain, `%.${filters.domain}`);
+    }
+    if (filters.language) {
+      where.push("a.language = ? COLLATE NOCASE");
+      args.push(filters.language);
+    }
+    // Filter before the result cap, including narrow searches in older files.
+    const rows = this
+      .sql(`SELECT a.* FROM words JOIN articles a ON a.id = words.rowid WHERE ${where.join(" AND ")} ORDER BY words.rowid DESC`)
+      .iterate(...args);
     for (const row of rows) yield toArticle(row as Row);
   }
 
@@ -153,6 +194,12 @@ export class Store {
 /** A country as a word of its own in the index, which finds one country's articles at once. */
 const placeWord = (country: string): string => findCountry(country)?.code.toLowerCase() ?? "";
 
+// Search the existing metadata column, outside the title/summary vocabulary.
+// Give each domain label its own token to match subdomains too. SQL checks
+// the exact suffix and language on the much smaller set of candidates.
+const domainWords = (domain: string): string => "site" + domain.toLowerCase().replace(/[^a-z0-9.]/g, "").replaceAll(".", " site");
+const languageWord = (language: string): string => "lang" + language.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
 const toArticle = ({ id, ...row }: Row): Omit<Article, "relevance"> => ({ ...row, seenAt: seenAt(id) });
 
 /** Open the file, or return nothing if it is from another version. */
@@ -163,6 +210,9 @@ function open(path: string): DatabaseSync | undefined {
     db.exec("BEGIN IMMEDIATE");
     const version = Number(db.prepare("PRAGMA user_version").get()?.user_version);
     if (version === 0) db.exec(TABLES);
+    if (version === 0 || version === VERSION) {
+      db.exec("INSERT OR IGNORE INTO notes(name, value) VALUES ('tags-after', CAST((SELECT COALESCE(MAX(id), -1) FROM articles) AS BLOB))");
+    }
     db.exec("COMMIT");
     if (version === 0 || version === VERSION) return db;
   } catch (error) {

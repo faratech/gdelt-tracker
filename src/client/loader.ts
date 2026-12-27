@@ -2,6 +2,8 @@ import type { Section } from "../shared/sections.ts";
 import { groupStories, toStory, type Story } from "../shared/stories.ts";
 import type { Article, NewsResponse, StoryResponse, TopResponse } from "../shared/types.ts";
 import { ApiError, fetchNews, fetchQuick, fetchStory, fetchTop, fetchTranslations } from "./api.ts";
+import { reconcileNews, searchChanges, topChanges } from "./live.ts";
+export { newArticles } from "./live.ts";
 import { idOf } from "../shared/links.ts";
 import type { Outlets } from "./prefs.ts";
 import { candidates, isForeign, sameStory, type State } from "./state.ts";
@@ -30,8 +32,11 @@ export class Loader {
   private readonly events: LoaderEvents;
   private current: AbortController | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Articles whose summaries were asked for. */
-  private readonly asked = new Set<string>();
+  /** Only in-flight requests. Successful translations live with the active articles. */
+  private asked = new Set<string>();
+  private translating: AbortController | null = null;
+  private checking = false;
+  private active = new Map<string, Article>();
   private showWaiting: (() => void) | null = null;
   private readonly outlets: Outlets;
   /** Everything received, with the outlets that are hidden. */
@@ -56,11 +61,16 @@ export class Loader {
     clearTimeout(this.retryTimer);
     // A newer search replaces one still running.
     this.current?.abort();
+    this.translating?.abort();
     const controller = new AbortController();
     const { signal } = controller;
     this.current = controller;
     this.setWaiting("", null);
-    if (!keep) this.received = null;
+    this.asked = new Set();
+    if (!keep) {
+      this.received = null;
+      this.retain([]);
+    }
     state.loading = true;
     state.adding = false;
     state.translating = false;
@@ -77,12 +87,13 @@ export class Loader {
         this.showTop(top, keep);
         return;
       }
+      if (state.invalidFilters) throw new ApiError({ code: "bad_request", message: state.invalidFilters });
       const data = await fetchNews(state.query, { refresh, wait: false }, signal);
       if (signal.aborted) return;
       if (!keep) state.language = null;
       state.at = null;
       // With nothing found yet, keep the page in its loading state.
-      this.show(data.pending && data.articles.length === 0 ? null : data, signal, keep);
+      this.show(data.pending && data.articles.length === 0 ? null : data, keep);
       if (data.pending) await this.addFullResults(refresh, signal);
     } catch (error) {
       if (signal.aborted) return;
@@ -109,8 +120,9 @@ export class Loader {
     state.paging = true;
     try {
       const page = await fetchStory(id, signal);
-      if (signal.aborted || !page) return;
+      if (signal.aborted) return;
       state.paging = false;
+      if (!page) return this.events.render(true);
       this.embed(page);
       this.events.opened(page.path);
       this.events.render(true);
@@ -140,7 +152,7 @@ export class Loader {
       const data = await fetchNews(state.query, { refresh, wait: true }, signal);
       if (signal.aborted) return;
       state.adding = false;
-      this.show(data, signal, true);
+      this.show(data, true);
     } catch (error) {
       if (signal.aborted) return;
       state.adding = false;
@@ -150,13 +162,13 @@ export class Loader {
     }
   }
 
-  private show(data: NewsResponse | null, signal: AbortSignal, keepPlace: boolean): void {
+  private show(data: NewsResponse | null, keepPlace: boolean): void {
     this.setData(data);
     this.state.loading = data === null;
     this.events.render(keepPlace);
     if (!data) return;
     this.events.shown();
-    void this.translate(signal);
+    void this.translate();
   }
 
   /** Saved stories are shown with what the top stories have added to them. */
@@ -177,7 +189,20 @@ export class Loader {
 
   private setData(news: NewsResponse | null): void {
     this.received = news && { news };
+    this.retain(news?.articles ?? []);
     this.regroup();
+  }
+
+  private retain(articles: Article[]): void {
+    const previous = this.active;
+    this.active = new Map(articles.map((a) => [a.url, a]));
+    const { translations, summaries, originals } = this.state;
+    for (const [url, old] of previous) {
+      const next = this.active.get(url);
+      if (!next || old.language !== next.language || old.title !== next.title) translations.delete(url);
+      if (!next || old.language !== next.language || old.summary !== next.summary) summaries.delete(url);
+      if (!next) originals.delete(url);
+    }
   }
 
   /** Work out the stories from what was received, without the outlets that are hidden. */
@@ -195,7 +220,7 @@ export class Loader {
     } else {
       const news = received?.news;
       state.data = news ? { ...news, articles: this.visible(news.articles) } : null;
-      state.stories = state.data ? groupStories(state.data.articles).map((s) => (s.articles.length > 1 ? toStory(s.articles, this.prefers) : s)) : [];
+      state.stories = state.data ? groupStories(state.data.articles, state.groupLanguages && state.english ? state.translations : undefined).map((s) => (s.articles.length > 1 ? toStory(s.articles, this.prefers) : s)) : [];
     }
     this.keepChosen(chosen);
   }
@@ -232,30 +257,28 @@ export class Loader {
   /** Look for newer articles. They wait for a click, so that nothing moves while someone reads. */
   async check(): Promise<void> {
     const { state, current } = this;
-    if (document.hidden || state.loading || state.adding || !state.data || !current) return;
+    if (this.checking || document.hidden || state.loading || state.adding || !state.data || !current || (state.view === "search" && state.query.range)) return;
+    this.checking = true;
     try {
       if (state.view === "home") {
         const top = await fetchTop(this.section(), current.signal);
         if (current.signal.aborted || top.fetchedAt <= state.data.fetchedAt) return;
-        const known = new Set(state.data.articles.map((a) => a.url));
-        const count = top.stories.map(this.visible).filter((s) => s.length > 0 && !s.some((a) => known.has(a.url))).length;
-        this.setWaiting(count === 0 ? "" : `Show ${count} new ${count === 1 ? "story" : "stories"}`, () => this.showTop(top, false));
+        const label = topChanges(state.data.articles, top.stories.map(this.visible));
+        this.setWaiting(label, () => this.showTop(top, false));
         return;
       }
       const latest = await fetchQuick(state.query, current.signal);
-      if (current.signal.aborted || !latest) return;
-      const fresh = newArticles(state.data.articles, this.visible(latest.articles));
-      this.setWaiting(
-        fresh.length === 0 ? "" : `Show ${fresh.length} new ${fresh.length === 1 ? "article" : "articles"}`,
-        () => {
-          const data = this.received && "news" in this.received ? this.received.news : null;
-          if (!data) return;
-          const joined = { ...data, fetchedAt: latest.fetchedAt, articles: [...fresh, ...data.articles] };
-          this.show(joined, current.signal, false);
-        },
-      );
+      if (current.signal.aborted || !this.received || !("news" in this.received)) return;
+      const previous = this.received.news;
+      // A 204 means the upstream answer aged out. Existing results can
+      // still expire, even without an archive or another reader searching.
+      const reconcile = () => reconcileNews(previous, latest ?? previous, state.query.timespan, Date.now());
+      const next = this.visible(reconcile().articles);
+      this.setWaiting(searchChanges(state.data.articles, next), () => this.show(reconcile(), false));
     } catch {
       // It is tried again in two minutes, and what is on the page still holds.
+    } finally {
+      this.checking = false;
     }
   }
 
@@ -274,18 +297,24 @@ export class Loader {
   // ---- Translation ---------------------------------------------------------
 
   retranslate(): void {
-    if (!this.state.translating && this.current) void this.translate(this.current.signal);
+    if (!this.state.translating && this.current) void this.translate();
   }
 
   /** Fetch English headlines. The page is complete without them, so failures only leave the originals. */
-  private async translate(signal: AbortSignal): Promise<void> {
+  private async translate(): Promise<void> {
+    this.translating?.abort();
     const { state } = this;
+    state.translating = false;
     if (!state.english || !state.data?.translates || !hasForeign(state.data.articles)) return;
+    // A new load and a replacement batch both cancel this request.
+    this.translating = new AbortController();
+    const { signal } = this.translating;
     state.translating = true;
     this.events.headlines();
     try {
       await fetchTranslations(state.query, [], signal, (batch) => {
-        for (const { url, text } of batch) state.translations.set(url, text);
+        if (signal.aborted) return;
+        for (const { url, text } of batch) if (this.active.has(url)) state.translations.set(url, text);
         this.events.headlines();
       });
     } catch (error) {
@@ -293,23 +322,32 @@ export class Loader {
     }
     if (signal.aborted) return;
     state.translating = false;
+    if (state.groupLanguages) this.regroup();
     this.events.headlines();
   }
 
   /** Fetch English summaries for the story being read. */
   async translateSummaries(articles: Article[]): Promise<void> {
     const { state, current } = this;
-    const wanted = articles.filter((a) => isForeign(a) && a.summary && !this.asked.has(a.url)).slice(0, SUMMARIES);
+    const asked = this.asked;
+    const wanted = articles.filter((a) => isForeign(a) && a.summary && !asked.has(a.url) && !state.summaries.has(a.url)).slice(0, SUMMARIES);
     if (wanted.length === 0 || !state.english || !state.data?.translates || state.view !== "search" || !current) return;
-    for (const { url } of wanted) this.asked.add(url);
+    const requested = new Map(wanted.map((a) => [a.url, a]));
+    for (const { url } of wanted) asked.add(url);
     try {
       await fetchTranslations(state.query, wanted.map((a) => a.url), current.signal, (batch) => {
-        for (const { url, text } of batch) state.summaries.set(url, text);
+        if (current.signal.aborted) return;
+        for (const { url, text } of batch) {
+          const active = this.active.get(url);
+          const source = requested.get(url);
+          if (active && source && active.summary === source.summary && active.language === source.language) state.summaries.set(url, text);
+        }
         this.events.headlines();
       });
     } catch (error) {
-      for (const { url } of wanted) this.asked.delete(url);
       if (!current.signal.aborted) console.warn("Summaries could not be translated.", error);
+    } finally {
+      for (const { url } of wanted) asked.delete(url);
     }
   }
 }
@@ -317,12 +355,12 @@ export class Loader {
 export const hasForeign = (articles: Article[]): boolean =>
   articles.some(isForeign);
 
-/** Articles in the second list that are not in the first, by address or by headline. */
-export function newArticles(known: Article[], latest: Article[]): Article[] {
-  const urls = new Set(known.map((a) => a.url));
-  const titles = new Set(known.map((a) => `${a.domain} ${a.title.toLowerCase()}`));
-  return latest.filter((a) => !urls.has(a.url) && !titles.has(`${a.domain} ${a.title.toLowerCase()}`));
+/** A report from another country must not advance the cursor for a saved country search. */
+export function newestSeen({ stories, country }: Pick<State, "stories" | "country">): number {
+  let newest = 0;
+  for (const { articles } of stories) {
+    const match = country ? articles.find((a) => a.country === country) : articles[0];
+    newest = Math.max(newest, match?.seenAt ?? 0);
+  }
+  return newest;
 }
-
-export const newestSeen = (stories: Story[]): number =>
-  Math.max(0, ...stories.map((s) => s.articles[0]?.seenAt ?? 0));

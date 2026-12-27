@@ -39,6 +39,17 @@ export class Globe {
   private view: GlobeView = { places: [], now: Date.now(), country: null, playing: false, when: String };
   /** Whether scrolling zooms. In a small globe it should scroll the page. */
   zooms = false;
+  private flat = false;
+  private rotation = [1, 0, 1, 0] as [number, number, number, number];
+
+  project(flat: boolean): void {
+    this.flat = flat;
+    this.tip.hidden = true;
+    this.spin = 0;
+    this.canvas.classList.toggle("flat", flat);
+    this.follow();
+    this.update(this.view);
+  }
   private lng = -20;
   private lat = 18;
   private zoom = 1;
@@ -87,7 +98,7 @@ export class Globe {
     const joining = playing ? places.filter((p) => now - p.newest < HOUR / 2) : [];
     const facing = chosen.length > 0 ? chosen : playing ? joining : places;
     this.goal = middleOf(facing) ?? this.goal;
-    this.canvas.setAttribute("aria-label", describe(places));
+    this.canvas.setAttribute("aria-label", describe(places).replace(/^Globe/, this.flat ? "World map" : "Globe"));
     this.wake();
   }
 
@@ -112,6 +123,8 @@ export class Globe {
 
   private step(time: number): void {
     this.frame = 0;
+    if (!this.canvas.clientWidth || !this.canvas.clientHeight) return;
+    if (this.flat) return this.draw(time, 0, 0, 0, false);
     const still = stillness.matches;
     let moving = false;
     if (this.pointers.size === 0 && !this.free && this.goal) {
@@ -155,10 +168,10 @@ export class Globe {
 
   /** Where a point is, seen from the front: x to the right, y up, and z towards the viewer. */
   private turn([px, py, pz]: Vector): Vector {
-    const [a, b] = [this.lng * RAD, this.lat * RAD];
-    const x = px * Math.cos(a) - pz * Math.sin(a);
-    const z = px * Math.sin(a) + pz * Math.cos(a);
-    return [x, py * Math.cos(b) - z * Math.sin(b), py * Math.sin(b) + z * Math.cos(b)];
+    const [ca, sa, cb, sb] = this.rotation;
+    const x = px * ca - pz * sa;
+    const z = px * sa + pz * ca;
+    return [x, py * cb - z * sb, py * sb + z * cb];
   }
 
   // ---- Drawing -------------------------------------------------------------
@@ -177,7 +190,10 @@ export class Globe {
     g.setTransform(scale, 0, 0, scale, 0, 0);
     g.clearRect(0, 0, w, high);
     this.spots = [];
+    if (this.flat) return this.drawMap(g, w, high);
     if (r < 40) return;
+    const [a, b] = [this.lng * RAD, this.lat * RAD];
+    this.rotation = [Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b)];
     this.drawBall(g, cx, cy, r);
 
     const heat = new Map(places.map((p) => [p.name, p]));
@@ -188,8 +204,9 @@ export class Globe {
       g.fillStyle = hot ? paint[ageBand(hot.newest, now)] : paint.dot;
       g.globalAlpha = (hot ? 1 : 0.62) * (country && country !== name ? 0.35 : 1);
       g.beginPath();
-      for (const point of points) {
-        const [x, y, z] = this.turn(point);
+      const stride = moving && !hot && r < 250 && points.length > 100 ? 2 : 1;
+      for (let i = 0; i < points.length; i += stride) {
+        const [x, y, z] = this.turn(points[i]!);
         if (z < 0.03) continue;
         const [px, py] = [cx + x * r, cy - y * r];
         if (px < -5 || py < -5 || px > w + 5 || py > high + 5) continue;
@@ -205,6 +222,83 @@ export class Globe {
     if (!moving) this.drawLines(g, COASTS, cx, cy, r, paint.dot, 0.55, 1);
     this.drawLines(g, BORDERS, cx, cy, r, this.zoom > 1.6 ? paint.ink : paint.night, this.zoom > 1.6 ? 0.45 : 0.9, 1.6);
     this.drawBeams(g, time, cx, cy, r, w);
+  }
+
+  /** Equirectangular map using the very same Natural Earth coordinates as
+   * the globe. Draw each side of the dateline independently. */
+  private drawMap(g: CanvasRenderingContext2D, w: number, height: number): void {
+    const { places, country, now } = this.view;
+    const { paint } = this;
+    const stage = this.stage.getBoundingClientRect();
+    const box = this.canvas.getBoundingClientRect();
+    const width = Math.min(w - 12, (stage.height - 16) * 2);
+    if (width <= 0) return;
+    const unit = width / 3600;
+    const cx = w / 2;
+    const cy = stage.top - box.top + stage.height / 2 + 100 * unit;
+    const heat = new Map(places.map((p) => [p.name, p]));
+    const radius = Math.max(0.7, 5 * unit);
+    for (const [name, , dots] of shapes.countries) {
+      const place = heat.get(name);
+      g.fillStyle = place ? paint[ageBand(place.newest, now)] : paint.dot;
+      g.globalAlpha = country && country !== name ? 0.23 : place ? 0.95 : 0.45;
+      g.beginPath();
+      for (let i = 0; i < dots.length; i += 2) {
+        const x = cx + dots[i]! * unit;
+        const y = cy - dots[i + 1]! * unit;
+        g.moveTo(x + radius, y);
+        g.arc(x, y, radius, 0, Math.PI * 2);
+        this.spots.push({ x, y, name });
+      }
+      g.fill();
+    }
+    g.strokeStyle = paint.dot;
+    g.lineWidth = 0.85;
+    g.globalAlpha = 0.8;
+    g.beginPath();
+    for (const line of [...shapes.coasts, ...shapes.borders]) {
+      for (let i = 0; i < line.length; i += 2) {
+        const x = cx + line[i]! * unit;
+        const y = cy - line[i + 1]! * unit;
+        if (!i || Math.abs(line[i]! - line[i - 2]!) > 1800) g.moveTo(x, y);
+        else g.lineTo(x, y);
+      }
+    }
+    g.stroke();
+    const most = Math.max(1, places[0]?.outlets ?? 1);
+    g.globalAlpha = 1;
+    const labels: { x: number; y: number; width: number }[] = [];
+    for (const place of places) {
+      const middle = middles.get(place.name);
+      if (!middle) continue;
+      const x = cx + middle[0] * unit * 10;
+      const y = cy - middle[1] * unit * 10;
+      const r = 2 + Math.sqrt(place.outlets / most) * Math.min(16, width / 50);
+      g.globalAlpha = country && country !== place.name ? 0.4 : 1;
+      g.strokeStyle = paint.paper;
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      g.fillStyle = paint[ageBand(place.newest, now)];
+      g.fill();
+      g.stroke();
+      this.spots.push({ x, y, name: place.name });
+      if ((country && country !== place.name) || labels.length >= (w < NARROW ? 2 : 7)) continue;
+      const label = `${place.name}  ${place.outlets}`;
+      g.font = `600 ${w < NARROW ? 12 : 14}px ${getComputedStyle(document.body).fontFamily}`;
+      const size = g.measureText(label).width;
+      const left = Math.min(w - size - 6, Math.max(6, x - size / 2));
+      const base = Math.max(18, Math.min(height - 6, y - r - 5));
+      if (labels.some((l) => Math.abs(l.y - base) < 22 && l.x < left + size + 8 && l.x + l.width + 8 > left)) continue;
+      labels.push({ x: left, y: base, width: size });
+      g.lineWidth = 4;
+      g.lineJoin = "round";
+      g.textBaseline = "alphabetic";
+      g.strokeText(label, left, base);
+      g.fillStyle = paint.ink;
+      g.fillText(label, left, base);
+    }
+    g.globalAlpha = 1;
   }
 
   private drawLines(g: CanvasRenderingContext2D, lines: Vector[][], cx: number, cy: number, r: number, color: string, alpha: number, width: number): void {
@@ -362,7 +456,7 @@ export class Globe {
       const [a, b] = [...pointers.values()];
       if (!a) return;
       if (Math.hypot(a.x - start.x, a.y - start.y) > 5 || b) this.moved = true;
-      if (!this.moved) return;
+      if (!this.moved || this.flat) return;
       this.tip.hidden = true;
       this.setFree(true);
       if (b && start.apart > 0) this.zoomTo(start.zoom * (Math.hypot(a.x - b.x, a.y - b.y) / start.apart));
@@ -388,7 +482,7 @@ export class Globe {
     canvas.addEventListener(
       "wheel",
       (event) => {
-        if (!this.zooms) return;
+        if (!this.zooms || this.flat) return;
         event.preventDefault();
         this.setFree(true);
         this.zoomTo(this.zoom * Math.exp(-event.deltaY * (event.deltaMode === 1 ? 0.03 : 0.0015)));
@@ -413,8 +507,9 @@ export class Globe {
       place ? `${plural(place.outlets, "outlet")}, ${plural(place.reports, "report")}, latest at ${this.view.when(place.newest)}` : "No reports",
     );
     const box = this.canvas.getBoundingClientRect();
-    const x = Math.min(event.clientX - box.left + 16, box.width - this.tip.offsetWidth - 8);
-    this.tip.style.translate = `${x}px ${event.clientY - box.top + 18}px`;
+    const x = Math.max(0, Math.min(event.clientX - box.left + 16, box.width - this.tip.offsetWidth - 8));
+    const y = Math.min(event.clientY - box.top + 18, box.height - this.tip.offsetHeight);
+    this.tip.style.translate = `${x}px ${y}px`;
   }
 }
 

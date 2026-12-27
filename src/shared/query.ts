@@ -1,3 +1,4 @@
+import { searchFilters, type SearchFilters } from "./search.ts";
 import { findCountry, type Country } from "./countries.ts";
 import { DEFAULT_TIMESPAN, isTimespan, type Timespan } from "./time.ts";
 
@@ -6,7 +7,7 @@ export const MAX_KEYWORD_LENGTH = 200;
 /** The most articles GDELT returns for one search. */
 export const MAX_RECORDS = 250;
 
-export interface SearchQuery {
+export interface SearchQuery extends SearchFilters {
   q: string;
   timespan: Timespan;
   country: Country | null;
@@ -76,14 +77,16 @@ export function queryKey(query: SearchQuery): string {
   const q = query.q.trim().replace(/\s+/g, " ");
   // Operators such as OR are case-sensitive; plain words are not.
   const normal = isPlain(q) && !/\bOR\b/.test(q) ? q.toLowerCase() : q;
-  return JSON.stringify([normal, query.timespan, query.country?.code ?? ""]);
+  return JSON.stringify([normal, query.timespan, query.country?.code ?? "", query.range?.from, query.range?.to, query.domain, query.language?.toLowerCase()]);
 }
 
 /** Read a page URL. Anything unusable falls back to its default. */
 export function queryFromParams(params: URLSearchParams): SearchQuery {
   const q = params.get("q")?.trim() ?? "";
   const timespan = params.get("timespan");
+  const filters = searchFilters(params);
   return {
+    ...(typeof filters === "string" ? {} : filters),
     q: keywordProblem(q) === null ? q : DEFAULT_KEYWORD,
     timespan: isTimespan(timespan) ? timespan : DEFAULT_TIMESPAN,
     country: findCountry(params.get("country")) ?? null,
@@ -93,5 +96,11 @@ export function queryFromParams(params: URLSearchParams): SearchQuery {
 export function paramsFromQuery(query: SearchQuery): URLSearchParams {
   const params = new URLSearchParams({ q: query.q, timespan: query.timespan });
   if (query.country) params.set("country", query.country.name);
+  if (query.range) {
+    params.set("from", query.range.from);
+    params.set("to", query.range.to);
+  }
+  if (query.domain) params.set("domain", query.domain);
+  if (query.language) params.set("language", query.language);
   return params;
 }

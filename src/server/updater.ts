@@ -30,6 +30,7 @@ export interface Status {
   coveredFrom: number;
   /** New articles were added. */
   added: boolean;
+  latestFile?: number | null;
 }
 
 /** Copies GDELT's article lists into a store. Unlike GDELT's search, these files are not rationed. */
@@ -73,8 +74,9 @@ export class Updater {
     let added = false;
     let reportedAt = -Infinity;
     const report = (): void => {
-      const gap = Math.max(-Infinity, ...open);
-      this.report({ updatedAt: now, coveredFrom: gap === -Infinity ? oldest : Math.floor(gap / QUARTER) * QUARTER + QUARTER, added });
+      let gap = -Infinity;
+      for (const time of open) if (time > gap) gap = time;
+      this.report({ updatedAt: this.now(), latestFile: this.store.latestFile(), coveredFrom: gap === -Infinity ? oldest : Math.floor(gap / QUARTER) * QUARTER + QUARTER, added });
       [added, reportedAt] = [false, performance.now()];
     };
 
