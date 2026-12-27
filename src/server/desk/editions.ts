@@ -31,6 +31,9 @@ export class Editions {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS by_update ON editions(updated DESC);
       CREATE TABLE IF NOT EXISTS background (started INTEGER NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS background_sources (
+        story TEXT PRIMARY KEY, selection TEXT NOT NULL, started INTEGER NOT NULL
+      ) STRICT;
     `);
   }
 
@@ -62,11 +65,19 @@ export class Editions {
     return rows.map((r) => JSON.parse(String(r.report)) as NewsReport);
   }
 
+  /** Last selection tried per story, even if the sources were unavailable.
+   * Separate from the budget so a new selection still costs a check. */
+  attempted(now: number): Map<string, { at: number; key: string }> {
+    const rows = this.db.prepare("SELECT story, selection, started FROM background_sources WHERE started > ?").all(now - HOUR);
+    return new Map(rows.map((r) => [String(r.story), { at: Number(r.started), key: String(r.selection) }]));
+  }
+
   /** Bound automatic work across restarts. Interactive requests have a separate allowance. */
-  reserve(now: number, limit: number): boolean {
+  reserve(now: number, limit: number, id: string, key: string): boolean {
     this.db.prepare("DELETE FROM background WHERE started <= ?").run(now - HOUR);
-    if (Number(this.db.prepare("SELECT count(*) AS n FROM background").get()?.n) >= limit) return false;
-    this.db.prepare("INSERT INTO background VALUES (?)").run(now);
+    if (!this.db.prepare("INSERT INTO background SELECT ? WHERE (SELECT count(*) FROM background) < ?").run(now, limit).changes) return false;
+    this.db.prepare("DELETE FROM background_sources WHERE started <= ?").run(now - HOUR);
+    this.db.prepare("INSERT OR REPLACE INTO background_sources VALUES (?, ?, ?)").run(id, key, now);
     return true;
   }
 

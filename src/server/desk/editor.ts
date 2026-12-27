@@ -3,7 +3,7 @@ import type { ReportPreview } from "../../shared/reports.ts";
 import { DAY, HOUR, MINUTE } from "../../shared/time.ts";
 import type { Article } from "../../shared/types.ts";
 import type { Editions } from "./editions.ts";
-import { candidates, editionKey } from "./evidence.ts";
+import { editionKey } from "./evidence.ts";
 import type { NewsDesk } from "./newsroom.ts";
 
 interface Options {
@@ -22,7 +22,6 @@ export class Editor {
   private readonly now: () => number;
   private readonly active = new Map<string, Article[]>();
   private readonly ids = new Map<string, string>();
-  private readonly attempted = new Map<string, number>();
   private timer?: NodeJS.Timeout;
   private preferUpdate = true;
   private running = false;
@@ -47,7 +46,6 @@ export class Editor {
     }
     const now = this.now();
     if (this.options.days) this.options.editions.expire(now - this.options.days * DAY);
-    for (const [id, at] of this.attempted) if (at < now - HOUR) this.attempted.delete(id);
     if (!this.running && !this.timer) this.schedule(5000);
   }
 
@@ -84,23 +82,32 @@ export class Editor {
     if (this.closed || this.running || !perHour) return;
     const now = this.now();
     const current = editions.recent(now - 7 * DAY);
-    let fresh: string | undefined;
-    let changed: string | undefined;
+    const attempts = editions.attempted(now);
+    type Job = { id: string; key: string; articles: Article[] };
+    let fresh: Job | undefined;
+    let changed: Job | undefined;
     for (const [id, articles] of this.active) {
-      if (now - (this.attempted.get(id) ?? -Infinity) < 10 * MINUTE) continue;
+      const last = attempts.get(id);
+      if (last && now - last.at < 10 * MINUTE) continue;
       const previous = current.get(id);
-      if (previous) {
-        if (!changed && now - previous.checked >= 5 * MINUTE && previous.key !== editionKey(candidates(articles))) changed = id;
-      } else if (!fresh && articles.length >= 3) fresh = id;
+      if (previous && (changed || now - previous.checked < 5 * MINUTE)) continue;
+      if (!previous && (fresh || articles.length < 3)) continue;
+      const selected = desk.sources(articles);
+      if (!selected.length) continue;
+      const key = editionKey(selected);
+      // Do not let the same few unreadable or withheld stories take turns
+      // exhausting the free allowance while other stories wait.
+      if (previous?.key === key || last?.key === key) continue;
+      if (previous) changed = { id, key, articles };
+      else fresh = { id, key, articles };
       if (fresh && changed) break;
     }
-    const id = this.preferUpdate ? changed ?? fresh : fresh ?? changed;
-    if (!id || !editions.reserve(now, perHour)) return;
-    this.preferUpdate = id !== changed;
-    this.attempted.set(id, now);
+    const job = this.preferUpdate ? changed ?? fresh : fresh ?? changed;
+    if (!job || !editions.reserve(now, perHour, job.id, job.key)) return;
+    this.preferUpdate = job !== changed;
     this.running = true;
     try {
-      await desk.request(id, this.active.get(id)!);
+      await desk.request(job.id, job.articles);
     } finally {
       this.running = false;
     }

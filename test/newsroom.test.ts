@@ -192,6 +192,46 @@ describe("developing reports", () => {
     assert.deepEqual(editor.previews([next]), {});
   });
 
+  it("moves past unreadable stories across restarts and revisits them when their sources change", async (t) => {
+    const folder = mkdtempSync(join(tmpdir(), "gdelt-work-"));
+    const groups = [10, 20, 30].map((i) => [article(i + 2), article(i + 1), article(i)]);
+    const ids = new Map(groups.flatMap((g, i) => g.map((a) => [idOf(a.url), String(i)] as const)));
+    const path = join(folder, "reports.db");
+    let time = at;
+    const now = () => time;
+    const attempts: string[] = [];
+    const step = async () => {
+      const editions = new Editions(path);
+      const desk = new NewsDesk({ editions, allowed, write, now, read: async (a) => {
+        attempts.push(a.domain);
+        return null;
+      } });
+      const editor = new Editor({ editions, desk, now, perHour: 8, days: 7, idFor: (name) => ids.get(name) ?? null });
+      try {
+        editor.accept(groups);
+        await editor.work();
+      } finally {
+        editor.close();
+        editions.close();
+      }
+    };
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    for (let i = 0; i < 4; i++) {
+      await step();
+      time += 12 * MINUTE;
+    }
+    assert.deepEqual(attempts, groups.flat().map((a) => a.domain));
+    const extra = article(14);
+    ids.set(idOf(extra.url), "0");
+    groups[0]!.unshift(extra);
+    await step();
+    assert.equal(attempts.length, 13);
+    assert.ok(attempts.slice(9).includes(extra.domain));
+    time += HOUR;
+    await step();
+    assert.equal(attempts.length, 17);
+  });
+
   it("automatically checks for new sources and alternates developing stories with new ones under the hourly cap", async (t) => {
     const editions = new Editions(":memory:");
     const ids = new Set(sources.map((a) => idOf(a.url)));
@@ -214,8 +254,10 @@ describe("developing reports", () => {
     assert.equal(desk.get("bravo"), null);
     await editor.work();
     assert.equal(desk.get("bravo")?.version, 1);
-    assert.equal(editions.reserve(time, 3), false);
-    assert.equal(editions.reserve(time + HOUR, 3), true);
+    assert.equal(editions.reserve(time, 3, "charlie", "new"), false);
+    assert.equal(editions.attempted(time).has("charlie"), false);
+    assert.equal(editions.reserve(time + HOUR, 3, "charlie", "new"), true);
+    assert.deepEqual([...editions.attempted(time + HOUR).keys()], ["charlie"]);
     editor.accept([]);
     assert.equal(editor.articles("alpha"), undefined);
   });

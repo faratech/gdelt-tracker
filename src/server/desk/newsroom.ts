@@ -52,6 +52,11 @@ export class NewsDesk {
     return this.options.editions.latest(limit + 10).filter((r) => this.visible(r)).slice(0, limit);
   }
 
+  /** Background scheduling and article requests must compare the same set. */
+  sources(articles: Article[]): Article[] {
+    return candidates(articles.filter((a) => this.options.allowed(a) && publication(a.url)));
+  }
+
   /** Give the reader a published edition immediately while a newer set of
    * sources is checked. Other readers waiting for the first edition share it. */
   async open(id: string, articles: Article[], reserve: () => void): Promise<{ report: NewsReport | null; checking?: boolean }> {
@@ -67,7 +72,7 @@ export class NewsDesk {
   /** An unfiltered story has a stable public ID. Search results and any
    * reader-specific selections only share an ephemeral, content-keyed cache. */
   async request(id: string | null, articles: Article[], before?: () => void): Promise<NewsReport | null> {
-    const selected = candidates(articles.filter((a) => this.options.allowed(a) && publication(a.url)));
+    const selected = this.sources(articles);
     const key = editionKey(selected);
     const lock = id ?? `selection:${key}`;
     const job = this.pending.get(lock);
