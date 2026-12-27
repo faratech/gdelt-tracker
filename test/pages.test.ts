@@ -58,6 +58,40 @@ describe("the pages of stories", () => {
     assert.notEqual(first?.id, second?.id);
   });
 
+  it("keeps the main address with the largest continuing group in either lineup order", () => {
+    for (const reverse of [false, true]) {
+      const pages = new Pages(":memory:");
+      const [a, b, c, x, y] = [report("a", 5), report("b", 4), report("c", 3), report("x", 2), report("y", 1)];
+      save(pages, [[y, x, c, b, a]]);
+      const groups = [[y, a], [x, c, b]];
+      save(pages, reverse ? groups.reverse() : groups);
+      assert.equal(pages.currentId(name(b)), name(a));
+      assert.equal(pages.find(name(a))?.id, name(a));
+      assert.equal(pages.currentId(name(a)), name(y));
+      assert.equal(pages.find(name(y))?.articles.length, 2);
+      save(pages, [[x, c, b], [y, a]]);
+      assert.equal(pages.currentId(name(a)), name(y));
+      assert.equal(pages.find(name(x))?.id, name(a));
+      pages.close();
+    }
+  });
+
+  it("prefers a published continuation only when reports substantially overlap", () => {
+    for (const size of [1, 3]) {
+      const pages = new Pages(":memory:");
+      const first = Array.from({ length: size }, (_, n) => report("first" + n, 7 - n));
+      const other = Array.from({ length: 5 }, (_, n) => report("second" + n, 5 - n));
+      save(pages, [first, other]);
+      const published = name(first.at(-1)!);
+      pages.published = (id) => published === id;
+      save(pages, [[...other, ...first]]);
+      const preferred = size === 3 ? published : name(other.at(-1)!);
+      assert.equal(pages.currentId(name(other[0]!)), preferred);
+      assert.equal(pages.find(published)?.id, published);
+      pages.close();
+    }
+  });
+
   it("note when they last gained a report, and are dropped long after", () => {
     const pages = new Pages(":memory:");
     const [a, b, c] = [report("a", 6), report("b", 5), report("c", 1)];

@@ -1,4 +1,13 @@
-import { figures } from "../openrouter.ts";
+const small = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(" ");
+export function figures(s: string): string[] {
+  const plain = s.toLowerCase().replace(/(\d),(?=\d{3}\b)/gu, "$1").replace(/\bone (?:of|another)\b/gu, "");
+  const numbers: string[] = plain.match(/\d+(?:\.\d+)?/gu) ?? [];
+  for (const word of plain.match(/[a-z]+/gu) ?? []) {
+    const number = small.indexOf(word);
+    if (number >= 0) numbers.push(String(number));
+  }
+  return numbers;
+}
 
 // Matching digits alone would let a total be described as a daily rate, or
 // let a percentage and a financial amount be exchanged between two sources.

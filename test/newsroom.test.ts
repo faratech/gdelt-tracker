@@ -321,6 +321,10 @@ describe("automatic Top stories coverage", () => {
     const editor = new Editor({ desk, editions, quota, perHour: null, days: 7, idFor, now });
     t.after(() => { editor.close(); editions.close(); });
     editor.accept(groups, 30);
+    assert.deepEqual(editor.storyIds(groups.slice(0, 2)), {
+      [idOf(groups[0]![1]!.url)]: "s0",
+      [idOf(groups[1]![1]!.url)]: "s1",
+    });
     assert.deepEqual(editor.coverage(), { top: 30, published: 0, queued: 30, checking: 0, waiting: 0, updating: 0, latest: 0 });
     for (let i = 0; i < 30; i++) {
       await editor.work();

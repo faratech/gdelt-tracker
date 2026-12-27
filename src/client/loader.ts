@@ -4,7 +4,7 @@ import type { Article, NewsResponse, StoryResponse, TopResponse } from "../share
 import { ApiError, fetchNews, fetchQuick, fetchStory, fetchTop, fetchTranslations } from "./api.ts";
 import { reconcileNews, searchChanges, topChanges } from "./live.ts";
 export { newArticles } from "./live.ts";
-import { idOf } from "../shared/links.ts";
+import { idOf, storyIn } from "../shared/links.ts";
 import type { Outlets } from "./prefs.ts";
 import { candidates, isForeign, sameStory, showPreviews, type State } from "./state.ts";
 
@@ -110,15 +110,14 @@ export class Loader {
     this.page = page;
     this.regroup();
     // A permanent address may be named for an outlet that has aged
-    // out of coverage. Resolve the server's story against a visible
-    // member while keeping the public address unchanged.
-    if (this.state.wanted && this.state.page) this.state.wanted = idOf(this.state.page.key);
+    // out of coverage. Keep the canonical server ID when available.
+    if (this.state.wanted && this.state.page) this.state.wanted = this.state.pageId ?? idOf(this.state.page.key);
   }
 
   /** Fetch a story by the name in its address, with every report since it began. */
   async open(id: string): Promise<void> {
     const { state } = this;
-    if (this.page?.articles.some((a) => idOf(a.url) === id)) return;
+    if (this.page && storyIn(this.page.path) === id) return;
     this.close();
     const { signal } = (this.paging = new AbortController());
     state.paging = true;
@@ -141,8 +140,14 @@ export class Loader {
   /** Leave the page of a story. */
   close(): void {
     this.paging?.abort();
+    // Discard a permanent page's local preview before returning to the
+    // current edition, where its oldest source may have been regrouped.
+    if (this.page) {
+      const top = this.received && "top" in this.received && !this.outlets.all("hide").length ? this.received.top : undefined;
+      this.state.previews = top?.previews;
+    }
     this.page = null;
-    Object.assign(this.state, { page: null, paging: false });
+    Object.assign(this.state, { page: null, pageId: null, paging: false });
   }
 
   /** Wait for GDELT's own search, which can take a minute, and add what it finds. */
@@ -215,11 +220,14 @@ export class Loader {
     const chosen = candidates(state).find((s) => s.key === state.focus);
     const own = this.visible(this.page?.articles ?? []);
     state.page = own.length > 0 ? toStory(own, this.prefers) : null;
+    state.pageId = this.page ? storyIn(this.page.path) : null;
+    state.storyIds = undefined;
     state.previews = undefined;
     state.highlights = undefined;
     if (received && "top" in received) {
       const { fetchedAt, sample } = received.top;
       if (!this.outlets.all("hide").length) {
+        state.storyIds = received.top.storyIds;
         state.previews = received.top.previews;
         state.highlights = received.top.highlights;
       }
@@ -234,7 +242,7 @@ export class Loader {
     }
     if (state.page && this.page?.preview && !this.outlets.all("hide").length) {
       const key = idOf(state.page.key);
-      state.previews = { [key]: this.page.preview, ...state.previews };
+      state.previews = { ...state.previews, [key]: this.page.preview };
     }
     this.keepChosen(chosen);
   }

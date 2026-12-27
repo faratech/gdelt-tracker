@@ -12,6 +12,20 @@ const amount = /[$€£¥₹]\s*[\d,.]+(?:\s*(?:million|billion|trillion))?|\b\d
 const sentence = /[.!?](?:[’”'"])?\s+(?=\p{Lu})/u;
 const terms = (s: string) => (s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => !stop.has(word));
 
+/** Catch broken list syntax and loops inside a single paragraph,
+ * including a copied sentence with different spacing or punctuation. */
+export function brokenPassage(text: string): boolean {
+  if (text.includes("[") || text.includes("]")) return true;
+  const words = text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const phrases = new Set<string>();
+  for (let i = 8; i <= words.length; i++) {
+    const phrase = words.slice(i - 8, i).join(" ");
+    if (phrases.has(phrase)) return true;
+    phrases.add(phrase);
+  }
+  return false;
+}
+
 /** Do not compare the deck to the body here. Each must stand on its own.
  * Flag a recycled passage, a statistic used as filler across sections, or
  * a paragraph which contributes almost no new information. */
@@ -47,7 +61,9 @@ export function copyNotes(body: string[]): Map<string, CopyNote> {
       [...words].filter((w) => other.has(w)).length >= words.size * 0.8);
     prior.push(words);
     const distinct = near >= 0 ? [...words].filter((word) => !prior[near]!.has(word)) : [];
-    if (near >= 0) {
+    if (brokenPassage(text)) {
+      notes.set(text, { concern: "Remove stray formatting and repeated wording. Give the fact once in a complete sentence.", required: true });
+    } else if (near >= 0) {
       const additions = distinct.length ? "Preserve distinct details including " + distinct.slice(0, 6).join(", ") + "." : "Keep only genuinely new facts.";
       notes.set(text, {
         concern: `Repeats paragraph ${near + 1}. ${additions}`, required: true,

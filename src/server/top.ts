@@ -4,7 +4,7 @@ import { SECTIONS, type Section } from "../shared/sections.ts";
 import { HOUR } from "../shared/time.ts";
 import type { Article, Highlight, NewsroomStatus, Topic, TopResponse } from "../shared/types.ts";
 import type { Archive } from "./archive.ts";
-import { assess, isPressRelease, lineup, type Candidate } from "./ranking.ts";
+import { assess, isPressRelease, lineup, sameDevelopment, type Candidate } from "./ranking.ts";
 import type { Signals } from "./ngramTerms.ts";
 import { addSupportingReports } from "./supporting.ts";
 
@@ -58,10 +58,33 @@ export async function topStories(articles: Iterable<Article>, bar = BAR, now = D
   const merged = await inTurns(merge(widest(eligible)));
   function* rank(): Generator<void, EditionLists> {
     const pool: Candidate[] = [];
+    const comparable: Candidate[] = [];
+    const additions = new Map<Candidate, Article[]>();
+    const score = (group: Article[]) => assess(onePerOutlet(group), now, topics, signals);
     for (const story of merged) {
       yield;
-      const candidate = assess(onePerOutlet(story.articles), now, topics, signals);
-      if (candidate.sites >= minimum) pool.push(candidate);
+      const candidate = score(story.articles);
+      if (candidate.sites < minimum) continue;
+      if (candidate.context.size >= 7 && !candidate.release) {
+        // Use only unmodified profiles as anchors to prevent chaining.
+        // An ambiguous match keeps its own place in the selection pool.
+        const matches = comparable.filter((prior) => sameDevelopment(prior, candidate));
+        if (matches.length === 1) {
+          const prior = matches[0]!;
+          const joined = additions.get(prior) ?? [...prior.articles];
+          joined.push(...candidate.articles);
+          additions.set(prior, joined);
+          continue;
+        }
+        comparable.push(candidate);
+      }
+      pool.push(candidate);
+    }
+    for (const [i, candidate] of pool.entries()) {
+      const all = additions.get(candidate);
+      if (!all) continue;
+      yield;
+      pool[i] = score(all.sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0)));
     }
     const wide = pool.filter((s) => s.sites >= bar.outlets && s.countries >= bar.countries);
     const top = lineup(wide, null, MAX_STORIES);

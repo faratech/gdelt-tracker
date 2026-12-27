@@ -103,6 +103,19 @@ export class Editor {
     };
   }
 
+  /** Keep comparison and writing links tied to the same live group,
+   * even before the first public article has been published. */
+  storyIds(stories: Article[][]): Record<string, string> {
+    const ids: Record<string, string> = {};
+    for (const group of stories) {
+      if (!group.length) continue;
+      const key = idOf(group.at(-1)!.url);
+      const current = this.ids.get(key);
+      if (current && current !== key) ids[key] = current;
+    }
+    return ids;
+  }
+
   previews(stories: Article[][]): Record<string, ReportPreview> {
     const result: Record<string, ReportPreview> = {};
     for (const group of stories) {

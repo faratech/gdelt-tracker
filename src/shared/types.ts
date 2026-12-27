@@ -65,6 +65,8 @@ export interface TopResponse {
   stories: Article[][];
   /** Highest-ranked distinct stories beyond the main list, one per section. */
   highlights?: Highlight[];
+  /** Live groups whose oldest visible source differs from their permanent address. */
+  storyIds?: Record<string, string>;
   /** Published articles by the list story's current key, which can differ from its permanent ID. */
   previews?: Record<string, ReportPreview>;
 }

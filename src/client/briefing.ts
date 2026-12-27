@@ -11,7 +11,7 @@ import { addressOf } from "./address.ts";
 import { byId, h, plural } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { sourceLink } from "./report.ts";
-import { headline, isSaved, visibleStory, type Standing, type State } from "./state.ts";
+import { coverageId, headline, isSaved, visibleStory, type Standing, type State } from "./state.ts";
 
 const placeMarker = (name: string) => h("div", { className: "event-place" }, h("span", { className: "visually-hidden" }, "Location "), name);
 
@@ -38,9 +38,10 @@ class EditionUnavailable extends SummaryError {}
 /** Capture the visible sources and query before the feed can update. */
 function prepare(state: State, focus: Standing) {
   const local = state.aiLocal;
+  const story = coverageId(state, focus.story.key);
   const sources = briefingSources(visibleStory(focus).lead, focus.seen);
   const index = new Map(sources.map((a) => [idOf(a.url), a]));
-  const params = state.view === "search" ? paramsFromQuery(state.query) : new URLSearchParams({ story: idOf(focus.story.key) });
+  const params = state.view === "search" ? paramsFromQuery(state.query) : new URLSearchParams({ story });
   for (const id of index.keys()) params.append("source", id);
   const request = async (signal: AbortSignal) => {
     if (state.aiRouter && sources.length === 1 && (!sources[0]!.summary || publisherFiller(sources[0]!.summary))) {
@@ -74,7 +75,7 @@ function prepare(state: State, focus: Standing) {
     if (cachedOnly && limited) return null;
     const selected = new URLSearchParams(params);
     if (limited) selected.set("selection", "1");
-    const query = limited ? selected : new URLSearchParams({ story: idOf(focus.story.key) });
+    const query = limited ? selected : new URLSearchParams({ story });
     const response = await fetch(`/api/report?${query}`, {
       signal, ...(cachedOnly ? {} : { method: "POST", headers: { "X-GDELT-Request": "summary" } }),
     });
@@ -237,7 +238,7 @@ export async function readDigest(state: State, listed: Standing[]): Promise<void
   const stories = listed.filter((s) => s.seen.length).slice(0, 5).map((focus) => {
     const { lead, key } = visibleStory(focus);
     const { title } = headline(state, lead);
-    const url = addressOf(state, { story: idOf(key), title: lead.title });
+    const url = addressOf(state, { story: coverageId(state, key), title: lead.title });
     const link = h("a", { href: url, dir: "auto" }, title);
     link.dataset.go = "";
     link.addEventListener("click", (event) => {

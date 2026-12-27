@@ -1,5 +1,4 @@
 import { findCountry } from "../shared/countries.ts";
-import { idOf } from "../shared/links.ts";
 import { setUpInstall } from "./install.ts";
 import { readDigest } from "./briefing.ts";
 import { setUpWatchlist } from "./watchlist.ts";
@@ -20,7 +19,7 @@ import { Loader, newestSeen } from "./loader.ts";
 import { setUpOutlets } from "./outlets.ts";
 import { Outlets, ReadStories, storyWith } from "./prefs.ts";
 import { MAX_SAVED, MAX_STORIES, readStories, SavedSearches, visibleSaved, writeStories } from "./saved.ts";
-import { asked, candidates, look, period, sameStory, visibleStory, type State } from "./state.ts";
+import { coverageId, asked, candidates, look, period, sameStory, visibleStory, type State } from "./state.ts";
 import { el, PageView, prefersEnglish, setIcon } from "./view.ts";
 
 /** How long each step of a replay is shown. */
@@ -147,7 +146,9 @@ function openWanted(): void {
   const before = candidates(state).find((s) => s.key === state.focus);
   // What came while it was open has been seen too.
   if (state.reading && before) state.read.mark(before);
-  const story = state.wanted === null ? undefined : storyWith(candidates(state), state.wanted);
+  const available = candidates(state);
+  const story = state.wanted === null ? undefined
+    : available.find((s) => coverageId(state, s.key) === state.wanted) ?? storyWith(available, state.wanted);
   state.focus = story?.key ?? null;
   state.reading = story !== undefined;
   if (!story) return;
@@ -167,7 +168,7 @@ function search(query: Partial<SearchQuery>): void {
 }
 
 function openStory(story: Story, replace: boolean): void {
-  go(addressOf(state, { story: idOf(story.key), title: story.lead.title }), { replace });
+  go(addressOf(state, { story: coverageId(state, story.key), title: story.lead.title }), { replace });
 }
 
 function backToList(): void {
@@ -198,7 +199,7 @@ function selectCountry(country: string | null): void {
   if (country === null && state.country === null) return;
   state.country = country === state.country ? null : country;
   const { focus } = view.moment;
-  const open = state.reading && focus ? { story: idOf(focus.story.key), title: focus.story.lead.title } : {};
+  const open = state.reading && focus ? { story: coverageId(state, focus.story.key), title: focus.story.lead.title } : {};
   history.replaceState(history.state, "", addressOf(state, open));
   view.globe.follow();
   if (state.query.country && state.country !== state.query.country.name) {
@@ -436,7 +437,7 @@ function applyOutlets(): void {
     state.focus = current?.key ?? null;
     if (!current) state.reading = false;
     else if (wasReading && !hasPage(state) && current.key !== selected.key) {
-      history.replaceState(history.state, "", addressOf(state, { story: idOf(current.key), title: current.lead.title }));
+      history.replaceState(history.state, "", addressOf(state, { story: coverageId(state, current.key), title: current.lead.title }));
     }
   }
   saved.resetOutlets();

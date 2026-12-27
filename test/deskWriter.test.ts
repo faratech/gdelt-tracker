@@ -74,6 +74,22 @@ describe("source-grounded news writing", () => {
     assert.equal(copyNotes(["The operator has yet to announce a new timetable."]).size, 0);
   });
 
+  it("checks repeated text within a paragraph and stray model delimiters in every field", async () => {
+    const sentence = "Local crews reopened the last passenger gate by the pier.";
+    const draft = submission();
+    const original = { ...draft.happened[1]! };
+    draft.happened[1]!.text = sentence + "],[" + sentence;
+    assert.throws(() => parse(draft));
+    const fixed = sequence(draft, { ...approval, fixes: [{ paragraph: 2, ...original }] });
+    const report = await fixed.write(material, null, fresh);
+    assert.equal(report?.body.happened[1]?.text, original.text);
+    assert.match(JSON.stringify(fixed.requests[1]!.messages), /stray formatting/u);
+    draft.happened[1]!.text = sentence + " " + sentence.toUpperCase();
+    assert.throws(() => parse(draft));
+    assert.throws(() => parse({ ...submission(), summary: { text: sentence + " [source here]", sources: [1] } }));
+    assert.throws(() => parse({ ...submission(), headline: "Council confirms [updated] return to harbour" }));
+  });
+
   it("requires the review to fix boilerplate and may cut an optional wholly redundant paragraph", async () => {
     const draft = { ...submission(), background: [{ text: "Passengers returned to the town harbour on Monday after crews completed work on the bridge.", sources: [1, 2] }] };
     const { write, requests } = sequence(draft, { ...approval, fixes: [{ paragraph: 3, text: "", sources: [1] }] });

@@ -205,7 +205,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       return news(req, res, url.searchParams);
     case "/api/top": {
       const data = await topNews(req, url.searchParams);
-      if (service) data.previews = service.editor.previews(data.stories);
+      if (service) {
+        data.previews = service.editor.previews(data.stories);
+        data.storyIds = service.editor.storyIds(data.stories);
+      }
       if (top && !url.searchParams.has("section")) {
         data.highlights = top.highlights(data.fetchedAt, (group) => shown(group, site, removals));
         if (service) for (const pick of data.highlights) pick.preview = service.editor.preview(pick.story);

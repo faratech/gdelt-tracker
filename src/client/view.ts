@@ -15,7 +15,7 @@ import { hasForeign } from "./loader.ts";
 import { age, siteName } from "./parts.ts";
 import { toPlaces } from "../shared/places.ts";
 import type { Saved, SavedSearches } from "./saved.ts";
-import { asked, candidates, countBy, everywhere, extent, headline, isSaved, look, passes, visibleStory, type Moment, type Rank, type Standing, type State, type Tab } from "./state.ts";
+import { coverageId, asked, candidates, countBy, everywhere, extent, headline, isSaved, look, passes, visibleStory, type Moment, type Rank, type Standing, type State, type Tab } from "./state.ts";
 import { StoryPage } from "./story.ts";
 
 export const el = {
@@ -263,7 +263,7 @@ export class PageView {
     if (el.readingList.dataset.for === signature) return;
     el.readingList.dataset.for = signature;
     const rows = shown.map((story) => {
-      const link = h("a", { dir: "auto", href: addressOf(state, { story: idOf(story.key), title: story.lead.title }) }, headline(state, story.lead).title);
+      const link = h("a", { dir: "auto", href: addressOf(state, { story: coverageId(state, story.key), title: story.lead.title }) }, headline(state, story.lead).title);
       link.dataset.go = link.dataset.replace = "";
       if (story.key === selected) link.setAttribute("aria-current", "true");
       return link;

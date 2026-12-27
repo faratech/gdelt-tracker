@@ -173,6 +173,16 @@ describe("OpenRouter news summaries", () => {
     assert.equal(two?.summary, "");
   });
 
+  it("applies figure, qualification and within-paragraph checks to short summaries too", () => {
+    const reports = [{ ...ferry, summary: "The accident killed at least three people and injured nine, port officials said." }];
+    const check = (text: string) => synthesis({ points: [{ text, sources: [first] }] }, reports);
+    assert.throws(() => check("Officials confirmed that three people died at the harbour."));
+    assert.throws(() => check("Nine people died after the accident at the harbour."));
+    assert.throws(() => check("Crossings stopped across the bay.],[Passengers waited onshore."));
+    assert.throws(() => check("All the passengers waited on the pier for news. All the passengers waited on the pier for news."));
+    assert.ok(check("At least 3 people died in the accident, according to the port."));
+  });
+
   it("checks written quantities and suppresses conflicting totals from separate points", () => {
     const reports = [
       { ...ferry, summary: "Rescuers found at least one person dead and 14 injured." },

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Archive } from "../src/server/archive.ts";
-import { assess, lineup, significance } from "../src/server/ranking.ts";
+import { assess, lineup, sameDevelopment, significance } from "../src/server/ranking.ts";
 import { QUARTER, Store } from "../src/server/store.ts";
 import { addSupportingReports } from "../src/server/supporting.ts";
 import { allStories, inTurns, topStories, TopStories } from "../src/server/top.ts";
@@ -63,6 +63,27 @@ describe("choosing the current edition", () => {
     assert.deepEqual(lineup([press], null, 1), []);
     assert.deepEqual(lineup([press], "technology", 1), []);
     assert.equal(assess([wire[0]!, ...group.slice(1)], now).release, false);
+  });
+
+  it("connects complementary accounts of the same event while keeping reactions and unrelated incidents distinct", async () => {
+    const group = (subject: string, offset: string) => reports(subject).map((a, i) => ({
+      ...a, title: subject + (i % 2 ? " on Monday" : ""),
+      domain: offset + a.domain, url: "https://" + offset + a.domain + "/story",
+      summary: `A dockworkers strike disrupted grain shipments from the harbour in the northern city of Trujillo. Bulletin ${offset}${i}.`,
+    }));
+    const walkout = group("Dockworkers strike halts freight deliveries", "a");
+    const shutdown = group("Dockworkers begin strike over union wages", "b");
+    const response = group("Dockworkers protest minister’s proposal for talks", "c");
+    assert.ok(sameDevelopment(assess(walkout, now), assess(shutdown, now)));
+    assert.ok(!sameDevelopment(assess(walkout, now), assess(response, now)));
+    const repeat = shutdown.map((a) => ({ ...a, summary: shutdown[0]!.summary }));
+    assert.ok(!sameDevelopment(assess(walkout, now), assess(repeat, now)));
+    const earlier = shutdown.map((a) => ({ ...a, seenAt: now - 6 * HOUR }));
+    assert.ok(!sameDevelopment(assess(walkout, now), assess(earlier, now)));
+    const fire = (country: string) => assess(group("Dockworkers strike after ship fire in " + country, "x"), now);
+    assert.ok(!sameDevelopment(fire("Chile"), fire("Peru")));
+    const result = await topStories([...walkout, ...shutdown, ...response], { outlets: 3, countries: 2 }, now);
+    assert.deepEqual(result.top.map((g) => g.length).sort((a, b) => b - a), [12, 6]);
   });
 
   it("spaces closely related coverage without pooling different reports", () => {

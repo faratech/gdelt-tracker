@@ -13,7 +13,7 @@ import { illustrationFor, subjectOf, type Illustration } from "./editorial.ts";
 import { icon } from "./icons.ts";
 import { h, plural } from "./dom.ts";
 import { age, marked, namesOf, Pages, picture, siteName, starButton } from "./parts.ts";
-import { headline, isForeign, isSaved, sameStory, showPreviews, summaryOf, visibleStory, type Moment, type Standing, type State } from "./state.ts";
+import { coverageId, headline, isForeign, isSaved, sameStory, showPreviews, summaryOf, visibleStory, type Moment, type Standing, type State } from "./state.ts";
 
 // Older cached editions lack the count. Keep the source index reachable.
 const sourceLabel = (preview: ReportPreview) => preview.sourceCount ? plural(preview.sourceCount, "source") : "Sources";
@@ -113,7 +113,7 @@ export class StoryList {
       const section = state.view === "home" && isSection(state.tab) ? SECTIONS[state.tab] : subject.label;
       const illustration = illustrationFor(subject, recent, i);
       const preview = previews && !this.events.prefers(standing.story.lead) ? previews[idOf(key)] : undefined;
-      const signature = this.signature(state, standing, moment.now, large, words, breaking) + section + illustration + JSON.stringify(preview);
+      const signature = this.signature(state, standing, moment.now, large, words, breaking) + section + illustration + coverageId(state, key) + JSON.stringify(preview);
       const known = this.rows.get(key);
       if (known?.source === standing.story && known.signature === signature) rows.set(key, known);
       else {
@@ -185,7 +185,7 @@ export class StoryList {
     const story = visibleStory(standing);
     const { prefers } = this.events;
     const { title, translated } = headline(state, story.lead);
-    const coverage = addressOf(state, { story: idOf(story.key), title: story.lead.title });
+    const coverage = addressOf(state, { story: coverageId(state, standing.story.key), title: story.lead.title });
     const displayTitle = preview?.headline ?? title;
     const link = h("a", { className: "story-link", href: preview ? reportPath(preview) : coverage, dir: "auto" }, ...marked(displayTitle, words));
     if (preview) {

@@ -1,3 +1,4 @@
+import { idOf } from "../shared/links.ts";
 import { bounds } from "../shared/search.ts";
 import { findCountry } from "../shared/countries.ts";
 import type { SearchQuery } from "../shared/query.ts";
@@ -78,6 +79,8 @@ export interface State {
   aiRouter: boolean;
   aiLocal: boolean;
   newsDesk: boolean;
+  storyIds?: TopResponse["storyIds"];
+  pageId?: string | null;
   /** Public article leads, kept separate from saved stories and publisher text. */
   previews?: TopResponse["previews"];
   highlights?: TopResponse["highlights"];
@@ -172,6 +175,15 @@ export function sameStory(stories: Story[], story: Story): Story | undefined {
 }
 
 export const isSaved = (state: State): boolean => state.view === "home" && state.tab === "saved";
+
+/** The changing list key identifies a set of reports. Its permanent
+ * address is stable across splits, additions and expired sources. */
+export function coverageId(state: State, key: string): string {
+  const name = idOf(key);
+  if (state.view !== "home" || isSaved(state)) return name;
+  if (state.page?.key === key && state.pageId) return state.pageId;
+  return state.storyIds?.[name] ?? state.previews?.[name]?.id ?? name;
+}
 
 export const showPreviews = (state: State): boolean => state.newsDesk && state.view === "home" &&
   !isSaved(state) && !state.country && !state.language && !state.window && state.at === null;

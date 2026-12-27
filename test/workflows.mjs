@@ -456,6 +456,7 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       assert.equal(await page.locator(".story .summarize").count(), 0);
       await page.locator(".story .star").click();
       assert.doesNotMatch(await page.evaluate(() => localStorage.getItem("stories")), /above the quay/);
+      assert.match(await page.locator(".story .compare-link").getAttribute("href"), /^\/story\/river12\//);
       await page.locator(".story .compare-link").click();
       await page.locator(".accounts .site").waitFor();
       assert.equal(await page.locator(".desk-return").getAttribute("href"), "/reports/river12/original-link");
@@ -519,17 +520,17 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       report.version = 2;
       report.updates = [{ at: report.updatedAt, text: "A new departure was announced.", sources: [report.sources[0]] }];
       report.happened[0].text += " <img src=x onerror=alert(1)>";
-      const group = report.sources.map((a, i) => article(i, a));
+      const group = report.sources.map((a, i) => article(i, a)).sort((a, b) => b.seenAt - a.seenAt);
       const calls = [];
       await page.route("**/api/status", (route) => route.fulfill({ json: { summaries: true, openRouterSummaries: true, newsDesk: true, mode: "sample" } }));
-      await page.route("**/api/top", (route) => route.fulfill({ json: { stories: [group], hours: 12, sample: true, fetchedAt: Date.now() } }));
+      await page.route("**/api/top", (route) => route.fulfill({ json: { stories: [group], storyIds: { [idOf(group.at(-1).url)]: report.id }, hours: 12, sample: true, fetchedAt: Date.now() } }));
       await page.route("**/api/report?*", (route) => {
         const request = route.request();
         const url = new URL(request.url());
         calls.push(request.method());
+        assert.equal(url.searchParams.get("story"), report.id);
         assert.equal(request.headers().authorization, undefined);
         if (request.method() === "GET") {
-          assert.equal(url.searchParams.get("story"), report.id);
           assert.equal(url.searchParams.get("since"), String(report.updatedAt));
           return route.fulfill({ json: { report: { ...report, updatedAt: report.updatedAt + 1, version: 3 } } });
         }
@@ -549,7 +550,7 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       assert.equal(await dialog.locator(".story-section img, .report-deck img").count(), 0);
       assert.match(await dialog.locator(".report-deck").textContent(), /<img src=x/);
       assert.doesNotMatch(await dialog.locator(".story-section").first().textContent(), /<img src=x/);
-      assert.equal(await dialog.locator(".inline-refs a").first().getAttribute("href"), group[0].url);
+      assert.equal(await dialog.locator(".inline-refs a").first().getAttribute("href"), report.sources[0].url);
       assert.match(await dialog.locator(".open-report").getAttribute("href"), /^\/reports\/river12\//);
       assert.equal(await dialog.locator(".bibliography li").count(), 2);
       assert.equal(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
@@ -559,7 +560,7 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       await jump.click();
       assert.equal(page.url(), address);
       assert.equal(await page.evaluate(() => document.activeElement.id), "updates");
-      assert.equal(await dialog.locator("#updates .citations a").getAttribute("href"), group[0].url);
+      assert.equal(await dialog.locator("#updates .citations a").getAttribute("href"), report.sources[0].url);
       await dialog.evaluate((el) => { el.scrollTop = 310; document.dispatchEvent(new Event("visibilitychange")); });
       await dialog.getByText("Read the new edition", { exact: false }).waitFor();
       assert.ok(await dialog.evaluate((el) => el.scrollTop > 250));

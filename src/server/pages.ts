@@ -40,6 +40,8 @@ const TABLES = `
 `;
 
 export class Pages {
+  /** When comparable groups recombine, preserve a published article link. */
+  published?: (id: string) => boolean;
   private readonly db: DatabaseSync;
   private readonly statements = new Map<string, StatementSync>();
 
@@ -60,28 +62,61 @@ export class Pages {
    * ones that are no longer in the story were grouped wrongly, so they go.
    */
   *save(stories: Article[][], since: number, now = Date.now()): Generator<void, void> {
-    const taken = new Set<string>();
+    // Measure all overlaps before changing any name assignments. Otherwise
+    // a small, high-ranking offshoot can take the address from the larger
+    // continuing story simply because it arrived first in the lineup.
+    const groups = [];
+    const links: { group: number; id: string; count: number; original: boolean }[] = [];
     for (const articles of stories) {
       yield;
+      if (!articles.length) continue;
       const names = articles.map((a) => idOf(a.url));
-      const known = this.mostNamed(names, taken);
-      const first = articles.at(-1);
-      if (!first) continue;
-      // The first report's name may lead to a story it has since left.
-      const id = known ?? names.toReversed().find((name) => !taken.has(name) && !this.has(name));
+      const counts = new Map<string, number>();
+      for (const name of names) {
+        const id = this.currentId(name);
+        if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+      const group = groups.push({ articles, names }) - 1;
+      for (const [id, count] of counts) links.push({ group, id, count, original: names.includes(id) });
+    }
+    // First let each previous story follow its strongest continuation.
+    // If several stories recombine, prefer an existing published article
+    // with substantial overlap. A single related report is insufficient
+    // to displace a much stronger match.
+    const owners = new Map<string, typeof links[number]>();
+    for (const link of links) {
+      const old = owners.get(link.id);
+      if (!old || link.count > old.count || (link.count === old.count && link.original && !old.original)) owners.set(link.id, link);
+    }
+    const matches = Map.groupBy(owners.values(), (link) => link.group);
+    const taken = new Set<string>();
+    const hasArticle = this.published;
+    for (const [group, { articles, names }] of groups.entries()) {
+      yield;
+      const options = (matches.get(group) ?? []).sort((a, b) => b.count - a.count || Number(b.original) - Number(a.original));
+      const best = options[0];
+      const published = best && options.length > 1 && hasArticle
+        ? options.find((link) => link.count >= Math.max(2, best.count / 2) && hasArticle(link.id)) : undefined;
+      const known = published ?? best;
+      const id = known?.id ?? names.toReversed().find((name) => !taken.has(name) && !this.has(name));
       if (!id) continue;
       taken.add(id);
       const print = `${articles.length} ${names[0]} ${names.at(-1)} ${idOf(names.join())}`;
-      if (known && this.sql("SELECT print FROM stories WHERE id = ?").get(id)?.print === print) continue;
+      if (known?.count === names.length && this.sql("SELECT print FROM stories WHERE id = ?").get(id)?.print === print) continue;
       this.write(id, articles, names, print, since, now);
     }
   }
 
-  /** The story that a report belongs to, by the report's name or the story's own. */
-  idFor(name: string): string | null {
-    if (this.has(name)) return name;
+  /** A URL can be the permanent address of an older article and also
+   * belong to a new grouping. Only the live lineup uses this association. */
+  currentId(name: string): string | null {
     const id = this.sql("SELECT story FROM reports WHERE name = ?").get(name)?.story;
     return typeof id === "string" ? id : null;
+  }
+
+  /** The story that a report belongs to, by the report's name or the story's own. */
+  idFor(name: string): string | null {
+    return this.has(name) ? name : this.currentId(name);
   }
 
   find(name: string): Page | null {
@@ -137,18 +172,6 @@ export class Pages {
 
   private has(id: string): boolean {
     return this.sql("SELECT 1 FROM stories WHERE id = ?").get(id) !== undefined;
-  }
-
-  /** The story most of these reports are in. One that another group has taken is not given twice. */
-  private mostNamed(names: string[], taken: Set<string>): string | null {
-    const counts = new Map<string, number>();
-    for (const name of names) {
-      const story = this.sql("SELECT story FROM reports WHERE name = ?").get(name)?.story;
-      if (typeof story === "string" && !taken.has(story)) counts.set(story, (counts.get(story) ?? 0) + 1);
-    }
-    let best: string | null = null;
-    for (const [story, count] of counts) if (best === null || count > (counts.get(best) ?? 0)) best = story;
-    return best;
   }
 
   private write(id: string, articles: Article[], names: string[], print: string, since: number, now: number): void {

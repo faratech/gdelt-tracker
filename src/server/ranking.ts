@@ -2,7 +2,7 @@ import { getDomain } from "tldts";
 import { classify, type Assignment, type Section } from "../shared/sections.ts";
 import { idOf } from "../shared/links.ts";
 import type { Signals } from "./ngramTerms.ts";
-import { headlineWords } from "../shared/stories.ts";
+import { headlineWords, incidentCountry } from "../shared/stories.ts";
 import { HOUR } from "../shared/time.ts";
 import type { Article } from "../shared/types.ts";
 
@@ -125,6 +125,31 @@ export function assess(articles: Article[], now: number, topics?: ReadonlyMap<st
     impact: impact.size >= 2 ? 1 + 0.12 * impact.size / headlines.size : 1,
     distinct: headlines.size, release, last, age, breadth: breadth * diversity, momentum: momentum * diversity, terms: new Set(salient),
   };
+}
+
+/** A death, protest or response can have the same actors as a strike.
+ * Before sharing one assignment, require the same action in the leading
+ * headline terms plus substantial agreement across distinct introductions.
+ * Context words already require corroboration from separate publishers. */
+export function sameDevelopment(a: Candidate, b: Candidate): boolean {
+  if (a.release || b.release || Math.min(a.sites, b.sites) < 3 ||
+      Math.min(a.context.size, b.context.size) < 7 || Math.abs(a.last - b.last) > 4 * HOUR) return false;
+  let subjects = 0, action = false;
+  for (const word of a.terms) {
+    if (!b.terms.has(word)) continue;
+    if (CONSEQUENCE.test(word)) action = true;
+    else if (word.length >= 4 && /\p{L}/u.test(word)) subjects++;
+  }
+  if (!subjects || !action) return false;
+  let shared = 0;
+  for (const word of a.context) if (b.context.has(word)) shared++;
+  if (shared < Math.max(7, Math.max(a.context.size, b.context.size) / 2)) return false;
+  const places = new Set<string>();
+  for (const article of [...a.articles, ...b.articles]) {
+    const place = incidentCountry(article.title);
+    if (place) places.add(place);
+  }
+  return places.size <= 1;
 }
 
 export function significance(story: Candidate, section: Section | null, fit = 1): number {
