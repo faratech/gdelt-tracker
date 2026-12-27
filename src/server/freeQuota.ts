@@ -110,7 +110,9 @@ export class FreeQuota {
     };
     const left = this.date + DAY - now;
     if (remaining < 2 + running * 3) return this.counter ? left : Math.min(left, MINUTE);
-    const burst = priority === "front" ? 3 * front : priority === "update" ? 3 * front - missing : 0;
+    // A full first pass may take three calls. Allow a second draft and
+    // review for each missing story before slowing to the daily pace.
+    const burst = priority === "front" ? 5 * front : priority === "update" ? 5 * front - 2 * missing : 0;
     const paced = limit - Math.min(burst, Math.floor(limit / 2));
     const available = remaining - running * 3 - 2;
     if (paced <= 0 || available >= Math.floor(paced * left / DAY)) return 0;

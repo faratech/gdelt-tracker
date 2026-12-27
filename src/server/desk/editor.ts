@@ -4,6 +4,7 @@ import { DAY, HOUR, MINUTE } from "../../shared/time.ts";
 import type { Article, DeskCoverage } from "../../shared/types.ts";
 import type { FreeQuota, Priority } from "../freeQuota.ts";
 import { NewsError } from "../gdelt.ts";
+import { inTurns } from "../top.ts";
 import { Unpublished } from "./writer.ts";
 import type { DelayReason, Editions } from "./editions.ts";
 import { editionKey } from "./evidence.ts";
@@ -51,6 +52,7 @@ export class Editor {
   private readonly running = new Set<string>();
   private wakeAt = Infinity;
   private front = 0;
+  private indexed?: Promise<void>;
   private closed = false;
 
   constructor(options: Options) {
@@ -59,6 +61,7 @@ export class Editor {
   }
 
   accept(stories: Article[][], topCount = stories.length): void {
+    this.indexed = undefined;
     this.active.clear();
     this.ids.clear();
     this.front = 0;
@@ -145,21 +148,27 @@ export class Editor {
     }, delay).unref();
   }
 
+  /** Ranking can supply thousands of records per edition. Yield to incoming
+   * traffic while indexing the groups and share the work between workers. */
+  private *index(): Generator<void> {
+    for (const story of this.active.values()) {
+      if (this.closed) return;
+      const selected = this.options.desk.sources(story.articles);
+      story.key = selected.length ? editionKey(selected) : "";
+      yield;
+    }
+  }
+
   /** Every top story gets a first pass before repeats or section-only work.
    * A changed selection bypasses an old failure's cooldown immediately. */
   private jobs(now: number): Job[] {
-    const { editions, desk } = this.options;
+    const { editions } = this.options;
     const current = editions.recent(now - 7 * DAY);
     const attempts = editions.attempted(now);
     const jobs: Job[] = [];
     for (const story of this.active.values()) {
-      const { id, articles, top } = story;
+      const { id, top, key } = story;
       if (this.running.has(id)) continue;
-      if (story.key === undefined) {
-        const selected = desk.sources(articles);
-        story.key = selected.length ? editionKey(selected) : "";
-      }
-      const key = story.key;
       if (!key) continue;
       const previous = current.get(id);
       const reread = previous?.key === key;
@@ -178,7 +187,9 @@ export class Editor {
   async work(): Promise<void> {
     const { editions, desk, perHour, quota } = this.options;
     if (this.closed || this.running.size >= SLOTS || perHour === 0 || !this.active.size) return;
-    await quota?.refresh();
+    const index = this.indexed ??= inTurns(this.index());
+    await Promise.all([quota?.refresh(), index]);
+    if (index !== this.indexed) return;
     // An edition, another worker, or shutdown may have arrived during I/O.
     if (this.closed || this.running.size >= SLOTS) return;
     const now = this.now();

@@ -314,6 +314,44 @@ describe("automatic Top stories coverage", () => {
     assert.equal(editions.callsSince(at).length, 64);
   });
 
+  it("reads a newly arriving publisher outside the first 24 and skips a syndicated repeat", async (t) => {
+    const editions = new Editions(":memory:");
+    t.after(() => editions.close());
+    const group = Array.from({ length: 40 }, (_, i) => article(100 + i));
+    const late = article(7);
+    const wire = article(8);
+    const seen: string[] = [];
+    let calls = 0, anchor: Article | undefined;
+    const desk = new NewsDesk({
+      editions, allowed,
+      read: async (a) => {
+        seen.push(a.url);
+        return read(a === wire ? anchor! : a);
+      },
+      write: async (material, previous, fresh) => {
+        calls++;
+        if (previous) assert.ok(fresh.has(idOf(late.url)));
+        else {
+          const full = material.map((m) => m.source);
+          anchor = group.find((a) => a.url === full[0]!.url);
+          return { body: bodyFor(full) };
+        }
+        return null;
+      },
+    });
+    assert.ok(await desk.request("coverage", group));
+    assert.equal(calls, 1);
+    assert.ok(anchor);
+    seen.length = 0;
+    await desk.request("coverage", [...group, late]);
+    assert.ok(seen.slice(0, 6).includes(late.url));
+    assert.equal(calls, 2);
+    seen.length = 0;
+    await desk.request("coverage", [...group, late, wire]);
+    assert.ok(seen.slice(0, 6).includes(wire.url));
+    assert.equal(calls, 2);
+  });
+
   it("keeps two background slots, avoids duplicate work, and discards stale queued stories", async (t) => {
     const editions = new Editions(":memory:");
     const started = Promise.withResolvers<void>();

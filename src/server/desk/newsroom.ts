@@ -1,4 +1,4 @@
-import { slugOf } from "../../shared/links.ts";
+import { idOf, slugOf } from "../../shared/links.ts";
 import { fullCount, sections, type NewsReport, type ReportSource } from "../../shared/reports.ts";
 import { HOUR, MINUTE } from "../../shared/time.ts";
 import type { Article } from "../../shared/types.ts";
@@ -27,6 +27,7 @@ export class NewsDesk {
   private readonly options: DeskOptions;
   private readonly pending = new Map<string, Promise<NewsReport | null>>();
   private readonly privateReports: Cache<NewsReport>;
+  private readonly observed: Cache<{ key: string; ids: Set<string> }>;
   private readonly unavailable: Cache<"empty" | "failed" | "busy" | "interrupted">;
   private readonly now: () => number;
   private active = 0;
@@ -36,6 +37,7 @@ export class NewsDesk {
     this.options = options;
     this.now = options.now ?? Date.now;
     this.privateReports = new Cache(96, this.now);
+    this.observed = new Cache(256, this.now);
     this.unavailable = new Cache(512, this.now);
   }
 
@@ -54,7 +56,30 @@ export class NewsDesk {
 
   /** Background scheduling and article requests must compare the same set. */
   sources(articles: Article[]): Article[] {
-    return candidates(articles.filter((a) => this.options.allowed(a) && publication(a.url)), 24);
+    // Fingerprint the whole eligible group. Limit network reads separately
+    // so a new outlet beyond the first 24 can trigger an update as well.
+    return candidates(articles.filter((a) => this.options.allowed(a) && publication(a.url)), articles.length);
+  }
+
+  private readingOrder(id: string | null, selected: Article[], last: Edition | null, round: number): Article[] {
+    let pool = selected;
+    if (id && last) {
+      const seen = this.observed.get(id, 24 * HOUR);
+      // After a restart fall back to the durable digests of articles read.
+      const known = seen?.key === last.key ? seen.ids : new Set(Object.keys(last.fingerprints));
+      const cited = new Set(last.report.sources.filter(isBody).map((s) => s.id));
+      const anchors = selected.filter((a) => cited.has(idOf(a.url)));
+      const arrivals = selected.filter((a) => !known.has(idOf(a.url)))
+        .sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0));
+      // Compare new coverage with a previously cited article first. A wire
+      // copy then collapses into evidence already checked, at no model cost.
+      pool = [...new Set([...anchors.slice(0, 1), ...arrivals.slice(0, 4), ...anchors.slice(1, 2), ...arrivals, ...selected])];
+    }
+    if (round && pool.length > 6) {
+      const shift = (round * 4) % (pool.length - 2);
+      pool = [...pool.slice(0, 2), ...pool.slice(2 + shift), ...pool.slice(2, 2 + shift)];
+    }
+    return pool.slice(0, 24);
   }
 
   /** A failed refresh gives the reader the last good story. The editor
@@ -105,13 +130,7 @@ export class NewsDesk {
       throw busy();
     }
     before?.();
-    // On a retry, keep the lead and newest report but sample other outlets
-    // before repeating the same failed mix. The selection key stays stable.
-    if (round && selected.length > 6) {
-      const shift = (round * 4) % (selected.length - 2);
-      selected.push(...selected.splice(2, shift));
-    }
-    const task = this.prepare(id, key, selected, last).catch((error: unknown) => {
+    const task = this.prepare(id, key, selected, last, round).catch((error: unknown) => {
       this.options.rejected?.(error instanceof Unpublished ? error.category : error instanceof NewsError ? error.code : "internal");
       this.unavailable.set(key, error instanceof Unpublished ? "failed" : error instanceof NewsError && error.code === "upstream_busy" ? "busy" : "interrupted");
       if (last && this.visible(last.report)) return last.report;
@@ -121,12 +140,13 @@ export class NewsDesk {
     return task;
   }
 
-  private async prepare(id: string | null, key: string, selected: Article[], last: Edition | null): Promise<NewsReport | null> {
+  private async prepare(id: string | null, key: string, selected: Article[], last: Edition | null, round: number): Promise<NewsReport | null> {
     if (this.active >= 3) await new Promise<void>((resolve) => this.waiting.push(resolve));
     else this.active++;
     try {
       const { read, write, allowed, editions } = this.options;
-      const material = await collectEvidence(selected, (a) => allowed(a) ? read(a) : Promise.resolve(null));
+      const pool = this.readingOrder(id, selected, last, round);
+      const material = await collectEvidence(pool, (a) => allowed(a) ? read(a) : Promise.resolve(null));
       const previous = last?.report ?? null;
       const bodies = material.filter((m) => isBody(m.source));
       if (bodies.length < (previous && fullCount(previous.sources) > 1 ? 2 : 1)) {
@@ -163,8 +183,10 @@ export class NewsDesk {
           publishedAt: previous?.publishedAt ?? now, updatedAt: now, checkedAt: now, version: (previous?.version ?? 0) + 1,
         };
       }
-      if (id) editions.save({ report, key, fingerprints });
-      else this.privateReports.set(key, report);
+      if (id) {
+        editions.save({ report, key, fingerprints });
+        this.observed.set(id, { key, ids: new Set(selected.map((a) => idOf(a.url))) });
+      } else this.privateReports.set(key, report);
       this.unavailable.delete(key);
       return report;
     } finally {

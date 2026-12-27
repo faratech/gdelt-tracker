@@ -83,7 +83,7 @@ describe("using the free router throughout the day", () => {
     assert.equal(quota.wait("update", 30, 0), 0);
     assert.equal(quota.wait("front", 30, 0), 0);
     time += MINUTE;
-    left = 465;
+    left = 435;
     await quota.refresh();
     assert.ok(quota.wait("update", 30, 0) > 0);
     assert.equal(quota.wait("front", 30, 0), 0);
