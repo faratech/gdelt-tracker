@@ -191,6 +191,14 @@ describe("OpenRouter news summaries", () => {
     assert.ok(run("Gale plans to travel to Halifax during the visit."));
   });
 
+  it("does not present third-party estimates as confirmed loss amounts in short briefs", () => {
+    const sources = [{ ...ferry, title: "Harbour company loses $4 million",
+      summary: "Accounting staff flagged about $4 million in suspicious transfers." }];
+    const run = (text: string) => synthesis({ points: [{ text, sources: [first] }] }, sources);
+    assert.throws(() => run("The port says thieves took $4 million from its accounts."));
+    assert.ok(run("Auditors questioned unusual withdrawals worth roughly $4 million from company accounts."));
+  });
+
   it("checks written quantities and suppresses conflicting totals from separate points", () => {
     const reports = [
       { ...ferry, summary: "Rescuers found at least one person dead and 14 injured." },

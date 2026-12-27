@@ -7,7 +7,7 @@ import { freeOptions } from "../openrouter.ts";
 import { overstatesPlan, unsupportedAttribution } from "./attribution.ts";
 import { brokenPassage, copyNotes } from "./copy.ts";
 import { reportedRegion, supportedLocation } from "./location.ts";
-import { figures, quantities } from "./quantities.ts";
+import { figures, moneyClaims, quantities, unsupportedMoney } from "./quantities.ts";
 import { disputedDays, disputedTiming } from "./timing.ts";
 import { review, ReviewError, type Repair } from "./review.ts";
 import type { Evidence } from "./evidence.ts";
@@ -39,6 +39,7 @@ const instructions = [
   "A paragraph is {\"text\":\"...\",\"sources\":[1,2]}. Cite one or two specific numbered reports supporting every claim. Never put citation numbers into prose. Use the same format for location and summary.",
   "location: Give the actual site or affected area, e.g. city, state or province, country, as named by your sources. Keep important qualifiers such as near, off or south of. For a national decision name the jurisdiction. For a multi-site event name the affected region or countries. Never substitute a publisher, team, company headquarters, dateline, airport of origin, actor or unrelated capital. If no place is established or relevant use {\"text\":\"\",\"sources\":[]}.",
   "summary: Write a standalone, cited news lead in 25–38 words. Start with who did what and the main consequence, WHERE (include country or region for international readers), and when if known. Add a concrete detail beyond the headline. Give the source of disputed information in the same sentence. Use only facts also in the article.",
+  "Keep the source, meaning and precision of every sum of money. A company can confirm an incident without confirming a loss. A specialist's estimate, a flagged transaction or an unverified post is not proof. Attribute it in the same sentence and omit uncertain figures from the headline.",
   "happened: 2–5 paragraphs. In the first sentence identify the event, place and supported time in fresh wording. Give the immediate result. Explain how the events unfolded and who confirmed what. Attribute casualty counts and accusations. Trace conflicting figures to their sources and time frames or omit the disputed number. Distinguish earlier accounts from the latest facts.",
   "background: 0–2 paragraphs on the most useful reported context, such as the earlier decision that led here, a prior comparison, the role of an unfamiliar organization, or what changed since the last event. Explain why it is relevant. Use an empty list if the sources lack context.",
   "matters: 1–3 paragraphs. Show exactly who is affected and how. Explain mechanisms, scale, meaningful comparisons or the practical implications of the decision using specific reported evidence. Never extrapolate a local impact, infer causation or use background figures as impact estimates.",
@@ -178,6 +179,9 @@ export function parseDraft(raw: string, evidence: Evidence[], previous: NewsRepo
   // A publishing timestamp may help put reports in order. Its month,
   // day and year cannot substantiate a number in the story.
   const numbers = originals.map((text) => new Set(quantities(text)));
+  // Headlines can be less precise than the reporting. Use the article
+  // text itself for financial claims, including in the display copy.
+  const money = evidence.map((e) => moneyClaims(e.text));
   const used = new Set<string>();
   const written = new Set<string>();
   const read = (value: unknown, change = false): ReportParagraph => {
@@ -189,6 +193,7 @@ export function parseDraft(raw: string, evidence: Evidence[], previous: NewsRepo
     const indices = citations(p.sources, evidence.length);
     // A number mentioned only in another outlet cannot support this paragraph.
     const unsupported = quantities(text).filter((num) => !indices.some((index) => numbers[index]!.has(num)));
+    unsupported.push(...unsupportedMoney(text, indices.flatMap((i) => money[i]!)));
     unsupported.push(...disputedDays(text, disputes, change ? [] : indices.map((index) => index + 1)));
     const attribution = unsupportedAttribution(text, indices.map((i) => originals[i]!));
     if (avoidPhrase || unsupported.length || attribution.length) {
@@ -228,6 +233,7 @@ export function parseDraft(raw: string, evidence: Evidence[], previous: NewsRepo
   const headline = [parsed.headline, parsed.alternative].find((t): t is string =>
     typeof t === "string" && t.length <= 118 && t.trim().length >= 12 && !unsafe(t) &&
     !written.has(plain(t)) && distinctive(t, titles) && !overstatesPlan(t, [...written]) && !disputedDays(t, disputes).length &&
+    !unsupportedMoney(t, money.flatMap((m, i) => used.has(sources[i]!.id) ? m : [])).length &&
     !unsupportedAttribution(t, originals.filter((_, i) => used.has(sources[i]!.id))).length &&
     quantities(t).every((value) => numbers.some((n, i) => used.has(sources[i]!.id) && n.has(value))));
   if (!headline) throw new EditorialError("Recast the headline in original language. Identify a plan or proposal as such. Remove unsupported numbers, dates and times.", repairs);
@@ -240,7 +246,7 @@ export function parseDraft(raw: string, evidence: Evidence[], previous: NewsRepo
     throw new EditorialError("Use 2 or more paragraphs in happened. Include enough concrete, supported details for 160–300 words overall.", repairs, "length");
   }
   const change = previous ? read(parsed.change, true) : null;
-  if ([...repairs.values()].some((r) => r.unsupported)) throw new EditorialError("Check each quantity, date, age and time in this paragraph’s citations. Preserve whether a toll is deaths or injuries and whether the count is approximate or a lower or upper bound.", repairs, "figures");
+  if ([...repairs.values()].some((r) => r.unsupported)) throw new EditorialError("Check each quantity, date, age and time in this paragraph’s citations. Keep estimates and unverified amounts attributed and separate from confirmed losses. Preserve whether a toll is deaths or injuries and whether the count is approximate or a lower or upper bound.", repairs, "figures");
   if ([...repairs.values()].some((r) => r.attribution)) throw new EditorialError("Check which action each historical date describes. Remove unsupported comparisons. Keep titles with the correct person and use attributed indirect speech.", repairs, "attribution");
   if (repairs.size) throw new EditorialError("Rewrite paragraphs with overlapping language.", repairs, "overlap");
   const repeated = [...copyNotes(paragraphsOf(body).map((p) => p.text)).values()].find((n) => n.required);
@@ -258,6 +264,7 @@ export function parseDraft(raw: string, evidence: Evidence[], previous: NewsRepo
     if (!disputedDays(text, disputes).length && words.length >= 12 && words.length <= 48 && text.length <= 310 &&
       words.filter((word) => !beyond.has(word)).length >= 5 &&
       indices.every((i) => used.has(sources[i]!.id)) &&
+      !unsupportedMoney(text, indices.flatMap((i) => money[i]!)).length &&
       !unsupportedAttribution(text, indices.map((i) => originals[i]!)).length &&
       quantities(text).every((n) => inBody.has(n) && indices.some((i) => numbers[i]!.has(n)))) {
       const copies = new Set([...originals, ...written, headline].flatMap((s) => phrases(s, 8)));

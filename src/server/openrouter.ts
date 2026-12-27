@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { disputedDays, disputedTiming } from "./desk/timing.ts";
-import { figures, quantities } from "./desk/quantities.ts";
+import { figures, moneyClaims, quantities, unsupportedMoney } from "./desk/quantities.ts";
 import { brokenPassage } from "./desk/copy.ts";
 import { unsupportedAttribution } from "./desk/attribution.ts";
 import { publisherFiller } from "../shared/briefing.ts";
@@ -29,7 +29,7 @@ const directions = [
   "If sources give conflicting days for the same event, give the shared fact without that day. Treat a departure, an arrival and the next stop separately.",
   "Use neutral language. Do not repeat sentences or include brackets or list syntax. Leave out personal details about children and relatives unless central to the news. Preserve the source and degree of certainty of each estimate.",
   "Use an inverted-pyramid lead. In the first sentence name who did what, the actual event location (city and country or affected region) and time when the sources establish them. For policies identify the jurisdiction. Preserve near, off and directional qualifiers. Never infer the event site from a publisher, dateline, team or headquarters. Do not force a location for a nonlocal story. Then give the most useful additional fact from the excerpts, such as a consequence, deadline, cost or next step. A single sentence is fine for sparse reports.",
-  "Use only explicit facts. Never finish clipped sentences, infer causes, or quantify vague words like some. Attribute claims. If figures conflict, describe the uncertainty with sources or omit the disputed figure.",
+  "Use only explicit facts. Never finish clipped sentences, infer causes, or quantify vague words like some. Attribute claims. Keep estimates separate from confirmed amounts and attribute them to their source. If figures conflict, describe the uncertainty with sources or omit the disputed figure.",
   "Do not repeat a fact across sentences. Reorganize the information in fresh wording. No copied passages, quotes, labels, links or markup.",
   'Return only JSON {"points":[{"text":"Sentence.","sources":[1,2]}]}. Use a separate point per sentence. Cite one to three report numbers covering every fact in that sentence.',
 ].join(" ");
@@ -158,10 +158,12 @@ export function synthesis(brief: Briefing, reports: Article[]): Briefing {
   const points: Briefing["points"] = [];
   for (const point of brief.points) {
     const { text, sources } = point;
-    const cited = reports.filter((a) => sources.includes(idOf(a.url))).map((a) => `${a.title} ${a.summary}`);
+    const selected = reports.filter((a) => sources.includes(idOf(a.url)));
+    const cited = selected.map((a) => `${a.title} ${a.summary}`);
     const evidence = cited.join(" ");
     const numbers = new Set(cited.flatMap(quantities));
-    const unsupported = quantities(text).some((value) => !numbers.has(value));
+    const unsupported = quantities(text).some((value) => !numbers.has(value)) ||
+      unsupportedMoney(text, selected.flatMap((a) => moneyClaims(a.summary))).length > 0;
     if (unsupported || brokenPassage(text) || disputedDays(text, disputes).length || unsupportedAttribution(text, cited).length || text.length < 20 || text.length > 320 || text.split(/\s+/u).length > 45 ||
         /https?:\/\/|[<>{}]|(?:…|\.{3})$|sk-or-/iu.test(text) ||
         originals.some((s) => repeats(text, s)) || points.some((p) => repeats(text, p.text) || competingTotals(text, p.text))) {

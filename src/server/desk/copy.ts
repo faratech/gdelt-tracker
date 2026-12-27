@@ -33,6 +33,8 @@ export function copyNotes(body: string[]): Map<string, CopyNote> {
   const notes = new Map<string, CopyNote>();
   const claims = new Map<string, number>();
   const prior: Set<string>[] = [];
+  const vocabulary = new Set<string>();
+  const pairs = new Set<string>();
   const phrasesUsed = new Map<string, number>();
   for (const [i, text] of body.entries()) {
     const tokens = terms(text);
@@ -59,6 +61,15 @@ export function copyNotes(body: string[]): Map<string, CopyNote> {
     }
     const near = words.size < 8 ? -1 : prior.findIndex((other) =>
       [...words].filter((w) => other.has(w)).length >= words.size * 0.8);
+    // A paragraph can reassemble two earlier ones without being a
+    // near copy of either. Preserve individual new facts when editing.
+    const newWords = [...words].filter((word) => !vocabulary.has(word));
+    const adjacent = new Set(tokens.slice(1).map((term, j) => tokens[j] + " " + term));
+    const reused = [...adjacent].filter((phrase) => pairs.has(phrase)).length;
+    const recycled = prior.length >= 2 && words.size >= 12 &&
+      (newWords.length <= words.size * 0.2 || (newWords.length <= words.size * 0.4 && reused >= adjacent.size * 0.4));
+    for (const pair of adjacent) pairs.add(pair);
+    for (const word of words) vocabulary.add(word);
     prior.push(words);
     const distinct = near >= 0 ? [...words].filter((word) => !prior[near]!.has(word)) : [];
     if (brokenPassage(text)) {
@@ -68,6 +79,12 @@ export function copyNotes(body: string[]): Map<string, CopyNote> {
       notes.set(text, {
         concern: `Repeats paragraph ${near + 1}. ${additions}`, required: true,
         mayDelete: !distinct.length && !/\b(?:no|not|but|denied|disputed|instead|however|although|yet|correction)\b/iu.test(text),
+      });
+    } else if (recycled) {
+      const extra = newWords.length ? " Keep only new details involving " + newWords.join(", ") + "." : "";
+      notes.set(text, {
+        concern: "This combines earlier paragraphs without advancing the story." + extra,
+        required: true,
       });
     } else if (repeated) {
       const [phrase, paragraph] = repeated;

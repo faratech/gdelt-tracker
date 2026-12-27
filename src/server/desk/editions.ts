@@ -68,7 +68,10 @@ export class Editions {
     const cached = this.cache.get(id, 60_000);
     if (cached !== undefined) return cached;
     const row = this.db.prepare("SELECT selection, fingerprints, report FROM editions WHERE id = ?").get(id);
-    const value = row ? { key: String(row.selection), fingerprints: JSON.parse(String(row.fingerprints)), report: JSON.parse(String(row.report)) } : null;
+    const value: Edition | null = row ? { key: String(row.selection), fingerprints: JSON.parse(String(row.fingerprints)), report: JSON.parse(String(row.report)) } : null;
+    // When the operator corrects the headline itself, stop advertising
+    // the original claim in new links. Existing links resolve by ID.
+    if (value?.report.updates.some((u) => u.correction && /\bheadline\b/iu.test(u.text))) value.report.slug = "";
     this.cache.set(id, value);
     return value;
   }

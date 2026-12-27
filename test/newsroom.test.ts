@@ -66,6 +66,17 @@ describe("developing reports", () => {
     await assert.rejects(correctEdition(first, submission(), read, at + 2));
   });
 
+  it("stops circulating an explicitly corrected headline in new links and keeps the original ID", (t) => {
+    const db = new Editions(":memory:");
+    t.after(() => db.close());
+    const report = sampleReport();
+    report.slug = "early-incorrect-headline";
+    report.updates = [{ at, correction: true, text: "Correction. An earlier headline gave the wrong figure.", sources: report.sources }];
+    db.save({ report, key: "corrected", fingerprints: {} });
+    assert.equal(reportPath(db.get(report.id!)!.report), "/reports/harbour");
+    assert.equal(reportPath(db.latest(20)[0]!), "/reports/harbour");
+  });
+
   it("shares work, keeps the permanent address and resumes after a restart without storing publisher prose", async (t) => {
     const folder = mkdtempSync(join(tmpdir(), "gdelt-desk-"));
     t.after(() => rmSync(folder, { recursive: true, force: true }));

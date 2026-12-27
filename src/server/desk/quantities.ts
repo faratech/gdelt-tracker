@@ -49,14 +49,16 @@ const count = String.raw`(?:(at least|no fewer than|more than|over|above|nearly|
 const harmFirst = new RegExp(String.raw`\b(kill(?:s|ed|ing)?|injur(?:e[sd]?|ing)|wound(?:s|ed|ing)?|death (?:toll|count)|injury toll|fatalities|deaths|injuries) (?:(?:rose to|of|stood at|reached|to|at(?! (?:least|most))) )?${count}`, "giu");
 const implicitToll = new RegExp(String.raw`\b(?<!injury )(?<!death )toll (?:at(?! (?:least|most))|of|rose to|reached) ${count}`, "giu");
 const countFirst = new RegExp(String.raw`\b${count} (?:more |other )?(?:(?:people|persons?|residents?|civilians?|children|men|women|passengers?|workers?|others) )?(?:(?:were|was|are|is|have been|has been|reported|confirmed|seriously|badly|critically) ){0,2}(dead|died|deaths?|fatalities|killed|wounded|injured|injuries)\b`, "giu");
-function toll(harm: string, estimate: string | undefined, amount: string): string {
-  const type = /injur|wound/iu.test(harm) ? "injured" : "dead";
-  const bound = !estimate ? "exact" : /^(?:at least|no fewer than)$/iu.test(estimate) ? "minimum"
+function bound(estimate: string | undefined): string {
+  return !estimate ? "exact" : /^(?:at least|no fewer than)$/iu.test(estimate) ? "minimum"
     : /^(?:over|above|more than)$/iu.test(estimate) ? "above"
     : /^(?:nearly|almost|just under)$/iu.test(estimate) ? "nearly"
-    : /^(?:up to|as many as|at most)$/iu.test(estimate) ? "maximum"
+    : /^(?:up to|as many as|at most|no more than|capped at|a maximum of|cap of)$/iu.test(estimate) ? "maximum"
     : /^(?:under|less than|fewer than)$/iu.test(estimate) ? "below" : "about";
-  return `${type}:${bound}:${figures(amount)[0]}`;
+}
+function toll(harm: string, estimate: string | undefined, amount: string): string {
+  const type = /injur|wound/iu.test(harm) ? "injured" : "dead";
+  return `${type}:${bound(estimate)}:${figures(amount)[0]}`;
 }
 
 function unit(phrase: string): string {
@@ -67,6 +69,50 @@ function unit(phrase: string): string {
   if (/percentage points?/iu.test(phrase)) return "points";
   if (/%|per\s*cent/iu.test(phrase)) return "percent";
   return "";
+}
+
+const normalizeMoney = (text: string) => text.toLowerCase().replace(/(\d),(?=\d{3}\b)/gu, "$1")
+  .replace(/([$€£₹]\s*\d+(?:\.\d+)?)\s*(k|m|bn?)\b/gu, (_, value: string, suffix: string) =>
+    value + " " + (suffix === "k" ? "thousand" : suffix === "m" ? "million" : "billion"));
+
+/** The amount in an unverified post or a flagged transaction is not a
+ * confirmed loss. Bind the qualification to the amount in the same clause.
+ * A subsequent, independently sourced amount can still support an update. */
+export function moneyClaims(text: string) {
+  const claims = [];
+  for (const clause of normalizeMoney(text).split(/[;\n]|[.!?]\s+|, (?:but|while|whereas|although)\s+/u)) {
+    if (!/[$€£₹]|\b(?:dollars?|euros?|rupees?|pounds?|usd|eur|gbp|inr)\b/u.test(clause)) continue;
+    for (const match of clause.matchAll(amount)) {
+      const currency = unit(match[0]);
+      if (!currency || currency === "points" || currency === "percent") continue;
+      const before = clause.slice(Math.max(0, match.index - 118), match.index);
+      const after = clause.slice(match.index + match[0].length, match.index + match[0].length + 65);
+      const nearby = before + " " + after;
+      const transaction = /\b(?:withdrawals?|outflows?|transfers?|transactions?|movements? of (?:funds|money))\b/u.test(nearby) &&
+        /\b(?:flagged|suspicious|unusual|questionable|potentially fraudulent|unexplained|under review)\b/u.test(nearby);
+      const unverified = /\b(?:unverified|unconfirmed|unsubstantiated|unproven|disputed|not verified|not confirmed)\b/u.test(nearby);
+      const loss = /\b(?:stolen|stole|theft|lost|loss(?:es)?|drained|took|looted)\b/u.test(nearby);
+      const limit = /\b(about|around|roughly|approximately|estimated(?: at)?|nearly|almost|up to|at least|more than|over|less than|at most|no more than|capped at|a maximum of|cap of) (?:a total of )?(?:us)?$/u.exec(before)?.[1];
+      const precision = bound(limit ?? nearby.match(/\b(?:estimate[sd]?|projected|projection)\b/u)?.[0]);
+      const confirmed = /\b(?:confirm(?:s|ed|ing)?|verif(?:y|ies|ied|ying)|admit(?:s|ted)?|official(?:ly)?|disclos(?:es?|ed))\b/u.test(nearby) && !unverified;
+      claims.push({ key: `${figures(match[1]!)[0]}:${match[2] ?? ""}:${currency}`, transaction, unverified, precision, confirmed, loss });
+    }
+  }
+  return claims;
+}
+
+export function unsupportedMoney(text: string, cited: ReturnType<typeof moneyClaims>): string[] {
+  const errors: string[] = [];
+  for (const claim of moneyClaims(text)) {
+    const supported = cited.some((from) => {
+      if (from.key !== claim.key) return false;
+      if (from.transaction && (!claim.transaction || claim.loss && !from.loss)) return false;
+      if (from.unverified && !claim.unverified || from.precision !== claim.precision) return false;
+      return !claim.confirmed || from.confirmed;
+    });
+    if (!supported) errors.push(claim.key + " (check the estimate, transaction and who confirmed it)");
+  }
+  return errors;
 }
 
 /** Extra keys for explicit amounts and rates. Never perform exchange-rate,
@@ -81,7 +127,7 @@ export function quantities(text: string): string[] {
     if (!/\b(?:dead|deaths?|killed|died|bodies)\b/iu.test(paragraph)) continue;
     for (const [, estimate, value] of paragraph.matchAll(implicitToll)) values.push(toll("dead", estimate, value!));
   }
-  const normalized = text.toLowerCase().replace(/(\d),(?=\d{3}\b)/gu, "$1");
+  const normalized = normalizeMoney(text);
   let previous = 0;
   for (const match of normalized.matchAll(amount)) {
     const before = normalized.slice(Math.max(previous, match.index - 54), match.index);

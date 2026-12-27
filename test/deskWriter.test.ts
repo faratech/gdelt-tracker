@@ -286,6 +286,52 @@ describe("source-grounded news writing", () => {
     assert.throws(() => check("The number of ferry crossings fell by 10 percent."));
   });
 
+  it("keeps amounts in unverified posts and flagged withdrawals distinct from confirmed losses", () => {
+    const inputs = structuredClone(material);
+    inputs[0]!.source.title = "Thieves steal $86 million from port on Monday";
+    inputs[0]!.text += " The port confirmed a theft. Outside analysts flagged roughly $86 million in suspicious withdrawals.";
+    inputs[1]!.text += " The port responded to an unverified claim that around US$80 million was withdrawn.";
+    const draft = submission();
+    const correct = "Analysts flagged about $86 million in unusual transfers, but the port has yet to disclose its loss.";
+    const check = (text: string, options = {}) => parseDraft(JSON.stringify({
+      ...draft, matters: [{ text: draft.matters[0]!.text + " " + text, sources: [1, 2] }], ...options,
+    }), inputs, null, fresh);
+    const bad = "Port authority confirms $86 million theft from harbour accounts";
+    assert.ok(check(correct));
+    assert.throws(() => check("Hackers stole $86 million on Monday."));
+    assert.throws(() => check("Thieves stole roughly $86m."));
+    assert.throws(() => check("The port verified about $86 million in suspicious withdrawals."));
+    assert.throws(() => check("Officials reported a loss of about $80 million."));
+    assert.throws(() => check("Outside analysts flagged at least $86 million in unusual transfers."));
+    assert.throws(() => check("Outside analysts flagged $86 million in questionable withdrawals."));
+    assert.ok(check("An unconfirmed post put the withdrawals at about $80 million."));
+    assert.throws(() => check(correct, { headline: bad }));
+    const summary = { text: "The ferry company confirmed the theft of $86 million after opening the harbour to passengers.", sources: [1] };
+    const checked = check(correct, { headline: bad, alternative: headline, summary });
+    assert.equal(checked?.body.headline, headline);
+    assert.equal(checked?.body.summary, undefined);
+    inputs[1]!.text += " An audit later confirmed the port lost $86 million.";
+    assert.ok(check("The port lost $86m.", { headline: bad }));
+  });
+
+  it("detects a paragraph that recycles two earlier passages with minor changes", () => {
+    const paragraphs = [
+      "Analysts flagged unusual withdrawals from the company account on Sunday morning.",
+      "The company patched the software bug and said customer funds were safe.",
+      "Customer funds were safe after the software bug was patched on Sunday morning and analysts flagged unusual company withdrawals.",
+      "Port directors will ask an independent auditor to review payments to shipping firms over the summer.",
+    ];
+    const notes = copyNotes(paragraphs);
+    assert.equal(notes.get(paragraphs[2]!)?.required, true);
+    assert.equal(notes.has(paragraphs[3]!), false);
+    const reworded = [
+      "The company confirmed it had fixed the software bug. Customers could access their accounts and their funds were safe.",
+      "Outside analysts flagged £20 million in suspicious withdrawals from the company account during the holiday.",
+      "The company confirmed customers could access their accounts despite a holiday breach involving the software bug, as analysts flagged £20 million in suspicious withdrawals and police launched an investigation.",
+    ];
+    assert.equal(copyNotes(reworded).get(reworded[2]!)?.required, true);
+  });
+
   it("ties conflicting dates to the same person and journey and requires both accounts", async () => {
     const reports = [
       "Pat Gale is expected to arrive in Port Mass on Saturday before another leg of the trip.",
