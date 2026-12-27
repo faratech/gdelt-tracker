@@ -19,7 +19,8 @@ export function copyNotes(body: string[]): Map<string, CopyNote> {
   const notes = new Map<string, CopyNote>();
   const claims = new Map<string, number>();
   const prior: Set<string>[] = [];
-  for (const text of body) {
+  const phrasesUsed = new Map<string, number>();
+  for (const [i, text] of body.entries()) {
     const tokens = terms(text);
     const words = new Set(tokens);
     const phrases = new Set([
@@ -27,6 +28,15 @@ export function copyNotes(body: string[]): Map<string, CopyNote> {
       ...(text.match(amount) ?? []).map((n) => n.toLowerCase().replace(/[,\s]/gu, "").replace(/\.$/u, "")),
     ]);
     for (let i = 5; i <= tokens.length; i++) phrases.add(tokens.slice(i - 5, i).join(" "));
+    // A long name, chronology or casualty breakdown can survive a
+    // superficial rewrite even when the other half of the paragraph is new.
+    let repeated: [string, number] | undefined;
+    for (let n = 8; n <= tokens.length; n++) {
+      const phrase = tokens.slice(n - 8, n).join(" ");
+      const earlier = phrasesUsed.get(phrase);
+      if (earlier === undefined) phrasesUsed.set(phrase, i);
+      else if (earlier !== i && !repeated) repeated = [phrase, earlier + 1];
+    }
     const repeats = [];
     for (const phrase of phrases) {
       const seen = (claims.get(phrase) ?? 0) + 1;
@@ -42,6 +52,12 @@ export function copyNotes(body: string[]): Map<string, CopyNote> {
       notes.set(text, {
         concern: `Repeats paragraph ${near + 1}. ${additions}`, required: true,
         mayDelete: !distinct.length && !/\b(?:no|not|but|denied|disputed|instead|however|although|yet|correction)\b/iu.test(text),
+      });
+    } else if (repeated) {
+      const [phrase, paragraph] = repeated;
+      notes.set(text, {
+        concern: `Move beyond paragraph ${paragraph}. Use a shorter reference and keep only new facts about: ${phrase}`,
+        required: true,
       });
     } else if (repeats.length) {
       notes.set(text, { concern: `Already used twice. Omit this detail here: ${repeats[0]}`, required: true });

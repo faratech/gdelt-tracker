@@ -38,6 +38,12 @@ describe("source-grounded news writing", () => {
     const notes = copyNotes([first, extra, "The final price of £5,200 was announced by the auctioneer."]);
     assert.equal(notes.get(extra)?.mayDelete, false);
     assert.equal([...notes.values()].filter((n) => n.required).length, 2);
+    const repeats = [
+      "Officials said eight women and 24 men were injured in the explosion near the harbor. Fire crews were on scene until dawn.",
+      "Eight women and 24 men were injured in the explosion near the harbor. The health ministry redirected ambulances while a hospital awaited repairs.",
+    ];
+    assert.ok(copyNotes(repeats).get(repeats[1]!)?.required);
+    assert.equal(copyNotes(repeats).get(repeats[1]!)?.mayDelete, undefined);
     assert.equal(copyNotes(["A bridge closed in Wales.", "Police in Wales are investigating the accident."]).size, 0);
     assert.equal(copyNotes(["This highlights the growing importance of ferry crossings."]).size, 1);
     assert.equal(copyNotes(["The operator has yet to announce a new timetable."]).size, 0);
@@ -351,6 +357,26 @@ describe("source-grounded news writing", () => {
     assert.equal(recover.requests.length, 3);
     const invalid = sequence(draft, approval, { paragraphs: [copy], alternatives: [original + " There are 9700 passengers."] });
     await assert.rejects(invalid.write(material, null, fresh), Unpublished);
+  });
+
+  it("preserves uncertainty and numerical limits in a short alternative and flags lists", async () => {
+    const e = structuredClone(material);
+    const copy = "Engineers said at least 12 ferries may be affected by the closure in Halifax, Bedford, Dartmouth, and Chester.";
+    e[1]!.text += " " + copy;
+    const draft = submission();
+    draft.happened[1]!.text = copy;
+    draft.matters[0]!.text += " Under the temporary timetable, the last direct ferry leaves before the evening shift at the port ends.";
+    const asserted = "According to engineers, the closure affected 12 passenger vessels.";
+    const cautious = "Engineers said the stop could disrupt service for at least 12 ferries.";
+    const shortened = sequence(draft, approval, { paragraphs: [asserted], alternatives: [cautious] });
+    const r = await shortened.write(e, null, fresh);
+    assert.equal(r?.body.happened[1]?.text, cautious);
+    const edit = JSON.stringify(shortened.requests[2]?.messages);
+    assert.match(edit, /avoidEnd/u);
+    assert.match(edit, /alternatives/u);
+    assert.match(edit, /list/u);
+    const bad = sequence(draft, approval, { paragraphs: [asserted], alternatives: [cautious.replace("at least ", "")] });
+    await assert.rejects(bad.write(e, null, fresh), Unpublished);
   });
 
   it("does not retry exhausted quota or consume extra calls for a confirmed repeat", async () => {

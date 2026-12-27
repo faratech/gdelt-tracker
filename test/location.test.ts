@@ -55,6 +55,45 @@ describe("event geography", () => {
     assert.equal(located(r, hints).location, undefined);
   });
 
+  it("rejects a team or publisher in the opening as an event site", () => {
+    const r = example("Manchester City defeated Newcastle United in London, the New York Times said.");
+    assert.ok(!supportedLocation("Manchester", r, r.happened[0]!.text));
+    assert.ok(!supportedLocation("New York", r, r.happened[0]!.text));
+    assert.ok(!supportedLocation("Manchester City", r, r.happened[0]!.text));
+    assert.ok(supportedLocation("London", r, r.happened[0]!.text));
+  });
+
+  it("can recover an explicit incident location without choosing a proposed move or secondary hearing", () => {
+    const r = example("A helicopter crash killed four people during a flight to a power project.");
+    const [a, b] = r.sources;
+    const graph: PlaceIndex = new Map([[a!.id, [["Florida", "US"], ["Riyadh", "SA"]]], [b!.id, [["Dolakha", "NP"]]]]);
+    b!.title = "Four killed in a helicopter crash in Nepal";
+    r.happened[1]!.text = "A hearing took place in London. The crash occurred in Dolakha district.";
+    assert.deepEqual(located(r, graph).location, { text: "Dolakha district, Nepal", sources: [b!.id] });
+    r.happened[0]!.text = "Emergency crews could be moved to Florida tomorrow.";
+    assert.equal(located(r, graph).location, undefined);
+    r.happened[0]!.text = "An aid agency moved its equipment to Florida after the storm.";
+    assert.equal(located(r, graph).location?.text, "Florida");
+    r.happened[0]!.text = "Police described an attack targeting Riyadh, Saudi Arabia.";
+    assert.equal(located(r, graph).location?.text, "Riyadh, Saudi Arabia");
+  });
+
+  it("preserves offshore qualifiers, actual stadiums and corroborated regional locations", () => {
+    const r = example("Police sent a vessel to search the shipping lane after a distress call.");
+    r.headline = "A cargo ship is missing off Cuba";
+    r.sources[0]!.title = "Search begins off Cuba";
+    assert.equal(located(r).location, undefined);
+    r.sources[1]!.title = "Container vessel lost off Cuba";
+    assert.equal(located(r).location?.text, "Off Cuba");
+    r.headline = "Manchester City win later in the season";
+    r.happened[0]!.text = "Manchester City beat Newcastle United at St James’ Park in a league match.";
+    assert.equal(located(r).location?.text, "St James’ Park");
+    r.happened[0]!.text = "Flood alerts stretched across the East Coast as far as Maine.";
+    assert.equal(located(r).location, undefined);
+    const hints: PlaceIndex = new Map(r.sources.map((s) => [s.id, [["Maine", "US"]]]));
+    assert.equal(located(r, hints).location?.text, "East Coast, United States");
+  });
+
   it("does not assign the wrong country when the graph is ambiguous or the name is incomplete", () => {
     const r = example("Firefighters were called to an apartment in St. Petersburg, Florida.");
     const [a,b] = r.sources;

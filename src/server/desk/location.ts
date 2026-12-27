@@ -29,6 +29,31 @@ const anchor = new RegExp(`\\b(in|at|across|throughout|inside|within|struck|hit|
 const connector = /(?:\b(?:to|at) |^)(?:the )?$/u;
 const unlocated = /^(?:unknown|none|n\/a|not (?:specified|reported|applicable|known)|multiple(?: locations)?|worldwide|global|international|online|undisclosed|various)$/iu;
 
+const institution = /^ (?:United|FC|State University|Times|Post|Herald|Tribune|Daily|Times Magazine|News|government|officials|authorities|team|newspaper|military|embassy)\b/u;
+const matchDay = /\b(?:match|scored?|goalkeeper|defeated|beat|win|wins|won|lost|league|tournament|victory|quarterback)\b/iu;
+const postponed = /\b(?:may|might|could|proposed|weighs?|plans?|planning|considering|expected|possible|scheduled|would|will)\b/iu;
+
+function incidental(name: string, before: string, after: string): boolean {
+  if (institution.test(after) || / (?:FC|Post|Tribune|Times|Herald|Daily|News|United|University)$/u.test(name)) return true;
+  if (matchDay.test(before + after)) {
+    if (/^ City\b/u.test(after) || / (?:City|FC)$/u.test(name) && !anchor.test(before)) return true;
+    if (/^ (?:won|beat|lost|defeated|scored|secured|striker|coach|player|goalkeeper)\b/iu.test(after) ||
+      /\b(?:against|beat|defeated|victory over|lost to|played by) $/iu.test(before)) return true;
+  }
+  return false;
+}
+
+function relevantMention(text: string, candidate: string): boolean {
+  const words = normal(candidate);
+  const normalized = normal(text);
+  if (!words || !` ${normalized} `.includes(` ${words} `)) return false;
+  const pattern = new RegExp(`(?<![\\p{L}])${escape(candidate)}(?![\\p{L}])`, "giu");
+  const matches = [...text.matchAll(pattern)];
+  // Dotted country abbreviations can differ between the label and lead.
+  return !matches.length || matches.some((m) =>
+    !incidental(m[0], text.slice(0, m.index), text.slice(m.index + m[0].length)));
+}
+
 /** The model may label a location only with names found in the cited
  * reporting. The event site must also occur in the article's opening.
  * No publisher-country metadata is available to this check. */
@@ -39,7 +64,7 @@ export function supportedLocation(text: string, body: ReportBody, citedText: str
   if (parts.length > 4 || !parts.every((p) => p.length > 1 && /\p{Lu}/u.test(p) && contains(citedText, p))) return false;
   const first = parts[0]!;
   const lead = [body.summary, body.happened[0]].filter((p) => p !== undefined).map((p) => p.text);
-  return lead.some((t) => contains(t, first)) && !lead.some((t) => {
+  return lead.some((t) => relevantMention(t, first)) && !lead.some((t) => {
     // Never replace "near a city" with an assertion that it happened there.
     const found = new RegExp(`\\b(${position}) (?:the )?${escape(first)}(?!\\p{L})`, "iu").test(t);
     return !prefix.test(first) && found;
@@ -59,7 +84,54 @@ export function located(report: NewsReport, places?: PlaceIndex): NewsReport {
   if (report.location || !report.happened.length) return report;
   const lead = opening(report).summary;
   const context = [report.headline, ...report.happened.map((p) => p.text)].join("\n");
-  const location = findPlace([lead, report.happened[0]!], report.sources, context, places);
+  // Some older leads describe a journey or a response before identifying
+  // the site. Accept a later sentence only when it explicitly locates
+  // the same kind of event named in the opening or headline.
+  const sites: ReportParagraph[] = [];
+  for (const paragraph of report.happened.slice(1)) {
+    for (const match of paragraph.text.matchAll(/\b(?:the )?(crash|collision|fire|explosion|shooting|attack|earthquake|accident|incident|protest|match|hearing|vote|meeting) (?:occurred|happened|took place|was held|broke out) (?:at|in|near|outside) [^.!?]+/giu)) {
+      if (contains(report.headline + " " + lead.text, match[1]!)) sites.push({ ...paragraph, text: match[0] });
+    }
+  }
+  const openingLines = [...new Set([lead, report.happened[0]!])];
+  let location = findPlace([...openingLines, ...sites], report.sources, context, places);
+  if (!location) {
+    // "Near" and "off" are often clearer in the headline than in a
+    // technical opening. Keep the qualifier and require agreement from
+    // at least two of the cited titles before labelling the event.
+    const headline = { text: report.headline, sources: report.sources.map((s) => s.id) };
+    const candidate = findPlace([headline], report.sources, context, places);
+    if (candidate && prefix.test(candidate.text) && !postponed.test(report.headline.split(/\s+(?:as|while|after)\s+/iu)[0]!)) {
+      const supporting = report.sources.filter((s) => contains(s.title, candidate.text));
+      if (supporting.length >= 2) location = { text: candidate.text, sources: supporting.slice(0, 2).map((s) => s.id) };
+    }
+  }
+  if (!location) {
+    for (const p of openingLines) {
+      const venue = /\b(?:at|inside) (?:the )?((?:\p{Lu}[\p{L}\p{M}’'.-]* ){1,5}(?:Park|Stadium|Ground|Arena|Field|Ballpark|Dome|Racecourse))\b/u.exec(p.text)?.[1];
+      if (venue && matchDay.test(p.text)) {
+        location = { text: venue, sources: p.sources };
+        break;
+      }
+      // Regional weather coverage can span many cities. Only expand a
+      // named coast when multiple source records put a named locality
+      // from the lead in the same country.
+      const coast = /\b(?:along|across|on) the ((?:East|West|Gulf|Atlantic|Pacific) Coast)\b(?! of)/u.exec(p.text)?.[1];
+      if (!coast || !places || !/\b(?:storms?|alerts?|weather|warnings?|winds?|rain|flood\w*|snow\w*|hurricane)\b/iu.test(p.text)) continue;
+      const mentions = new Map<string, Set<string>>();
+      for (const { id } of report.sources) for (const [name, code] of places.get(id) ?? []) {
+        if (name === coast || !contains(p.text, name)) continue;
+        const ids = mentions.get(code) ?? new Set();
+        ids.add(id);
+        mentions.set(code, ids);
+      }
+      const [country, ids] = [...mentions.entries()][0] ?? [];
+      if (mentions.size === 1 && country && codes.has(country) && ids && ids.size >= 2 && p.sources.some((id) => ids.has(id))) {
+        location = { text: coast + ", " + codes.get(country), sources: p.sources };
+        break;
+      }
+    }
+  }
   return location ? { ...report, location } : report;
 }
 
@@ -100,7 +172,10 @@ function findPlace(paragraphs: ReportParagraph[], sources: { id: string; title: 
       const after = start.slice(match.index + name.length);
       const venue = /^(?: airport| international airport| air force base| bases?| port| district| stadium)\b/iu.test(after);
       const city = /\b(?:at|in|near|outside) (?:an? |the )?((?:St\.? |San |Saint |Fort |New )?\p{Lu}[\p{L}’-]+(?: \p{Lu}[\p{L}’-]+){0,2}), $/u.exec(before);
-      const cue = anchor.exec(before)?.[1] ?? (venue && connector.test(before) ? "at" : city?.[0].split(" ")[0]);
+      const clause = before.split(/[.!?;]/u).at(-1)!;
+      const arrival = /\b(?:landed|moved|arrived|relocated|deployed|repositioned|transferred)\b[^.!?;]{0,125}\bto $/iu.test(clause) && !postponed.test(clause);
+      const target = /\b(?:attack|strike|bombardment|missile|drone)\b[^.!?;]{0,60}\btarget(?:ed|ing) (?:the )?$/iu.test(clause) && !postponed.test(clause);
+      const cue = anchor.exec(before)?.[1] ?? (arrival || target || venue && connector.test(before) && !postponed.test(clause) ? "at" : city?.[0].split(" ")[0]);
       const country = aliases.get(name) ?? findCountry(name)?.name;
       const area = names.get(name);
       // A country's own decision, election, economy or outbreak can have
@@ -110,15 +185,17 @@ function findPlace(paragraphs: ReportParagraph[], sources: { id: string; title: 
       if (/\b(?:from|between) [^,;.!?]{0,60}$/iu.test(before) && /^ to /iu.test(after)) continue;
       if (!country && (!area || !p.sources.some((id) => area.sources.has(id)))) continue;
       if (/\b(?:St|Mt|Fort|San|Port|New|West|North|South|East)\.? $/u.test(before)) continue;
-      if (/^(?: (?:United|City FC|FC|State University|Times|Post|government|officials|authorities)\b)/iu.test(after)) continue;
+      if (incidental(name, before, after) || /^ (?:government|officials|authorities)\b/iu.test(after)) continue;
       let label = country ?? name;
       if (!country && area) {
-        const parent = codes.get(area.code);
+        const explicit = after.startsWith(", ") ? [...after.slice(2).matchAll(countryPattern)].find((m) => !m.index)?.[0] : undefined;
+        const parent = explicit ? aliases.get(explicit) ?? findCountry(explicit)?.name : codes.get(area.code);
+        if (/^ district\b/iu.test(after) && !/ district$/iu.test(name)) label += " district";
         if (area.state && contains(context, area.state)) label += ", " + area.state;
         // A shared body of water cannot be assigned to the country of
         // one of its shorelines. Do not expand disputed jurisdictions.
         const specific = !/\b(?:lake|sea|river|gulf|ocean|strait|bay|border|Gaza|West Bank)\b/iu.test(name);
-        if (specific && parent && parent !== label && (area.sources.size >= 2 || contains(context, parent))) label += ", " + parent;
+        if (specific && parent && parent !== label && (explicit || area.sources.size >= 2 || contains(context, parent))) label += ", " + parent;
       }
       if (city && area?.code === "US" && !area.state && city[1] && !contains(label, city[1])) label = city[1] + ", " + label;
       if (cue && prefix.test(cue + " ")) label = cue[0]!.toUpperCase() + cue.slice(1) + " " + label;
