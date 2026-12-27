@@ -296,6 +296,34 @@ describe("Archive", () => {
     }
   });
 
+  it("reopens old missing slots after a cached miss and persists the repair cooldown", async () => {
+    const store = new Store(":memory:");
+    const old = NOW - 3 * HOUR - 9 * MINUTE;
+    for (const at of [old, old + MINUTE, old + 15 * MINUTE]) store.add(at, null);
+    const attempts: string[] = [];
+    const get = async (url: string) => {
+      if (url.endsWith(".TXT")) return Buffer.from("example.com\tFR\tFrance\n");
+      if (!url.includes("2026010209")) return null;
+      attempts.push(url);
+      if (url.endsWith("090100.gal.json.gz")) return gzipSync(JSON.stringify(story("Delayed regular edition")));
+      if (url.endsWith("090200.gemg.json.gz")) return gzipSync(JSON.stringify(story("Delayed metadata edition", { lang: "ENGLISH" })));
+      return null;
+    };
+    const updates: Status[] = [];
+    const restart = () => new Updater(store, 1, (status) => updates.push(status), get, () => NOW, () => {}, true);
+    await restart().update();
+    assert.equal(updates.at(-1)?.added, true);
+    assert.equal(store.missingFiles().includes(old), false);
+    assert.ok(store.metadataFiles().has(old + MINUTE));
+    assert.equal([...store.recent(NOW - 5 * HOUR, "English")].length, 2);
+    assert.ok(attempts.some((u) => u.endsWith("091600.gemg.json.gz")));
+    attempts.length = 0;
+    await restart().update();
+    assert.ok(!attempts.some((u) => u.endsWith("091600.gal.json.gz")));
+    assert.deepEqual(store.articleFiles(0), [old + MINUTE, old]);
+    store.close();
+  });
+
   it("asks again only for files that may still come, and forgets old ones", async () => {
     const files: Record<string, object[]> = { "202512261401": [story("Old flood")] };
     const { updater, asked, find, advance } = await setUp(files);

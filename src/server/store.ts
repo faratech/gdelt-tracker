@@ -96,6 +96,11 @@ export class Store {
     return new Set(this.sql("SELECT time FROM files").all().map((row) => Number(row.time)));
   }
 
+  /** Some 404s outlast the first hour of retries. */
+  missingFiles(): number[] {
+    return this.sql("SELECT time FROM files WHERE found = 0 ORDER BY time DESC").all().map((row) => Number(row.time));
+  }
+
   /** Only fetch phrase files for actual article batches, including
    * unusual minutes and those recovered from embedded metadata. */
   articleFiles(since: number): number[] {
@@ -120,8 +125,10 @@ export class Store {
       // Another server may share this folder. Check provenance inside
       // the transaction and never replace a batch with an empty one.
       if (source === "gemg" && !entries?.length) return;
-      if (source === "gal" && entries?.length && this.sql("SELECT found FROM files WHERE time = ?").get(time)?.found === 2) {
-        this.remove(time);
+      if (entries?.length) {
+        const previous = this.sql("SELECT found FROM files WHERE time = ?").get(time)?.found;
+        if (previous === 0) this.write("DELETE FROM files WHERE time = ?").run(time);
+        else if (previous === 2 && source === "gal") this.remove(time);
       }
       const found = source === "gemg" ? 2 : entries ? 1 : 0;
       const added = this.write("INSERT OR IGNORE INTO files VALUES (?, ?)").run(time, found);

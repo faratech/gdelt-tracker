@@ -20,6 +20,8 @@ const GRACE = 4 * MINUTE;
 const LATE_MS = HOUR + 10 * MINUTE;
 export const POLL_MS = 2 * MINUTE;
 const DOWNLOADS = 6;
+const REPAIR_BATCH = 12;
+const REPAIR_LOG = "gal-rechecks";
 /** The home page needs this much. Searches wait for it at the first start, but not for the rest. */
 const FIRST_MS = 12 * HOUR;
 /** How often progress is reported while loading. */
@@ -84,6 +86,13 @@ export class Updater {
     this.store.dropBefore(oldest);
 
     const held = this.store.files();
+    const misses = this.store.missingFiles();
+    const due = this.rechecks(misses, now);
+    const missesSet = new Set(misses);
+    let changed = false;
+    const repairs = misses.filter((at) => !due.has(at)).sort((a, b) =>
+      Number(!missesSet.has(a + MINUTE) && !missesSet.has(a - MINUTE)) -
+      Number(!missesSet.has(b + MINUTE) && !missesSet.has(b - MINUTE)) || b - a).slice(0, REPAIR_BATCH);
     if (latest && latest % MINUTE === 0 && latest <= now && latest > now - HOUR) this.announced.add(latest);
     for (const at of this.announced) if (held.has(at) || now - at > LATE_MS + POLL_MS) this.announced.delete(at);
     for (const [at, retry] of this.metadataRetry) if (retry <= now) this.metadataRetry.delete(at);
@@ -121,6 +130,10 @@ export class Updater {
           for (const time of queue) {
             try {
               if (await this.load(time, now, metadata.has(time))) added = true;
+              else if (!metadata.has(time) && now - time > LATE_MS) {
+                due.set(time, now + HOUR);
+                changed = true;
+              }
               open.delete(time);
             } catch (error) {
               if (isDamaged(error)) throw error;
@@ -139,10 +152,43 @@ export class Updater {
       await fetchAll(rest);
       report();
     }
+    // Repair previously missing batches after current news has been
+    // served. Prioritize completely empty quarters, with two requests at
+    // a time. The retry schedule survives restarts.
+    if (repairs.length) {
+      const queue = repairs.values();
+      const recover = async () => {
+        for (const at of queue) {
+          try {
+            if (await this.load(at, now, false, true)) added = true;
+            else due.set(at, now + (now - at < DAY ? 12 * HOUR : this.days * DAY));
+          } catch (error) {
+            if (isDamaged(error)) throw error;
+            due.set(at, now + HOUR);
+            failure = error;
+          }
+        }
+      };
+      await Promise.all([recover(), recover()]);
+      changed = true;
+      if (added) report();
+    }
+    if (changed) this.store.setNote(REPAIR_LOG, Buffer.from(JSON.stringify([...due])));
     if (failure) this.log(`Article files could not all be read: ${failure instanceof Error ? failure.message : failure}`);
   }
 
-  private async load(time: number, now: number, provisional: boolean): Promise<boolean> {
+  private rechecks(misses: number[], now: number): Map<number, number> {
+    const kept = this.store.note(REPAIR_LOG);
+    if (!kept) return new Map();
+    try {
+      const missing = new Set(misses);
+      const saved = new Map<number, number>(JSON.parse(Buffer.from(kept).toString("utf8")));
+      for (const [at, next] of saved) if (!missing.has(at) || !Number.isFinite(next) || next <= now) saved.delete(at);
+      return saved;
+    } catch { return new Map(); }
+  }
+
+  private async load(time: number, now: number, provisional: boolean, repair = false): Promise<boolean> {
     let unavailable: unknown;
     let primary: Entry[] | undefined;
     try {
@@ -159,7 +205,7 @@ export class Updater {
     // minute of a completed quarter if we missed the announcement.
     const age = now - time;
     const released = this.announced.has(time) || (time % QUARTER === MINUTE && age >= QUARTER);
-    if (this.metadata && released && !provisional && age <= LATE_MS && !this.metadataRetry.has(time)) {
+    if (this.metadata && (repair || (released && age <= LATE_MS)) && !provisional && !this.metadataRetry.has(time)) {
       this.metadataRetry.set(time, now + 10 * MINUTE);
       const file = await this.getFile(`${METADATA}${stamp(time)}.gemg.json.gz`);
       if (file) {
