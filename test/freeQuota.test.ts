@@ -119,6 +119,28 @@ describe("using the free router throughout the day", () => {
     assert.ok(quota.wait("lead", 30, 0, 0) > 0);
   });
 
+  it("allows a fresh front page to use unused half-hour capacity while pacing retries and actual calls", async () => {
+    let now = DAY / 3;
+    const quota = new FreeQuota(async () => snapshot(490), () => now);
+    await quota.refresh();
+    quota.take();
+    assert.ok(quota.wait("front", 30, 0, 1) > 0);
+    assert.equal(quota.wait("front", 30, 0, 1, true), 0);
+    for (let i = 0; i < 12; i++) quota.take();
+    assert.ok(quota.wait("front", 30, 0, 1, true) > 0);
+    now += 31 * MINUTE;
+    assert.equal(quota.wait("front", 30, 0, 1, true), 0);
+    quota.take();
+    now += 130_000;
+    assert.equal(quota.wait("update", 30, 0, 0), 0);
+    quota.take();
+    quota.take();
+    now += 130_000;
+    assert.ok(quota.wait("update", 30, 0, 0) > 0);
+    now += 130_000;
+    assert.equal(quota.wait("update", 30, 0, 0), 0);
+  });
+
   it("honors retry seconds, dates and reset times for readers and background work", () => {
     let time = at;
     const quota = new FreeQuota(async () => null, () => time);

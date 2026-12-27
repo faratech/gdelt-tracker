@@ -94,7 +94,7 @@ export class FreeQuota {
   /** Return milliseconds to wait before starting another background story.
    * Allow one whole front page to start ahead of the daily pace. Additional
    * section coverage spends surplus capacity once the front page is served. */
-  wait(priority: Priority, front: number, running: number, missing = front): number {
+  wait(priority: Priority, front: number, running: number, missing = front, firstPass = false): number {
     const now = this.now();
     this.roll(now);
     if (this.pausedUntil > now) return this.pausedUntil - now;
@@ -123,13 +123,27 @@ export class FreeQuota {
     const catchUp = priority === "front" || (priority === "lead" && !missing);
     const floor = Math.min(paced * left / DAY, catchUp ? allowance - Math.min(burst, allowance / 4) : Infinity);
     if (available >= Math.floor(floor)) return 0;
+    // When the daily pace is tight, let a newly arrived front-page
+    // story use spare slots in this half-hour. Count real recent use
+    // (including readers), reserve the entire potential review and never
+    // borrow more than a small fraction of the remaining free requests.
+    if (firstPass && priority === "front" && this.counter) {
+      const window = 30 * MINUTE;
+      const budget = Math.floor(Math.min(remaining / 12, remaining * window / left));
+      const recent = this.calls.filter((at) => at > now - window).length;
+      if (recent + 3 * (running + 1) <= budget) return 0;
+    }
     const delay = Math.max(1, Math.min(catchUp ? MINUTE : 5 * MINUTE, Math.ceil(left - DAY * (available + 1) / paced) + 1));
     if (running || priority === "section" || (priority !== "front" && missing)) return delay;
     // If another app spent much of the day’s quota, a fixed UTC target
     // could otherwise starve the front page for hours. Space the remaining
-    // stories using the actual allowance left and the last local call.
-    const last = this.calls.at(-1);
-    return last === undefined ? 0 : Math.min(delay, Math.max(0, Math.ceil(last + 3 * left / remaining - now)));
+    // stories using the actual calls spent. An unchanged story costs
+    // one comparison, a published story normally two calls, a repair
+    // three. Never carry forward debt for more than one full job.
+    const interval = left / remaining;
+    let due = 0;
+    for (const at of this.calls.slice(-3)) due = Math.max(due, at) + interval;
+    return Math.min(delay, Math.max(0, Math.ceil(due - now)));
   }
 
   /** Count the real outgoing request, so unchanged articles cost nothing. */

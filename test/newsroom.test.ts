@@ -317,6 +317,29 @@ describe("automatic Top stories coverage", () => {
     assert.equal(editions.callsSince(at).length, 64);
   });
 
+  it("lets a changed story through when missing first editions are all retries", async (t) => {
+    const editions = new Editions(":memory:");
+    let time = at;
+    const now = () => time;
+    const quota = new FreeQuota(async () => ({ data: { free_model_daily_requests: { limit: 1000, remaining: 120 } } }), now);
+    const desk = new NewsDesk({ editions, read, allowed, write, now });
+    const editor = new Editor({ desk, editions, quota, perHour: null, days: 7, idFor, now });
+    t.after(() => { editor.close(); editions.close(); });
+    const group = groups[0]!;
+    const blocked = groups[1]!;
+    await desk.request("s0", group);
+    editions.reserve(time, null, "s1", editionKey(desk.sources(blocked)));
+    editions.defer("s1", 1, "provider", time + MINUTE);
+    time += 2 * MINUTE;
+    const changed = [group[0]!, article(9), group[1]!];
+    editor.accept([changed, blocked]);
+    await editor.work();
+    assert.equal(desk.get("s0")?.version, 2);
+    assert.equal(desk.get("s1"), null);
+    await editor.work();
+    assert.equal(desk.get("s1")?.version, 1);
+  });
+
   it("gives every section lead a turn before using surplus capacity for lower stories", async (t) => {
     const editions = new Editions(":memory:");
     const now = () => at;

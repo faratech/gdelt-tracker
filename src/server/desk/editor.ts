@@ -203,8 +203,15 @@ export class Editor {
       // Give unpublished section leads a chance to catch up after the
       // front page. Deep section coverage uses only surplus capacity.
       const priority = !top && !lead ? "section" : previous ? "update" : top ? "front" : "lead";
-      const rank = reread ? 9 : lead ? 4 + failures : !top ? 10 + failures
-        : failures ? 2 + failures : Number(!!previous !== this.preferUpdate);
+      // A retry takes its place behind new assignments of the same type.
+      // Give first editions and changed stories alternating turns so that
+      // a rejected draft cannot stall the rest of the front page.
+      let rank: number;
+      if (reread) rank = 9;
+      else if (lead) rank = 4 + failures;
+      else if (!top) rank = 10 + failures;
+      else if (previous) rank = this.preferUpdate && !failures ? 0 : 3;
+      else rank = failures ? 2 : 1;
       jobs.push({ story, key, priority, failures, rank, rotate: same && last.reason === "review" });
     }
     // During a sustained news cycle, make room for a section lead
@@ -227,10 +234,10 @@ export class Editor {
     const now = this.now();
     let delay = MINUTE;
     const jobs = this.jobs(now);
-    const missing = jobs.filter((job) => job.priority === "front").length;
+    const untried = jobs.filter((job) => job.priority === "front" && !job.failures).length;
     const waits = new Map<Priority, number>();
     const job = jobs.find(({ priority }) => {
-      const wait = waits.get(priority) ?? quota?.wait(priority, this.front, this.running.size, missing) ?? 0;
+      const wait = waits.get(priority) ?? quota?.wait(priority, this.front, this.running.size, untried, untried > 0) ?? 0;
       waits.set(priority, wait);
       if (wait > 0) delay = Math.min(delay, wait);
       return !wait;
