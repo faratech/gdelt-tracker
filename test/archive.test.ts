@@ -21,17 +21,19 @@ const story = (title: string, extra = {}) => ({
 });
 
 /** An archive holding these files, given by the time in their name. */
-async function setUp(files: Record<string, object[]>, days = 7) {
+async function setUp(files: Record<string, object[]>, days = 7, metadata: Record<string, object[]> = {}, enabled = true) {
   let now = NOW;
   const asked: string[] = [];
   const told: Status[] = [];
+  const secondary: string[] = [];
   const store = new Store(":memory:");
   const archive = new Archive(store, () => now);
   const getFile = async (url: string): Promise<Buffer | null> => {
     if (url.endsWith(".TXT")) return Buffer.from("example.com\tFR\tFrance\n");
-    const name = /(\d{12})00\.gal/.exec(url)?.[1] ?? "";
-    asked.push(name);
-    const lines = files[name];
+    const name = /(\d{12})00\.(?:gal|gemg)/.exec(url)?.[1] ?? "";
+    const embedded = url.includes("/gemg/");
+    (embedded ? secondary : asked).push(name);
+    const lines = (embedded ? metadata : files)[name];
     if (lines === BROKEN) throw new Error("dropped");
     return lines ? gzipSync(lines.map((l) => JSON.stringify(l)).join("\n")) : null;
   };
@@ -45,11 +47,12 @@ async function setUp(files: Record<string, object[]>, days = 7) {
     getFile,
     () => now,
     () => undefined,
+    enabled,
   );
   await updater.update();
   const find = (q: string, timespan: Timespan = "24h", country?: string) =>
     archive.search({ q, timespan, country: findCountry(country) ?? null })?.articles.map((a) => a.title);
-  return { archive, updater, asked, told, find, advance: (ms: number) => (now += ms) };
+  return { archive, updater, asked, secondary, store, told, find, advance: (ms: number) => (now += ms) };
 }
 
 describe("Archive", () => {
@@ -204,6 +207,93 @@ describe("Archive", () => {
     Object.assign(files, { "202601021202": [story("Late")] });
     await updater.update();
     assert.equal(told, 1);
+  });
+
+  it("uses embedded metadata for announced delays and replaces the index when the regular file arrives", async () => {
+    const at = NOW - 7 * MINUTE;
+    const name = "202601021203";
+    const gemg = { ...story("Local flood story"), lang: "ENGLISH", date: "2022-01-02T10:02:00Z",
+      metatags: [
+        { key: "og:title", value: "Local rainfall triggers flooding" },
+        { key: "description", value: "Several roads have closed after water levels rose by the river." },
+        { key: "article:published_time", value: "2026-01-02T11:30:00+01:00" },
+        { key: "og:image", value: "https://news.example.com/view.jpg" },
+        { key: "og:url", value: "https://wrong.test/" }, null,
+      ], jsonld: ["ignored tracking data"] };
+    const files: Record<string, object[]> = { [name]: BROKEN };
+    const { archive, updater, secondary, told, find, store, advance } = await setUp(files, 1, { [name]: [gemg, gemg] });
+    assert.deepEqual(find("rainfall"), []);
+    await updater.update(at);
+    assert.deepEqual(find("rainfall"), ["Local rainfall triggers flooding"]);
+    const [result] = [...archive.recent(HOUR, "English")];
+    assert.equal(result?.url, gemg.url);
+    assert.equal(result?.country, "France");
+    assert.equal(result?.publishedAt, Date.parse("2026-01-02T10:30:00Z"));
+    assert.equal(result?.image, "https://news.example.com/view.jpg");
+    assert.match(result?.summary ?? "", /roads/);
+    assert.equal(told.at(-1)?.latestFile, at);
+    assert.equal(told.at(-1)?.metadataBatches, 1);
+    assert.deepEqual([...store.metadataFiles()], [at]);
+    advance(2 * HOUR);
+    await updater.update();
+    assert.deepEqual(find("rainfall"), ["Local rainfall triggers flooding"]);
+    files[name] = [];
+    await updater.update();
+    assert.deepEqual(find("rainfall"), ["Local rainfall triggers flooding"]);
+    files[name] = [story("Revised flood bulletin", { url: gemg.url })];
+    await updater.update();
+    assert.equal(told.at(-1)?.metadataBatches, 0);
+    assert.equal(secondary.filter((time) => time === name).length, 1);
+    assert.deepEqual(find("rainfall"), []);
+    assert.deepEqual(find("flood"), ["Revised flood bulletin"]);
+    assert.deepEqual([...store.metadataFiles()], []);
+    assert.equal([...archive.recent(4 * HOUR, "English")][0]?.publishedAt, undefined);
+  });
+
+  it("recovers the first minute of a missed quarter once, and allows metadata downloads to be disabled", async () => {
+    const at = NOW - 24 * MINUTE, name = "202601021146";
+    const gemg = { ...story("Bronze sculpture unveiled"), lang: "ENGLISH", date: "2024-01-01T10:00:00Z" };
+    const metadata = { [name]: [gemg] };
+    const { store, find, secondary, updater, archive } = await setUp({}, 1, metadata);
+    const before = secondary.slice();
+    assert.ok(before.length <= 4);
+    assert.ok(before.includes(name));
+    assert.deepEqual(find("sculpture"), ["Bronze sculpture unveiled"]);
+    assert.equal([...archive.recent(HOUR, "English")][0]?.publishedAt, undefined);
+    await updater.update();
+    assert.deepEqual(secondary, before);
+    store.add(at, null);
+    assert.deepEqual([...store.metadataFiles()], [at]);
+    store.dropBefore(at + 1);
+    assert.deepEqual(find("sculpture"), []);
+    const off = await setUp({}, 1, metadata, false);
+    await off.updater.update(at);
+    assert.deepEqual(off.secondary, []);
+    assert.deepEqual(off.find("sculpture"), []);
+  });
+
+  it("preserves provisional rows on restart and rolls back an incomplete replacement", () => {
+    const folder = mkdtempSync(join(tmpdir(), "news-test-"));
+    const path = join(folder, "news.db");
+    const entry = { ...story("Initial flood bulletin"), summary: "", language: "English", country: "France" };
+    let store = new Store(path);
+    try {
+      store.add(NOW, [entry], "gemg");
+      store.close();
+      store = new Store(path);
+      assert.deepEqual([...store.metadataFiles()], [NOW]);
+      const broken = { ...entry, title: "Faulty bulletin", domain: null! };
+      assert.throws(() => store.add(NOW, [broken, { ...entry, title: "Partial bulletin" }]));
+      assert.deepEqual([...store.recent(NOW - HOUR, "English")].map((a) => a.title), [entry.title]);
+      assert.deepEqual([...store.metadataFiles()], [NOW]);
+      store.add(NOW, [{ ...entry, title: "Updated bulletin" }]);
+      store.add(NOW, [entry], "gemg");
+      assert.deepEqual([...store.recent(NOW - HOUR, "English")].map((a) => a.title), ["Updated bulletin"]);
+      assert.equal(store.metadataFiles().size, 0);
+    } finally {
+      store.close();
+      rmSync(folder, { force: true, recursive: true });
+    }
   });
 
   it("asks again only for files that may still come, and forgets old ones", async () => {

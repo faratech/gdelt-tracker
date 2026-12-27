@@ -96,17 +96,29 @@ export class Store {
     return new Set(this.sql("SELECT time FROM files").all().map((row) => Number(row.time)));
   }
 
+  /** GEMG can arrive before GAL, especially during cached 404s. Keep
+   * its rows searchable but allow a later GAL file to supersede them. */
+  metadataFiles(): Set<number> {
+    return new Set(this.sql("SELECT time FROM files WHERE found = 2").all().map((row) => Number(row.time)));
+  }
+
   /** A successful file download, as distinct from the last attempted poll. */
   latestFile(): number | null {
-    const last = this.sql("SELECT time FROM files WHERE found = 1 ORDER BY time DESC LIMIT 1").get();
+    const last = this.sql("SELECT time FROM files WHERE found > 0 ORDER BY time DESC LIMIT 1").get();
     return last ? Number(last.time) : null;
   }
 
   /** Add one file's articles, or note that there is none for this time. */
-  add(time: number, entries: Entry[] | null): void {
+  add(time: number, entries: Entry[] | null, source: "gal" | "gemg" = "gal"): void {
     this.together(() => {
-      // Another server may share this folder.
-      const added = this.write("INSERT OR IGNORE INTO files VALUES (?, ?)").run(time, entries ? 1 : 0);
+      // Another server may share this folder. Check provenance inside
+      // the transaction and never replace a batch with an empty one.
+      if (source === "gemg" && !entries?.length) return;
+      if (source === "gal" && entries?.length && this.sql("SELECT found FROM files WHERE time = ?").get(time)?.found === 2) {
+        this.remove(time);
+      }
+      const found = source === "gemg" ? 2 : entries ? 1 : 0;
+      const added = this.write("INSERT OR IGNORE INTO files VALUES (?, ?)").run(time, found);
       if (!added.changes || !entries) return;
       const article = this.write("INSERT INTO articles VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
       const words = this.write("INSERT INTO words (rowid, title, summary, place) VALUES (?, ?, ?, ?)");
@@ -128,14 +140,16 @@ export class Store {
     // One file at a time, so that nothing else has to wait long.
     for (const row of old) {
       const from = Number(row.time);
-      this.together(() => {
-        const range = [idFrom(from), idFrom(from) + PER_MINUTE] as const;
-        this.write("DELETE FROM words WHERE rowid IN (SELECT id FROM articles WHERE id >= ? AND id < ?)").run(...range);
-        this.write("DELETE FROM publication WHERE id >= ? AND id < ?").run(...range);
-        this.write("DELETE FROM articles WHERE id >= ? AND id < ?").run(...range);
-        this.write("DELETE FROM files WHERE time = ?").run(from);
-      });
+      this.together(() => this.remove(from));
     }
+  }
+
+  private remove(time: number): void {
+    const range = [idFrom(time), idFrom(time) + PER_MINUTE] as const;
+    this.write("DELETE FROM words WHERE rowid IN (SELECT id FROM articles WHERE id >= ? AND id < ?)").run(...range);
+    this.write("DELETE FROM publication WHERE id >= ? AND id < ?").run(...range);
+    this.write("DELETE FROM articles WHERE id >= ? AND id < ?").run(...range);
+    this.write("DELETE FROM files WHERE time = ?").run(time);
   }
 
   note(name: string): Uint8Array | null {

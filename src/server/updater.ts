@@ -1,11 +1,14 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 import { findCountry } from "../shared/countries.ts";
 import { DAY, HOUR, MINUTE } from "../shared/time.ts";
+import { announcement, download, type GetFile } from "./gdeltFiles.ts";
 import { httpUrl, isPlaceless, tidyTitle, withoutOutlet } from "./gdelt.ts";
+import { embeddedMetadata } from "./metadata.ts";
 import { tidySummary, withoutRepeats } from "./summary.ts";
 import { isDamaged, QUARTER, type Entry, type Store } from "./store.ts";
 
 const FILES = "https://data.gdeltproject.org/gdeltv3/gal/";
+const METADATA = "https://data.gdeltproject.org/gdeltv3/gemg/";
 const OUTLETS =
   "https://data.gdeltproject.org/blog/2018-news-outlets-by-country-may2018-update/MASTER-GDELTDOMAINSBYCOUNTRY-MAY2018.TXT";
 
@@ -26,25 +29,7 @@ const REPORT_MS = 5_000;
  * locations from the feed are never used as download targets. */
 export async function announcedFile(now = Date.now(), request = fetch): Promise<number | null> {
   try {
-    const max = 2048;
-    const response = await request(FILES + "feed.rss", {
-      headers: { Range: `bytes=0-${max - 1}` }, redirect: "error", signal: AbortSignal.timeout(3000),
-    });
-    if (!response.ok || !response.body) {
-      await response.body?.cancel();
-      return null;
-    }
-    const reader = response.body.getReader();
-    let prefix = "";
-    try {
-      while (prefix.length < max && !prefix.includes("</lastBuildDate>")) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        prefix += Buffer.from(value.subarray(0, max - prefix.length)).toString("latin1");
-      }
-    } finally {
-      await reader.cancel();
-    }
+    const prefix = await announcement(FILES + "feed.rss", request);
     const date = /<lastBuildDate>([^<]{8,60})<\/lastBuildDate>/iu.exec(prefix.split("<item", 1)[0] ?? "")?.[1];
     const at = date ? Date.parse(date) : NaN;
     return at % MINUTE === 0 && at <= now && at > now - HOUR ? at : null;
@@ -52,9 +37,6 @@ export async function announcedFile(now = Date.now(), request = fetch): Promise<
     return null;
   }
 }
-
-/** Fetch a file, or null if it does not exist. */
-export type GetFile = (url: string) => Promise<Buffer | null>;
 
 export interface Status {
   /** When GDELT was last asked for new files. */
@@ -64,6 +46,7 @@ export interface Status {
   /** New articles were added. */
   added: boolean;
   latestFile?: number | null;
+  metadataBatches?: number;
 }
 
 /** Copies GDELT's article lists into a store. Unlike GDELT's search, these files are not rationed. */
@@ -73,9 +56,11 @@ export class Updater {
   private readonly report: (status: Status) => void;
   private readonly getFile: GetFile;
   private readonly now: () => number;
+  private readonly metadata: boolean;
   private readonly log: (message: string) => void;
   private outlets: Map<string, string> | null = null;
   private readonly announced = new Set<number>();
+  private readonly metadataRetry = new Map<number, number>();
 
   constructor(
     store: Store,
@@ -84,7 +69,9 @@ export class Updater {
     getFile: GetFile = download,
     now = Date.now,
     log = (message: string) => console.error(message),
+    metadata = process.env.GDELT_METADATA !== "0",
   ) {
+    this.metadata = metadata;
     [this.store, this.days, this.report, this.getFile, this.now, this.log] = [store, days, report, getFile, now, log];
   }
 
@@ -98,7 +85,12 @@ export class Updater {
     const held = this.store.files();
     if (latest && latest % MINUTE === 0 && latest <= now && latest > now - HOUR) this.announced.add(latest);
     for (const at of this.announced) if (held.has(at) || now - at > LATE_MS + POLL_MS) this.announced.delete(at);
+    for (const [at, retry] of this.metadataRetry) if (retry <= now) this.metadataRetry.delete(at);
+    const metadata = this.store.metadataFiles();
     const wanted = new Set(this.announced);
+    // Retry the smaller, normalized GAL file throughout the edition,
+    // even after a restart. Existing GEMG rows stay readable meanwhile.
+    for (const at of metadata) if (now - at <= FIRST_MS) wanted.add(at);
     const ready = Math.max(now - GRACE, ...this.announced);
     for (let quarter = Math.floor(now / QUARTER) * QUARTER; quarter >= oldest; quarter -= QUARTER) {
       for (const minute of FILE_MINUTES) {
@@ -108,13 +100,15 @@ export class Updater {
     }
     // Times still to come in, apart from the newest, which are often late.
     const times = [...wanted].sort((a, b) => b - a);
-    const open = new Set(times.filter((time) => now - time > LATE_MS));
+    const open = new Set(times.filter((time) => !metadata.has(time) && now - time > LATE_MS));
     let added = false;
     let reportedAt = -Infinity;
     const report = (): void => {
       let gap = -Infinity;
       for (const time of open) if (time > gap) gap = time;
-      this.report({ updatedAt: this.now(), latestFile: this.store.latestFile(), coveredFrom: gap === -Infinity ? oldest : Math.floor(gap / QUARTER) * QUARTER + QUARTER, added });
+      const metadataBatches = [...this.store.metadataFiles()].filter((at) => now - at <= FIRST_MS).length;
+      this.report({ updatedAt: this.now(), latestFile: this.store.latestFile(), metadataBatches,
+        coveredFrom: gap === -Infinity ? oldest : Math.floor(gap / QUARTER) * QUARTER + QUARTER, added });
       [added, reportedAt] = [false, performance.now()];
     };
 
@@ -125,11 +119,7 @@ export class Updater {
         Array.from({ length: DOWNLOADS }, async () => {
           for (const time of queue) {
             try {
-              const file = await this.getFile(`${FILES}${stamp(time)}.gal.json.gz`);
-              if (file) {
-                this.store.add(time, this.read(file, time));
-                added = true;
-              } else if (now - time > LATE_MS) this.store.add(time, null);
+              if (await this.load(time, now, metadata.has(time))) added = true;
               open.delete(time);
             } catch (error) {
               if (isDamaged(error)) throw error;
@@ -149,6 +139,39 @@ export class Updater {
       report();
     }
     if (failure) this.log(`Article files could not all be read: ${failure instanceof Error ? failure.message : failure}`);
+  }
+
+  private async load(time: number, now: number, provisional: boolean): Promise<boolean> {
+    let unavailable: unknown;
+    let primary: Entry[] | undefined;
+    try {
+      const file = await this.getFile(`${FILES}${stamp(time)}.gal.json.gz`);
+      if (file) primary = this.read(file, time);
+    } catch (error) {
+      unavailable = error;
+    }
+    if (primary?.length) {
+      this.store.add(time, primary);
+      return true;
+    }
+    // Only use GEMG for recent announced batches, or the usual first
+    // minute of a completed quarter if we missed the announcement.
+    const age = now - time;
+    const released = this.announced.has(time) || (time % QUARTER === MINUTE && age >= QUARTER);
+    if (this.metadata && released && !provisional && age <= LATE_MS && !this.metadataRetry.has(time)) {
+      this.metadataRetry.set(time, now + 10 * MINUTE);
+      const file = await this.getFile(`${METADATA}${stamp(time)}.gemg.json.gz`);
+      if (file) {
+        const entries = this.read(file, time, true);
+        if (entries.length) {
+          this.store.add(time, entries, "gemg");
+          return true;
+        }
+      }
+    }
+    if (unavailable) throw unavailable;
+    if (!provisional && age > LATE_MS) this.store.add(time, null);
+    return false;
   }
 
   /** Which country each outlet publishes from, by its domain. The list does not change, so it is fetched once. */
@@ -171,24 +194,31 @@ export class Updater {
     }
   }
 
-  private read(file: Buffer, at: number): Entry[] {
+  private read(file: Buffer, at: number, metadata = false): Entry[] {
     const entries: Entry[] = [];
-    for (const line of gunzipSync(file).toString("utf8").split("\n")) {
+    const seen = metadata ? new Set<string>() : null;
+    const text = gunzipSync(file, { maxOutputLength: 112 * 1024 ** 2 }).toString("utf8");
+    for (const line of text.split("\n")) {
+      if (!line || line.length > 1024 ** 2) continue;
       let raw: Record<string, unknown>;
       try {
         raw = JSON.parse(line) as Record<string, unknown>;
       } catch {
         continue;
       }
+      if (!raw || typeof raw !== "object") continue;
+      if (metadata) raw = embeddedMetadata(raw);
       const url = httpUrl(raw.url);
       const full = tidyTitle(field(raw.title));
-      if (!url || !full) continue;
+      if (!url || !full || full.length > 2048 || url.length > 8192) continue;
+      if (seen?.has(url)) continue;
+      seen?.add(url);
       const domain = field(raw.domain) || new URL(url).hostname;
       const title = withoutOutlet(full, domain);
       // GAL falls back to the file timestamp when it has no publication
       // date. Never give future or malformed dates a freshness boost.
       const date = field(raw.date);
-      const publishedAt = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/u.test(date) ? Date.parse(date) : NaN;
+      const publishedAt = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)$/u.test(date) ? Date.parse(date) : NaN;
       entries.push({
         ...(publishedAt > 0 && publishedAt < at && { publishedAt }),
         url,
@@ -196,7 +226,7 @@ export class Updater {
         summary: tidySummary(field(raw.desc), full),
         image: httpUrl(raw.image),
         domain,
-        language: languageName(field(raw.lang)),
+        language: metadata ? field(raw.lang) : languageName(field(raw.lang)),
         country: isPlaceless(url) ? "" : countryOf(domain, this.outlets ?? new Map()),
       });
     }
@@ -238,11 +268,3 @@ export function countryOf(domain: string, outlets: ReadonlyMap<string, string>):
 }
 
 const stamp = (time: number): string => new Date(time).toISOString().replace(/[-:T]/g, "").slice(0, 14);
-
-const download: GetFile = async (url) => {
-  const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-  if (response.ok) return Buffer.from(await response.arrayBuffer());
-  await response.body?.cancel();
-  if (response.status === 404) return null;
-  throw new Error(`HTTP ${response.status}`);
-};

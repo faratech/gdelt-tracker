@@ -16,7 +16,7 @@ async function poll(): Promise<void> {
   try {
     const latest = process.env.GDELT_RSS === "0" ? null : await announcedFile();
     await updater.update(latest);
-    void themes?.update(Date.now(), latest).catch(() => console.warn("GDELT topic data could not be refreshed."));
+    void themes?.refresh().catch(() => console.warn("GDELT topic data could not be refreshed."));
   } catch (error) {
     if (isDamaged(error)) {
       store.close();

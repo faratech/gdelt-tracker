@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { crc32, deflateRawSync, gunzipSync } from "node:zlib";
-import { KnowledgeFeed, readKnowledge, topicMask, type Knowledge } from "../src/server/knowledge.ts";
+import { downloads, MAX_FILE } from "../src/server/gdeltFiles.ts";
+import { announcedKnowledge, KnowledgeFeed, readKnowledge, topicMask, type Knowledge } from "../src/server/knowledge.ts";
 import { QUARTER } from "../src/server/store.ts";
 import { idOf } from "../src/shared/links.ts";
 import { sectionBit } from "../src/shared/sections.ts";
@@ -75,7 +76,7 @@ describe("GDELT Global Knowledge Graph topic votes", () => {
     const one = new KnowledgeFeed(store, send, get);
     await one.update(at + 3 * MINUTE);
     assert.equal(updates.length, 0);
-    await one.update(at + 4 * MINUTE, at + MINUTE);
+    await one.update(at + 4 * MINUTE, next);
     assert.equal(updates.at(-1)?.latest, next);
     assert.equal(updates.at(-1)?.topics.get(idOf(url)), sectionBit("technology"));
     assert.equal(notes.size, 1);
@@ -104,5 +105,44 @@ describe("GDELT Global Knowledge Graph topic votes", () => {
     await feed.update(at + QUARTER);
     assert.equal(attempts, 2);
     assert.equal(send.at(-1)?.topics.get(idOf(url)), sectionBit("world") | sectionBit("politics"));
+  });
+});
+
+describe("release information and shared GDELT downloads", () => {
+  it("only accepts recent interval ends from the GKG manifest", async () => {
+    const release = (text: string) => announcedKnowledge(at + 4 * MINUTE, async (url, options) => {
+      assert.equal(url, "https://data.gdeltproject.org/gdeltv2/lastupdate.txt");
+      assert.equal(options?.redirect, "error");
+      return new Response(text);
+    });
+    const line = (time: number) => `100 ${"a".repeat(32)} http://data.gdeltproject.org/gdeltv2/${stamp(time)}.gkg.csv.zip`;
+    assert.equal(await release("other data\n" + line(at + QUARTER) + "\r\n"), at + QUARTER);
+    assert.equal(await release(line(at)), at);
+    for (const item of [line(at + 2 * QUARTER), line(at - HOUR), line(at + MINUTE), line(at).replace("data.gdeltproject.org", "wrong.test"),
+      line(at).replace(".gkg.csv.zip", ".export.CSV.zip"), "x".repeat(2048) + "\n" + line(at)]) {
+      assert.equal(await release(item), null);
+    }
+  });
+
+  it("respects cached 404s for a bounded time, retries other misses and rejects oversized files", async () => {
+    let now = at, calls = 0;
+    const file = downloads(async (url, options) => {
+      assert.equal(options?.redirect, "error");
+      calls++;
+      if (url === "too big") return new Response("test", { headers: { "Content-Length": String(MAX_FILE + 1) } });
+      if (url === "missing") return new Response("missing", { status: 404 });
+      if (now >= at + 30_000) return new Response("data");
+      return new Response("missing", { status: 404, headers: { Age: "3570", "Cache-Control": "public, max-age=3600" } });
+    }, () => now);
+    assert.equal(await file("test"), null);
+    now += 29_000;
+    assert.equal(await file("test"), null);
+    assert.equal(calls, 1);
+    now += 1_000;
+    assert.equal((await file("test"))?.toString(), "data");
+    await file("missing");
+    await file("missing");
+    assert.equal(calls, 4);
+    await assert.rejects(file("too big"));
   });
 });

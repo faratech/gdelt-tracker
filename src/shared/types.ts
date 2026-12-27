@@ -152,6 +152,7 @@ export interface ServiceStatus {
   retentionDays: number;
   checkedAt: number | null;
   latestFile: number | null;
+  metadataBatches?: number;
   coveredFrom: number | null;
   translations: boolean;
   summaries: boolean;

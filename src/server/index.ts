@@ -221,6 +221,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         retentionDays: sample || archive ? retentionDays : 0,
         checkedAt: progress?.updatedAt ?? null,
         latestFile: progress?.latestFile ?? null,
+        metadataBatches: progress?.metadataBatches ?? 0,
         coveredFrom: progress?.coveredFrom ?? null,
         translations: !!translator,
         summaries: !!briefings,

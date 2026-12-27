@@ -3,7 +3,7 @@ import { idOf } from "../shared/links.ts";
 import { sectionBit, SECTIONS, type Section } from "../shared/sections.ts";
 import { HOUR } from "../shared/time.ts";
 import { QUARTER, type Store } from "./store.ts";
-import type { GetFile } from "./updater.ts";
+import { announcement, download, MAX_FILE, type GetFile } from "./gdeltFiles.ts";
 
 // https://data.gdeltproject.org/documentation/GDELT-Global_Knowledge_Graph_Codebook-V2.1.pdf
 // Select specific topics. The presence of a common tag such as LEADER,
@@ -19,7 +19,6 @@ const rules: Record<Section, RegExp> = {
   culture: /^TAX_FNCACT_(?:MUSICIAN|SINGER|ACTRESS|FILMMAKER|COMPOSER|NOVELIST|RAPPER|CELEBRITY|DANCER)S?$/u,
 };
 const names = Object.keys(SECTIONS) as Section[];
-const MAX_ZIP = 24 * 1024 ** 2;
 const MAX_TEXT = 112 * 1024 ** 2;
 const WINDOW = 13 * HOUR;
 const stamp = (time: number) => new Date(time).toISOString().replace(/\D/gu, "").slice(0, 14);
@@ -38,7 +37,7 @@ type Batch = { at: number; entries: [string, number][] };
  * No paths are extracted. Reject any other format and bound both sizes. */
 function csv(file: Buffer, at: number): Buffer {
   const bad = () => new Error("Invalid GDELT knowledge graph file.");
-  if (file.length < 32 || file.length > MAX_ZIP || file.readUInt32LE() !== 0x04034b50 ||
+  if (file.length < 32 || file.length > MAX_FILE || file.readUInt32LE() !== 0x04034b50 ||
     file.readUInt16LE(6) !== 0 || file.readUInt16LE(8) !== 8) throw bad();
   const size = file.readUInt32LE(18), inflated = file.readUInt32LE(22);
   const end = 30 + file.readUInt16LE(26);
@@ -81,25 +80,19 @@ export function readKnowledge(file: Buffer, at: number): Batch {
   return { at, entries: [...collected] };
 }
 
-async function download(url: string): Promise<Buffer | null> {
-  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(20_000) });
-  if (!response.ok || !response.body || Number(response.headers.get("content-length")) > MAX_ZIP) {
-    await response.body?.cancel();
-    if (response.status === 404) return null;
-    throw new Error("Knowledge graph currently unavailable.");
-  }
-  const reader = response.body.getReader();
-  const parts: Uint8Array[] = [];
-  for (let size = 0; ; ) {
-    const { done, value } = await reader.read();
-    if (done) return Buffer.concat(parts);
-    size += value.length;
-    if (size > MAX_ZIP) {
-      await reader.cancel();
-      throw new Error("Knowledge graph exceeds the file limit.");
+/** GKG has a separate release schedule. Its timestamp denotes the end
+ * of a quarter hour, which may still be ahead of the current clock.
+ * Never follow a manifest URL or probe future files based on GAL. */
+export async function announcedKnowledge(now: number, request = fetch): Promise<number | null> {
+  try {
+    const prefix = await announcement(endpoint + "lastupdate.txt", request);
+    const token = /^\d+ [a-f0-9]{32} https?:\/\/data\.gdeltproject\.org\/gdeltv2\/(\d{14})\.gkg\.csv\.zip\r?$/imu.exec(prefix)?.[1];
+    const current = Math.floor(now / QUARTER) * QUARTER;
+    for (const at of [current + QUARTER, current, current - QUARTER]) {
+      if (token === stamp(at)) return at;
     }
-    parts.push(value);
-  }
+  } catch { /* Unavailable announcements fall back to closed quarters. */ }
+  return null;
 }
 
 /** Cache a bounded, rotating set of compact topic batches in the archive.
@@ -126,14 +119,18 @@ export class KnowledgeFeed {
     this.send({ latest: Math.max(0, ...this.batches.keys()), batches: this.batches.size, topics });
   }
 
+  async refresh(now = Date.now()): Promise<void> {
+    const next = Math.floor(now / QUARTER) * QUARTER + QUARTER;
+    const announced = this.batches.has(next) ? next : await announcedKnowledge(now);
+    await this.update(now, announced);
+  }
+
   async update(now = Date.now(), announced: number | null = null): Promise<void> {
     if (this.running) return;
     this.running = true;
     try {
-      // GKG files use the end of the interval. A GAL batch at 12:01
-      // typically pairs with the 12:15 GKG, available before 12:15.
       const current = Math.floor(now / QUARTER) * QUARTER;
-      const latest = announced && announced > current && announced <= now ? current + QUARTER : current;
+      const latest = announced && announced % QUARTER === 0 && Math.abs(announced - current) <= QUARTER ? announced : current;
       let changed = false;
       for (const at of this.batches.keys()) if (at < latest - WINDOW) {
         this.batches.delete(at);
