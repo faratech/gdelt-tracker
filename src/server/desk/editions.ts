@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import type { NewsReport } from "../../shared/reports.ts";
 import { DAY, HOUR, MINUTE } from "../../shared/time.ts";
+import { Catalog, type CatalogFilter, type CatalogPage } from "./catalog.ts";
 import { Cache } from "../cache.ts";
 
 export type DelayReason = "sources" | "review" | "provider";
@@ -17,9 +18,12 @@ export interface Edition {
  * Replacing a story including its update history is one atomic transaction. */
 export class Editions {
   private readonly db: DatabaseSync;
+  private readonly catalog: Catalog;
   /** A list is read many times per edition. Cache misses as well as hits,
    * invalidate on writes and always check source removals in NewsDesk. */
   private readonly cache = new Cache<Edition | null>(256);
+  private generation = 0;
+  private checkAfter = 0;
 
   constructor(filename: string) {
     this.db = new DatabaseSync(filename);
@@ -45,9 +49,22 @@ export class Editions {
         id INTEGER PRIMARY KEY CHECK(id=1), until INTEGER NOT NULL
       ) STRICT;
     `);
+    this.catalog = new Catalog(this.db);
+  }
+
+  /** Detect operator corrections committed on another connection. The
+   * connection's own writes invalidate their individual keys below. */
+  private refresh(force = false): void {
+    const now = performance.now();
+    if (!force && now < this.checkAfter) return;
+    this.checkAfter = now + 1000;
+    const generation = Number(this.db.prepare("PRAGMA data_version").get()!.data_version);
+    if (generation !== this.generation) this.cache.clear();
+    this.generation = generation;
   }
 
   get(id: string): Edition | null {
+    this.refresh();
     const cached = this.cache.get(id, 60_000);
     if (cached !== undefined) return cached;
     const row = this.db.prepare("SELECT selection, fingerprints, report FROM editions WHERE id = ?").get(id);
@@ -80,6 +97,7 @@ export class Editions {
           selection=excluded.selection, fingerprints=excluded.fingerprints, report=excluded.report`).run(
         report.id, report.updatedAt, report.checkedAt, key, JSON.stringify(fingerprints), JSON.stringify(report),
       );
+      this.catalog.index(report);
       this.db.exec("COMMIT");
       return true;
     } catch (error) {
@@ -88,6 +106,11 @@ export class Editions {
     } finally {
       this.cache.delete(report.id);
     }
+  }
+
+  browse(filter: CatalogFilter, limit: number, visible: (id: string) => NewsReport | null): CatalogPage {
+    this.refresh(true);
+    return this.catalog.browse(filter, limit, visible);
   }
 
   latest(limit: number): NewsReport[] {
@@ -144,7 +167,17 @@ export class Editions {
   }
 
   expire(before: number): void {
-    if (this.db.prepare("DELETE FROM editions WHERE updated < ?").run(before).changes) this.cache.clear();
+    if (!this.db.prepare("SELECT 1 FROM editions WHERE updated < ? LIMIT 1").get(before)) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.catalog.expire(before);
+      this.db.prepare("DELETE FROM editions WHERE updated < ?").run(before);
+      this.db.exec("COMMIT");
+      this.cache.clear();
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   close(): void {

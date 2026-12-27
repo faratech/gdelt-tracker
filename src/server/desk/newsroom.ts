@@ -4,6 +4,8 @@ import { HOUR, MINUTE } from "../../shared/time.ts";
 import type { Article } from "../../shared/types.ts";
 import { Cache } from "../cache.ts";
 import { NewsError } from "../gdelt.ts";
+import type { CatalogFilter, CatalogPage } from "./catalog.ts";
+import type { Section } from "../../shared/sections.ts";
 import type { DelayReason, Edition, Editions } from "./editions.ts";
 import { candidates, collectEvidence, editionKey } from "./evidence.ts";
 import { located, type PlaceIndex } from "./location.ts";
@@ -18,6 +20,7 @@ export interface DeskOptions {
   allowed: (source: Pick<Article, "url" | "domain">) => boolean;
   now?: () => number;
   places?: () => PlaceIndex | undefined;
+  subjects?: (sources: Article[]) => Section[];
   rejected?: (category: string) => void;
 }
 
@@ -33,7 +36,8 @@ export class NewsDesk {
   private readonly unavailable: Cache<"empty" | "failed" | "busy" | "interrupted">;
   private readonly now: () => number;
   private active = 0;
-  private readonly presentations = new WeakMap<NewsReport, { places?: PlaceIndex; report: NewsReport }>();
+  private presentationPlaces?: PlaceIndex;
+  private presentations = new WeakMap<NewsReport, NewsReport>();
   private readonly waiting: (() => void)[] = [];
 
   constructor(options: DeskOptions) {
@@ -54,10 +58,14 @@ export class NewsDesk {
    * the article, its timestamps, or its update history. */
   private present(report: NewsReport): NewsReport {
     const places = this.options.places?.();
+    if (this.presentationPlaces !== places) {
+      this.presentationPlaces = places;
+      this.presentations = new WeakMap();
+    }
     const known = this.presentations.get(report);
-    if (known && known.places === places) return known.report;
+    if (known) return known;
     const result = located(report, places);
-    this.presentations.set(report, { places, report: result });
+    this.presentations.set(report, result);
     return result;
   }
 
@@ -67,7 +75,11 @@ export class NewsDesk {
   }
 
   latest(limit: number): NewsReport[] {
-    return this.options.editions.latest(limit + 10).filter((r) => this.visible(r)).slice(0, limit).map((r) => this.present(r));
+    return this.browse({}, limit).reports;
+  }
+
+  browse(filter: CatalogFilter, limit = 20): CatalogPage {
+    return this.options.editions.browse(filter, limit, (id) => this.get(id));
   }
 
   /** Background scheduling and article requests must compare the same set. */
@@ -195,7 +207,8 @@ export class NewsDesk {
           ...(previous?.updates ?? []),
         ].filter((entry, index) => index < HISTORY || ("correction" in entry && entry.correction)) : [];
         report = this.present({
-          ...body, id, ...(id && { slug: previous?.slug ?? slugOf(body.headline) }), sources: sources.filter((s) => used.has(s.id)), updates,
+          ...body, id, ...(id && this.options.subjects && { subjects: this.options.subjects(selected) }),
+          ...(id && { slug: previous?.slug ?? slugOf(body.headline) }), sources: sources.filter((s) => used.has(s.id)), updates,
           publishedAt: previous?.publishedAt ?? now, updatedAt: now, checkedAt: now, version: (previous?.version ?? 0) + 1,
         });
       }

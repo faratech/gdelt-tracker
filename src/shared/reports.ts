@@ -1,4 +1,5 @@
 import { slugOf } from "./links.ts";
+import type { Section } from "./sections.ts";
 
 /** Public attribution only. The body of a publisher's page stays in memory on the server. */
 export interface ReportSource {
@@ -49,6 +50,8 @@ export interface NewsReport extends ReportBody {
   /** Only public editions have a permanent address. */
   id: string | null;
   slug?: string;
+  /** News sections at publication, before live source groups change. */
+  subjects?: Section[];
   sources: ReportSource[];
   publishedAt: number;
   updatedAt: number;

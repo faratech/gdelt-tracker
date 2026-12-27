@@ -38,7 +38,7 @@ export async function correctEdition(
   const supporting = (s: ReportSource) => change.sources.includes(s.id);
   const prior = report.sources.filter((s) => !used.has(s.id) && !supporting(s));
   const corrected: NewsReport = {
-    ...body, id: report.id, slug: report.slug, sources: sources.filter((s) => used.has(s.id)),
+    ...body, id: report.id, ...(report.subjects && { subjects: report.subjects }), ...(report.slug && { slug: report.slug }), sources: sources.filter((s) => used.has(s.id)),
     publishedAt: report.publishedAt, updatedAt: now, checkedAt: now, version: report.version + 1,
     updates: [{ correction: true, at: now, text: "Correction. " + change.text, sources: sources.filter(supporting), ...(prior.length && { earlierSources: prior }) }, ...report.updates],
   };

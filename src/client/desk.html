@@ -23,9 +23,11 @@
   <a class="skip" href="#main">Skip to the news</a>
   <header>
     <div class="desk-brand"><a id="home" href="/"><svg class="brand" aria-hidden="true" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15"/><g fill="none" stroke-width="1.6" transform="rotate(25 16 16)"><ellipse cx="16" cy="16" rx="7" ry="14"/><path d="M2 16h28M4 9q12 4 24 0M4 23q12-4 24 0"/></g></svg>{{name}}</a></div>
-    <form id="search" role="search" action="/">
-      <label class="visually-hidden" for="q">Search the news</label>
-      <input id="q" name="q" type="search" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Search the news">
+    <form id="search" role="search" action="/reports">
+      <label class="visually-hidden" for="q">Search our articles</label>
+      <input id="q" name="q" type="search" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Search our articles" value="">
+      <!-- search section -->
+      <button type="submit" class="desk-submit" aria-label="Search our articles"><svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="6.75"/><path d="m16 16 5 5"/></svg></button>
     </form>
     <a class="back" href="/">Top stories</a>
   </header>

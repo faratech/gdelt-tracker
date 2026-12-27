@@ -247,6 +247,7 @@ test("the public news desk serves escaped, linkable reports without inferring fr
   report.sources[0].title = 'A "quote" <img src=x onerror=alert(1)>';
   report.happened[1].text = "An untrusted <script>fragment</script> inside a paragraph.";
   report.version = 2;
+  report.subjects = ["business"];
   report.updatedAt = report.checkedAt = now;
   report.updates = [{ at: now, text: "Repairs have been approved.", sources: report.sources.slice(0, 1) }];
   editions.save({ report, fingerprints: {}, key: "records" });
@@ -277,6 +278,37 @@ test("the public news desk serves escaped, linkable reports without inferring fr
   const home = await (await get("/reports")).text();
   assert.match(home, /href="\/reports\/abcd123\//);
   assert.doesNotMatch(home, /<script>void/);
+  assert.match(home, /action="\/reports"/);
+  assert.match(home, /href="\/reports\?view=latest"/);
+  assert.match(home, /href="\/reports\?section=technology"/);
+  const latest = await (await get("/reports?view=latest")).text();
+  assert.match(latest, /<h1>Latest articles<\/h1>/);
+  assert.match(latest, /rel="canonical" href="https:\/\/example.org\/reports\?view=latest"/);
+  const filed = await (await get("/reports?section=business")).text();
+  assert.match(filed, /<h1>Business<\/h1>/);
+  assert.match(filed, /name="section" value="business"/);
+  assert.match(filed, /href="\/reports.xml\?section=business"/);
+  assert.match(filed, /href="\/reports\/abcd123\//);
+  const hit = await (await get("/reports?section=business&q=untrusted")).text();
+  assert.match(hit, /name="robots" content="noindex"/);
+  assert.match(hit, /value="untrusted"/);
+  assert.match(hit, /&#60;script&#62;fragment/);
+  assert.match(hit, /href="\/\?q=untrusted"/);
+  assert.doesNotMatch(hit, /<script>fragment/);
+  const query = '"><script>alert(7)</script>';
+  const escaped = await (await get("/reports?q=" + encodeURIComponent(query))).text();
+  assert.doesNotMatch(escaped, /<script>alert/);
+  assert.match(escaped, /&#34;&#62;&#60;script&#62;/);
+  for (const key of ["section=health", "q=outlet1", "q=onerror", "q=approved"]) {
+    const missing = await (await get("/reports?" + key)).text();
+    assert.doesNotMatch(missing, /href="\/reports\/abcd123\//);
+    assert.match(missing, /No published articles/);
+  }
+  assert.equal((await get("/reports?before=oops")).status, 400);
+  assert.equal((await get("/reports?section=__proto__")).status, 400);
+  assert.equal((await get("/reports?section=politics", { method: "HEAD" })).status, 200);
+  assert.match(await (await get("/reports.xml?section=business")).text(), /<guid>https:\/\/example.org\/reports\/abcd123\//);
+  assert.doesNotMatch(await (await get("/reports.xml?section=politics")).text(), /<item>/);
   const rss = await (await get("/reports.xml")).text();
   assert.match(rss, /<guid>https:\/\/example.org\/reports\/abcd123\//);
   assert.doesNotMatch(rss, /<script>void/);

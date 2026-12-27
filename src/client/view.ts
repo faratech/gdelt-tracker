@@ -289,6 +289,11 @@ export class PageView {
         today.parentElement!.title = "Browse news by date";
       }
     }
+    const archive = document.querySelector<HTMLAnchorElement>("#article-search");
+    if (archive) {
+      archive.hidden = !state.newsDesk || state.view !== "search" || !state.query.q;
+      if (!archive.hidden) archive.href = "/reports?" + new URLSearchParams({ q: state.query.q });
+    }
     const filter = state.view === "search" ? filterLabel(state.query) : "";
     el.queryInfo.hidden = !filter;
     if (filter) el.queryInfo.textContent = `${filter} · Edit search`;

@@ -590,6 +590,8 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
         reviewed: [id], points: [{ text: "The operator has halted ferry trips through Thursday.", sources: [id] }],
       } }));
       await open(page, "/?q=earthquake");
+      await page.locator("#article-search").waitFor();
+      assert.equal(await page.locator("#article-search").getAttribute("href"), "/reports?q=earthquake");
       await page.locator(".story .summarize").first().click();
       await page.locator(".brief-points .citations a").waitFor();
       assert.match(await page.locator(".brief-basis").textContent(), /Short brief.*No readable article text/);

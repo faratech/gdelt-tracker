@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzip } from "node:zlib";
+import { catalogFilter } from "./desk/catalog.ts";
 import { briefLocation } from "./desk/location.ts";
 import { coverage } from "../shared/coverage.ts";
 import { Metrics } from "./metrics.ts";
@@ -18,7 +19,7 @@ import type { PublisherCounts, ServiceStatus } from "../shared/types.ts";
 import { findCountry } from "../shared/countries.ts";
 import { keywordProblem, type SearchQuery } from "../shared/query.ts";
 import { storyIn } from "../shared/links.ts";
-import { isSection, type Section } from "../shared/sections.ts";
+import { classify, isSection, type Section } from "../shared/sections.ts";
 import { DAY, HOUR, isTimespan, MINUTE, TIMESPANS } from "../shared/time.ts";
 import type { Article, CountsResponse, ErrorResponse, NewsResponse, StoryResponse, TopicsResponse, TopResponse } from "../shared/types.ts";
 import { GdeltClient, NewsError } from "./gdelt.ts";
@@ -85,6 +86,7 @@ const briefings = configuredBriefing(env);
 const service = env.NEWS_DESK === "1" && !sample ? openDesk({
   briefings, folder: newsFolder, site, removals, pages, top,
   places: () => archive?.knowledge?.places,
+  subjects: (group) => classify(group, archive?.knowledge?.topics, archive?.webNgrams?.signals).map((vote) => vote.section),
   perHour: !env.NEWS_DESK_PER_HOUR || env.NEWS_DESK_PER_HOUR === "auto" ? null : intFromEnv("NEWS_DESK_PER_HOUR", 0),
   days: intFromEnv("STORY_DAYS", 365),
 }) : null;
@@ -253,10 +255,13 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       if (!site.open || !pages) break;
       limit(quickLimiter, req);
       return sendText(req, res, 200, "application/xml; charset=utf-8", sitemap(pages.latest(MAX_IN_SITEMAP), pages.days(), removals, originOf(req, site, trustProxy), service?.desk.latest(200)));
-    case "/reports.xml":
+    case "/reports.xml": {
       if (!service) break;
       limit(quickLimiter, req);
-      return sendText(req, res, 200, "application/rss+xml; charset=utf-8", reportsFeed(service.desk.latest(MAX_IN_FEED), originOf(req, site, trustProxy), site));
+      const { section } = catalogFilter(url.searchParams) ?? {};
+      const feed = service.desk.browse({ section }, MAX_IN_FEED);
+      return sendText(req, res, 200, "application/rss+xml; charset=utf-8", reportsFeed(feed.reports, originOf(req, site, trustProxy), site, section));
+    }
     case "/day":
       if (!pages) break;
       if (sample) await sampleTop(null);
@@ -281,9 +286,11 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     if (id && !report) throw new NewsError("not_found", "This report is no longer available.");
     const { html = "", policy = "" } = assets.get("/desk.html") ?? {};
     setPagePolicy(res, policy);
-    const recent = report ? service.desk.latest(4) : service.editor.frontPage();
+    const filter = report ? undefined : catalogFilter(url.searchParams);
+    const archivePage = filter && service.desk.browse(filter);
+    const recent = report ? service.desk.latest(4) : archivePage?.reports ?? service.editor.frontPage();
     return sendText(req, res, 200, "text/html; charset=utf-8", deskPage(
-      html, site, originOf(req, site, trustProxy), recent, report, report ? undefined : service.editor.coverage(),
+      html, site, originOf(req, site, trustProxy), recent, report, report || archivePage ? undefined : service.editor.coverage(), archivePage,
     ));
   }
   const name = storyIn(url.pathname);

@@ -30,6 +30,14 @@ if (share && (nativeShare || navigator.clipboard)) {
 
 // Announce newly published editions without moving the reader's place.
 // The status endpoint contains only public counts and timestamps.
+// Keep the active category visible in the horizontal mobile navigation.
+const sections = document.querySelector<HTMLElement>(".desk-sections");
+const selectedSection = sections?.querySelector<HTMLElement>("[aria-current]");
+if (sections && selectedSection) {
+  sections.scrollLeft = selectedSection.getBoundingClientRect().left - sections.getBoundingClientRect().left
+    - (sections.clientWidth - selectedSection.offsetWidth) / 2;
+}
+
 const board = document.querySelector<HTMLElement>(".desk-coverage");
 const refresh = board?.querySelector("a");
 if (board && refresh) {
