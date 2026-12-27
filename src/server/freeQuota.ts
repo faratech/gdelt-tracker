@@ -3,7 +3,9 @@ import { NewsError } from "./gdelt.ts";
 
 const RPM = 20;
 const STANDARD = 3; // writer, copy editor and independent evidence decision
-export const ARTICLE_CALL_LIMIT = STANDARD + 1; // a single repair or unusable-response retry
+// One optional line edit and one unusable-response retry, plus a single
+// writer revision and a separate full decision if the first check fails.
+export const ARTICLE_CALL_LIMIT = STANDARD + 1 + 1 + 2;
 const utcDay = (t: number) => Math.floor(t / DAY) * DAY;
 export type Priority = "front" | "update" | "lead" | "section";
 
@@ -89,6 +91,9 @@ export class FreeQuota {
   }
 
   private nextMinute(now: number, needed: number, rpm = RPM): number {
+    // A partial recovery minute may be smaller than the reservation for
+    // two simultaneous jobs. A nonnegative array index is not a deadline.
+    if (needed > rpm) return MINUTE;
     const at = this.calls.at(-(rpm - needed + 1));
     return at === undefined ? 0 : Math.max(0, at + MINUTE - now);
   }
@@ -112,9 +117,10 @@ export class FreeQuota {
     };
     const left = this.date + DAY - now;
     if (remaining < STANDARD + running * ARTICLE_CALL_LIMIT) return this.counter ? left : Math.min(left, MINUTE);
-    // Make room for one first edition with a possible repair, plus one
-    // comparison per story when the reporting changes.
-    const page = (ARTICLE_CALL_LIMIT + 1) * front;
+    // Pace against the usual three passes plus one repair allowance and
+    // one comparison per story. The larger worst-case reservation applies
+    // to simultaneous jobs, not a license to spend more of the day up front.
+    const page = (STANDARD + 2) * front;
     const reserve = priority === "front" ? page : priority === "section" ? 0 : Math.max(0, page - STANDARD * missing);
     const burst = Math.min(reserve, Math.floor(limit / 2));
     const paced = limit - burst;
@@ -141,8 +147,8 @@ export class FreeQuota {
     // If another app spent much of the day’s quota, a fixed UTC target
     // could otherwise starve the front page for hours. Space the remaining
     // stories using the actual calls spent. An unchanged story costs
-    // one comparison, a published story normally three calls, a repair
-    // four. Never carry forward debt for more than one full job.
+    // one comparison, a standard story three, a revised one
+    // five to seven. Never carry forward debt for more than one full job.
     const interval = left / remaining;
     let due = 0;
     for (const at of this.calls.slice(-ARTICLE_CALL_LIMIT)) due = Math.max(due, at) + interval;

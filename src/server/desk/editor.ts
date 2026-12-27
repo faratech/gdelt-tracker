@@ -268,7 +268,7 @@ export class Editor {
     try {
       const result = await desk.request(id, articles, undefined, job.rotate ? failures : 0);
       if (!result) issue = "sources";
-      else if (result.checkedAt < now || (!this.closed && editions.get(id)?.key !== key)) issue = desk.delay(key);
+      else if (result.checkedAt < now || (!this.closed && editions.get(id)?.key !== key)) issue = desk.delay(id, key);
     } catch (error) {
       if (!(error instanceof NewsError)) throw error;
       issue = error instanceof Unpublished ? "review" : "provider";

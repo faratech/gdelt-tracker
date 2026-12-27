@@ -278,6 +278,8 @@ test("the public news desk serves escaped, linkable reports without inferring fr
   const home = await (await get("/reports")).text();
   assert.match(home, /href="\/reports\/abcd123\//);
   assert.doesNotMatch(home, /<script>void/);
+  assert.match(home, /check the entire revised article again before publishing/);
+  assert.doesNotMatch(home, /article_revision|publication_check|approved the museum|corrections":/);
   assert.match(home, /action="\/reports"/);
   assert.match(home, /href="\/reports\?view=latest"/);
   assert.match(home, /href="\/reports\?section=technology"/);

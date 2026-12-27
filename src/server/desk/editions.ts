@@ -63,8 +63,8 @@ export class Editions {
     this.generation = generation;
   }
 
-  get(id: string): Edition | null {
-    this.refresh();
+  get(id: string, force = false): Edition | null {
+    this.refresh(force);
     const cached = this.cache.get(id, 60_000);
     if (cached !== undefined) return cached;
     const row = this.db.prepare("SELECT selection, fingerprints, report FROM editions WHERE id = ?").get(id);
@@ -117,8 +117,9 @@ export class Editions {
   }
 
   latest(limit: number): NewsReport[] {
+    this.refresh(true);
     const rows = this.db.prepare("SELECT id FROM editions ORDER BY updated DESC, id LIMIT ?").all(limit);
-    return rows.map((r) => this.get(String(r.id))!.report);
+    return rows.flatMap((r) => this.get(String(r.id))?.report ?? []);
   }
 
   callsSince(since: number): number[] {

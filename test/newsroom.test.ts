@@ -170,6 +170,69 @@ describe("developing reports", () => {
     assert.equal(await blocked.request("none", [article(11)]), null);
   });
 
+  it("returns an intervening correction or withdrawal even when the refresh fails or finds no articles", async (t) => {
+    const folder = mkdtempSync(join(tmpdir(), "desk-race-"));
+    const editions = new Editions(join(folder, "reports.db"));
+    const operator = new Editions(join(folder, "reports.db"));
+    t.after(() => { operator.close(); editions.close(); rmSync(folder, { recursive: true, force: true }); });
+    for (const mode of ["withheld", "unavailable", "removed"]) {
+      const report = sampleReport(mode);
+      const entry = { report, key: "original", fingerprints: {} };
+      editions.save(entry);
+      const started = Promise.withResolvers<void>();
+      const proceed = Promise.withResolvers<void>();
+      const desk = new NewsDesk({ editions, allowed, read: async (a) => {
+        started.resolve();
+        await proceed.promise;
+        return mode === "unavailable" ? null : read(a);
+      }, write: async () => { throw new Unpublished("insufficient_evidence"); } });
+      const pending = desk.request(mode, sources);
+      await started.promise;
+      if (mode === "removed") operator.expire(at + 1);
+      else operator.save({ ...entry, report: { ...report, version: 2, headline: "Corrected ferry story", updatedAt: at + 1 } });
+      proceed.resolve();
+      const found = await pending;
+      if (mode === "removed") assert.equal(found, null);
+      else assert.equal(found?.headline, "Corrected ferry story");
+    }
+  });
+
+  it("shares one job per selection, then compares new sources that arrived during a review", async (t) => {
+    const editions = new Editions(":memory:");
+    t.after(() => editions.close());
+    const release = Promise.withResolvers<void>();
+    let calls = 0;
+    const desk = new NewsDesk({ editions, read, allowed, write: async (...args) => {
+      calls++;
+      await release.promise;
+      return write(...args);
+    } });
+    const initial = desk.request("developing", sources);
+    const changed = [article(8), ...sources];
+    const second = desk.request("developing", changed);
+    const third = desk.request("developing", changed);
+    release.resolve();
+    assert.equal((await initial)?.version, 1);
+    assert.equal((await second)?.version, 2);
+    assert.deepEqual(await second, await third);
+    assert.equal(calls, 2);
+    assert.equal(editions.get("developing")?.key, editionKey(desk.sources(changed)));
+  });
+
+  it("isolates an unsuccessful private draft from public news desk work on the same reports", async (t) => {
+    const editions = new Editions(":memory:");
+    t.after(() => editions.close());
+    let calls = 0;
+    const desk = new NewsDesk({ editions, read, allowed, write: async (...args) => {
+      if (!calls++) throw new Unpublished("insufficient_evidence");
+      return write(...args);
+    } });
+    await assert.rejects(desk.request(null, sources), Unpublished);
+    await assert.rejects(desk.request(null, sources), Unpublished);
+    assert.equal((await desk.request("public", sources))?.version, 1);
+    assert.equal(calls, 2);
+  });
+
   it("never publishes a private selection, or silently adds outlets that a reader filtered out", async (t) => {
     const editions = new Editions(":memory:");
     t.after(() => editions.close());
@@ -325,8 +388,7 @@ describe("automatic Top stories coverage", () => {
     quota.persist(editions);
     const desk = new NewsDesk({ editions, read, allowed, now, write: async (...args) => {
       generations++;
-      quota.take();
-      quota.take();
+      for (let i = 0; i < 3; i++) quota.take();
       return write(...args);
     } });
     const editor = new Editor({ desk, editions, quota, perHour: null, days: 7, idFor, now });
@@ -339,12 +401,12 @@ describe("automatic Top stories coverage", () => {
     assert.deepEqual(editor.coverage(), { top: 30, published: 0, queued: 30, checking: 0, waiting: 0, updating: 0, latest: 0 });
     for (let i = 0; i < 30; i++) {
       await editor.work();
-      time += 7500;
+      time += 15_000;
     }
-    assert.deepEqual(editor.coverage(), { top: 30, published: 30, queued: 0, checking: 0, waiting: 0, updating: 0, latest: time - 7500 });
+    assert.deepEqual(editor.coverage(), { top: 30, published: 30, queued: 0, checking: 0, waiting: 0, updating: 0, latest: time - 15_000 });
     assert.equal(Object.keys(editor.previews(groups)).length, 30);
     assert.equal(desk.get("s30"), null);
-    assert.equal(editions.callsSince(at).length, 60);
+    assert.equal(editions.callsSince(at).length, 90);
     await editor.work();
     assert.ok(desk.get("s30"));
     assert.deepEqual(editor.frontPage().map((r) => r.id), groups.slice(0, 31).map((_, i) => "s" + i));
@@ -361,7 +423,7 @@ describe("automatic Top stories coverage", () => {
     time += HOUR;
     await editor.work();
     assert.equal(generations, 32);
-    assert.equal(editions.callsSince(at).length, 64);
+    assert.equal(editions.callsSince(at).length, 96);
   });
 
   it("lets a changed story through when missing first editions are all retries", async (t) => {

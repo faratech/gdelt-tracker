@@ -41,3 +41,15 @@ export function sampleReport(id: string | null = "harbour"): NewsReport {
   const sources = [reference(article(1)), reference(article(2))];
   return { id, ...bodyFor(sources), version: 1, sources, publishedAt: at, updatedAt: at, checkedAt: at, updates: [] };
 }
+
+export function decisionResponse(cases: Record<string, { claim: string }>, rejected: string[] = []) {
+  return Object.fromEntries(Object.entries(cases).map(([id, { claim }]) => {
+    const control = claim.includes("approved the museum");
+    const detail = rejected.find((term) => claim.includes(term));
+    if (!control && !detail) return [id, "supported"];
+    return [id, {
+      verdict: "hold", phrase: control ? "approved the museum" : detail, problem: control ? "Museum vote was postponed." : `Evidence omits "${detail}": the claim overstates it.`,
+      fix: control ? "Remove museum approval." : `Remove or correct the detail about ${detail}.`,
+    }];
+  }));
+}

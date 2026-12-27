@@ -27,10 +27,11 @@ export interface DeskOptions {
 const busy = () => new NewsError("upstream_busy", "The news desk is busy. Try again shortly.", 15);
 const isBody = (source: ReportSource) => source.access === "article" || source.access === "passages";
 const HISTORY = 12;
+const attemptKey = (id: string | null, key: string) => `${id ?? ""}:${key}`;
 
 export class NewsDesk {
   private readonly options: DeskOptions;
-  private readonly pending = new Map<string, Promise<NewsReport | null>>();
+  private readonly pending = new Map<string, { key: string; task: Promise<NewsReport | null> }>();
   private readonly privateReports: Cache<NewsReport>;
   private readonly observed: Cache<{ key: string; ids: Set<string> }>;
   private readonly unavailable: Cache<"empty" | "failed" | "busy" | "interrupted">;
@@ -57,6 +58,7 @@ export class NewsDesk {
    * A late-arriving location can enrich an old headline without changing
    * the article, its timestamps, or its update history. */
   private present(report: NewsReport): NewsReport {
+    if (report.location !== undefined) return report;
     const places = this.options.places?.();
     if (this.presentationPlaces !== places) {
       this.presentationPlaces = places;
@@ -69,8 +71,8 @@ export class NewsDesk {
     return result;
   }
 
-  get(id: string): NewsReport | null {
-    const result = this.options.editions.get(id);
+  get(id: string, force = false): NewsReport | null {
+    const result = this.options.editions.get(id, force);
     return result && this.visible(result.report) ? this.present(result.report) : null;
   }
 
@@ -112,8 +114,8 @@ export class NewsDesk {
 
   /** A failed refresh gives the reader the last good story. The editor
    * still needs to distinguish missing evidence from a provider interruption. */
-  delay(key: string): DelayReason {
-    const issue = this.unavailable.get(key, 5 * MINUTE);
+  delay(id: string, key: string): DelayReason {
+    const issue = this.unavailable.get(attemptKey(id, key), 5 * MINUTE);
     if (issue === "empty") return "sources";
     return issue === "failed" ? "review" : "provider";
   }
@@ -137,7 +139,13 @@ export class NewsDesk {
     const key = editionKey(selected);
     const lock = id ?? `selection:${key}`;
     const job = this.pending.get(lock);
-    if (job) return job;
+    if (job) {
+      if (job.key === key) return job.task;
+      // A newer selection must compare against the outcome of the active
+      // check. All readers with that selection share one follow-up job.
+      const follow = () => this.request(id, articles, before, round);
+      return job.task.then(follow, follow);
+    }
     const record = id ? this.options.editions.get(id) : null;
     const last = record && this.visible(record.report) ? { ...record, report: this.present(record.report) } : null;
     if (!selected.length) return last?.report ?? null;
@@ -146,9 +154,10 @@ export class NewsDesk {
       const cached = this.privateReports.get(key, 30 * MINUTE);
       if (cached && this.visible(cached)) return cached;
     }
-    const problem = this.unavailable.get(key, 5 * MINUTE);
+    const attempt = attemptKey(id, key);
+    const problem = this.unavailable.get(attempt, 5 * MINUTE);
     if (problem === "empty") return last?.report ?? null;
-    if (problem && this.unavailable.get(key, MINUTE)) {
+    if (problem && this.unavailable.get(attempt, MINUTE)) {
       if (last) return last.report;
       if (problem === "failed") throw new Unpublished("recent_failure");
       throw busy();
@@ -160,11 +169,14 @@ export class NewsDesk {
     before?.();
     const task = this.prepare(id, key, selected, last, round, record?.report.updatedAt ?? 0).catch((error: unknown) => {
       this.options.rejected?.(error instanceof Unpublished ? error.category : error instanceof NewsError ? error.code : "internal");
-      this.unavailable.set(key, error instanceof Unpublished ? "failed" : error instanceof NewsError && error.code === "upstream_busy" ? "busy" : "interrupted");
-      if (last && this.visible(last.report)) return last.report;
+      this.unavailable.set(attempt, error instanceof Unpublished ? "failed" : error instanceof NewsError && error.code === "upstream_busy" ? "busy" : "interrupted");
+      // An operator can correct or remove a story on another connection
+      // while the provider is working. Never resurrect a captured edition.
+      const current = id ? this.get(id, true) : null;
+      if (current || last) return current;
       throw error;
     }).finally(() => this.pending.delete(lock));
-    this.pending.set(lock, task);
+    this.pending.set(lock, { key, task });
     return task;
   }
 
@@ -178,8 +190,8 @@ export class NewsDesk {
       const previous = last?.report ?? null;
       const bodies = material.filter((m) => isBody(m.source));
       if (bodies.length < (previous && fullCount(previous.sources) > 1 ? 2 : 1)) {
-        this.unavailable.set(key, "empty");
-        return previous && this.visible(previous) ? previous : null;
+        this.unavailable.set(attemptKey(id, key), "empty");
+        return id ? this.get(id, true) : null;
       }
       const valid = () => material.every((e) => allowed(e.source)) && (!previous || this.visible(previous));
       if (!valid()) return null;
@@ -190,7 +202,7 @@ export class NewsDesk {
         ...Object.entries(last?.fingerprints ?? {}).filter(([id]) => !bodies.some((m) => m.source.id === id)),
         ...bodies.map((m) => [m.source.id, m.fingerprint]),
       ].slice(-96));
-      const draft = fresh.size ? await write(material, previous, fresh, selected.map((a) => a.title)) : null;
+      const draft = fresh.size ? await write(material, previous, fresh, selected.map((a) => a.title), this.options.places?.()) : null;
       if (!valid()) return null;
       const now = this.now();
       let report: NewsReport;
@@ -206,17 +218,17 @@ export class NewsDesk {
           { text: change.text, at: now, sources: sources.filter((s) => change.sources.includes(s.id)) },
           ...(previous?.updates ?? []),
         ].filter((entry, index) => index < HISTORY || ("correction" in entry && entry.correction)) : [];
-        report = this.present({
-          ...body, id, ...(id && this.options.subjects && { subjects: this.options.subjects(selected) }),
+        report = {
+          ...body, location: body.location ?? null, id, ...(id && this.options.subjects && { subjects: this.options.subjects(selected) }),
           ...(id && { slug: previous?.slug ?? slugOf(body.headline) }), sources: sources.filter((s) => used.has(s.id)), updates,
           publishedAt: previous?.publishedAt ?? now, updatedAt: now, checkedAt: now, version: (previous?.version ?? 0) + 1,
-        });
+        };
       }
       if (id) {
         if (!editions.save({ report, key, fingerprints }, expected)) return this.get(id);
         this.observed.set(id, { key, ids: new Set(selected.map((a) => idOf(a.url))) });
       } else this.privateReports.set(key, report);
-      this.unavailable.delete(key);
+      this.unavailable.delete(attemptKey(id, key));
       return report;
     } finally {
       const next = this.waiting.shift();

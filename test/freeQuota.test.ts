@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DAY, MINUTE } from "../src/shared/time.ts";
 import { Editions } from "../src/server/desk/editions.ts";
-import { FreeQuota } from "../src/server/freeQuota.ts";
+import { ARTICLE_CALL_LIMIT, FreeQuota } from "../src/server/freeQuota.ts";
 import { NewsError } from "../src/server/gdelt.ts";
 import { at } from "./deskFixtures.ts";
 
@@ -21,10 +21,12 @@ describe("using the free router throughout the day", () => {
     };
     let quota = newQuota();
     await quota.refresh();
-    for (let i = 0; i < 15; i++) quota.take();
+    for (let i = 0; i < 20 - ARTICLE_CALL_LIMIT; i++) quota.take();
     assert.equal(quota.wait("front", 30, 0), 0);
     assert.equal(quota.wait("front", 30, 1), MINUTE);
-    for (let i = 0; i < 5; i++) quota.take();
+    quota.take();
+    assert.equal(quota.wait("front", 30, 0), MINUTE);
+    for (let i = 1; i < ARTICLE_CALL_LIMIT; i++) quota.take();
     assert.throws(() => quota.take(), busy);
     time += 30_000;
     quota = newQuota();
@@ -141,7 +143,7 @@ describe("using the free router throughout the day", () => {
     assert.equal(quota.wait("update", 30, 0, 0), 0);
   });
 
-  it("leaves room for the last evidence check and one possible retry per active story", async () => {
+  it("leaves room for a correction, a recheck and one possible retry per active story", async () => {
     const minute = new FreeQuota(async () => snapshot(1000), () => at);
     await minute.refresh();
     for (let i = 0; i < 13; i++) minute.take();
@@ -192,6 +194,8 @@ describe("using the free router throughout the day", () => {
     const quota = new FreeQuota(async () => null, () => time);
     quota.pause(new Response(null, { status: 429 }));
     time += MINUTE + 1000;
+    assert.equal(quota.wait("front", 30, 0), 0);
+    assert.equal(quota.wait("front", 30, 1), MINUTE);
     for (let i = 0; i < 8; i++) quota.take();
     assert.equal(quota.wait("front", 30, 0), MINUTE);
     quota.take();

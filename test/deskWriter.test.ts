@@ -5,7 +5,7 @@ import { copyNotes } from "../src/server/desk/copy.ts";
 import { unsupportedAttribution } from "../src/server/desk/attribution.ts";
 import { parseDraft, reporter, Unpublished, type Complete } from "../src/server/desk/writer.ts";
 import { NewsError } from "../src/server/gdelt.ts";
-import { article, evidence, headline, sampleReport, submission } from "./deskFixtures.ts";
+import { article, decisionResponse, evidence, headline, sampleReport, submission } from "./deskFixtures.ts";
 
 const material = [evidence(article(1)), evidence(article(2))];
 const fresh = new Set(material.map((m) => m.source.id));
@@ -20,8 +20,7 @@ const sequence = (...responses: unknown[]) => {
     if ((body.response_format as { json_schema?: { name: string } })?.json_schema?.name === "publication_check") {
       decisions.push(body);
       const cases = JSON.parse((body.messages as {content: string}[])[1]!.content) as Record<string, { claim: string }>;
-      return JSON.stringify(Object.fromEntries(Object.entries(cases).map(([id, c]) =>
-        [id, c.claim.startsWith("The council approved the museum") ? "hold" : "supported"])));
+      return JSON.stringify(decisionResponse(cases));
     }
     requests.push(body);
     const reply = responses.shift();
@@ -157,6 +156,27 @@ describe("source-grounded news writing", () => {
     assert.equal(result(), undefined);
     inputs[0]!.text = inputs[1]!.text.replace("state on", "State University on");
     assert.equal(result(), undefined);
+  });
+
+  it("keeps headline-only leads out of the numbered evidence at every step", async () => {
+    const extra = evidence(article(3, "An unconfirmed headline only the matcher saw"));
+    extra.source.access = "headline";
+    extra.text = "";
+    const selected = [material[0]!, extra, material[1]!];
+    const { write, requests, decisions } = sequence(submission(), approval);
+    const draft = await write(selected, null, fresh);
+    assert.deepEqual(draft?.body.happened[1]!.sources, [material[1]!.source.id]);
+    assert.doesNotMatch(JSON.stringify([...requests, ...decisions]), /unconfirmed headline|outlet3/u);
+    for (const ids of [[1, 1], [1, 2, 3], [1, 2], [2]]) {
+      const input = submission();
+      input.happened[0]!.sources = ids;
+      input.happened[1]!.sources = [3];
+      input.next[0]!.sources = [3];
+      assert.throws(() => parseDraft(JSON.stringify(input), selected, null, fresh));
+    }
+    const missing = sequence();
+    await assert.rejects(missing.write([extra], null, new Set()), Unpublished);
+    assert.equal(missing.requests.length, 0);
   });
 
   it("asks for a separate summary and edits its citations in the same two passes", async () => {
@@ -506,7 +526,10 @@ describe("source-grounded news writing", () => {
     assert.equal(written?.body.matters[0]?.text, second);
     const request = JSON.stringify(test.requests[2]!.messages);
     assert.match(request, /edit_2/);
-    assert.doesNotMatch(request, /Shipyard officials|Crews are due back/);
+    assert.doesNotMatch(request, /Crews are due back/);
+    const data = JSON.parse((test.requests[2]!.messages as {content: string}[])[1]!.content);
+    assert.ok(data.edit_1.evidence.every((s: string) => s.startsWith("outlet2.example:")));
+    assert.ok(data.edit_2.evidence.every((s: string) => s.startsWith("outlet1.example:")));
     const swapped = { edit_1: edits.edit_2, edit_2: edits.edit_1 };
     await assert.rejects(sequence(draft, approval, swapped).write(material, null, fresh), Unpublished);
     await assert.rejects(sequence(draft, approval, { edit_1: edits.edit_1 }).write(material, null, fresh), Unpublished);

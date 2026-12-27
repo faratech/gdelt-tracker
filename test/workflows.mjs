@@ -532,7 +532,11 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
         assert.equal(request.headers().authorization, undefined);
         if (request.method() === "GET") {
           assert.equal(url.searchParams.get("since"), String(report.updatedAt));
-          return route.fulfill({ json: { report: { ...report, updatedAt: report.updatedAt + 1, version: 3 } } });
+          if (calls.length === 4) return; // Simulate one stalled passive read.
+          const updates = calls.length > 4 ? [
+            { correction: true, at: report.updatedAt + 1, text: "Correction. The inspection was on Friday.", sources: report.sources },
+          ] : report.updates;
+          return route.fulfill({ json: { report: { ...report, updates, updatedAt: report.updatedAt + 1, version: 3 } } });
         }
         assert.equal(request.headers()["x-gdelt-request"], "summary");
         assert.equal(request.postData(), null);
@@ -569,6 +573,18 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       await dialog.waitFor({ state: "hidden" });
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
       assert.deepEqual(calls, ["POST", "GET"]);
+
+      await page.locator(".story .summarize").first().click();
+      await dialog.locator(".news-report").waitFor();
+      const timeout = page.waitForEvent("requestfailed", {
+        predicate: (request) => request.url().includes("/api/report?") && request.method() === "GET",
+      });
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await timeout;
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await dialog.getByText("Read the corrected edition", { exact: false }).waitFor();
+      assert.match(await dialog.locator(".revision-notice").textContent(), /A correction is available/);
+      assert.deepEqual(calls, ["POST", "GET", "POST", "GET", "GET"]);
     }],
 
     ["a search keeps its source selection private and labels the brief when full text is unavailable", {}, async (page) => {

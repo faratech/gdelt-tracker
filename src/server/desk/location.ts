@@ -114,8 +114,8 @@ interface Area {
 /** Geographic hints help disambiguate a place already named by an
  * attributed lead. A mentioned capital, sports team, company name or
  * publisher address alone is insufficient. Preserve distance and bearing. */
-export function located(report: NewsReport, places?: PlaceIndex): NewsReport {
-  if (report.location || !report.happened.length) return report;
+export function inferLocation(report: ReportBody & Pick<NewsReport, "sources">, places?: PlaceIndex): ReportParagraph | undefined {
+  if (!report.happened.length) return;
   const lead = opening(report).summary;
   const context = [report.headline, ...report.happened.map((p) => p.text)].join("\n");
   // Some older leads describe a journey or a response before identifying
@@ -166,6 +166,13 @@ export function located(report: NewsReport, places?: PlaceIndex): NewsReport {
       }
     }
   }
+  return location;
+}
+
+/** Preserve legacy hints without changing a new edition after review. */
+export function located(report: NewsReport, places?: PlaceIndex): NewsReport {
+  if (report.location !== undefined) return report;
+  const location = inferLocation(report, places);
   return location ? { ...report, location } : report;
 }
 

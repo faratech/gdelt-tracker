@@ -1,3 +1,4 @@
+import { reportSentences } from "./sentences.ts";
 import { slugOf } from "./links.ts";
 import type { Section } from "./sections.ts";
 
@@ -28,8 +29,9 @@ export interface ReportParagraph {
 export type ReportBody = Record<Exclude<keyof typeof sections, "background">, ReportParagraph[]> & {
   /** Include context only when the reporting establishes it. */
   background?: ReportParagraph[];
-  /** Event site or affected area, never the location of a publisher. */
-  location?: ReportParagraph;
+  /** A checked event site, or null when the desk found none. Older
+   * editions omit this field and may still use geographic hints. */
+  location?: ReportParagraph | null;
   headline: string;
   /** Older editions use their first cited paragraph as a standfirst. */
   summary?: ReportParagraph;
@@ -78,9 +80,8 @@ export function opening(report: ReportBody): { summary: ReportParagraph; happene
   if (report.summary) return { summary: report.summary, happened: report.happened };
   const [lead, ...happened] = report.happened;
   if (!lead) throw new Error("Missing lead");
-  if (lead.text.length > 275 && typeof Intl.Segmenter === "function") {
-    const sentences = new Intl.Segmenter("en", { granularity: "sentence" }).segment(lead.text);
-    const first = sentences[Symbol.iterator]().next().value?.segment;
+  if (lead.text.length > 275) {
+    const first = reportSentences(lead.text)[0];
     if (first && first.trim().length >= 60 && first.length < lead.text.length) {
       happened.unshift({ ...lead, text: lead.text.slice(first.length).trim() });
       return { summary: { ...lead, text: first.trim() }, happened };

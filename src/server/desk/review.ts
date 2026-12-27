@@ -1,5 +1,6 @@
 import { sections, type NewsReport } from "../../shared/reports.ts";
 import { NewsError } from "../gdelt.ts";
+import { modelJson } from "./modelJson.ts";
 import { brokenPassage, copyNotes } from "./copy.ts";
 import { freeOptions } from "../openrouter.ts";
 import type { Complete } from "./writer.ts";
@@ -69,7 +70,8 @@ const format = {
 };
 
 export class ReviewError extends NewsError {
-  readonly reason: "withheld" | "draft_format" | "review_format" | "decision_format" | "decision_control" | "insufficient_evidence";
+  readonly reason: "withheld" | "draft_format" | "review_format" | "decision_format" | "decision_control" | "insufficient_evidence" |
+    "revision_format" | "revision_unchanged" | "revision_withheld" | "call_limit";
   constructor(reason: ReviewError["reason"]) {
     super("upstream_failed", "The full article could not be verified against its sources.");
     this.reason = reason;
@@ -79,7 +81,7 @@ export class ReviewError extends NewsError {
 /** A separate free-model pass sees the supporting text and a numbered draft.
  * Its edits can only replace existing paragraphs. The writer re-runs every
  * deterministic check, including originality, figures and citation bounds. */
-export async function review(complete: Complete, context: object, raw: string, previous: NewsReport | null, flagged: Map<string, Repair>, guidance = ""): Promise<string | null> {
+export async function review(complete: Complete, context: { reports: { number: number }[] }, raw: string, previous: NewsReport | null, flagged: Map<string, Repair>, guidance = ""): Promise<string | null> {
   const draft = JSON.parse(raw) as Record<string, unknown>;
   const items: Item[] = [];
   for (const section of [...Object.keys(sections), ...(draft.summary ? ["summary"] : []), ...(draft.location ? ["location"] : []), ...(previous ? ["change"] : [])]) {
@@ -124,6 +126,7 @@ export async function review(complete: Complete, context: object, raw: string, p
   const fixes = fields.fixes;
   Object.assign(fixes, { maxItems: items.length });
   Object.assign(fixes.items.properties.paragraph, { enum: items.map((i) => i.paragraph) });
+  Object.assign(fixes.items.properties.sources.items, { enum: context.reports.map((r) => r.number) });
   const response = await complete({
     ...freeOptions(), response_format: responseFormat, max_tokens: 2240,
     messages: [
@@ -141,7 +144,8 @@ export async function review(complete: Complete, context: object, raw: string, p
       { role: "user", content: JSON.stringify({ ...context, proposedHeadline: draft.headline, draft: items }) },
     ],
   }, AbortSignal.timeout(32_000));
-  const result = JSON.parse(response) as { decision?: string; headline?: string; alternative?: string; fixes?: unknown[] };
+  const result = modelJson(response) as { decision?: string; headline?: string; alternative?: string; fixes?: unknown[] };
+  if (!result || typeof result !== "object") throw new ReviewError("review_format");
   if (previous && result.decision === "unchanged") return null;
   if (result.decision === "withhold") throw new ReviewError("withheld");
   if (result.decision !== "publish" || typeof result.headline !== "string" || !Array.isArray(result.fixes) || result.fixes.length > items.length) throw new ReviewError("review_format");
