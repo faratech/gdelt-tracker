@@ -1,5 +1,6 @@
 // What a copy open to the public does differently from one's own.
 import { readFileSync, watchFile } from "node:fs";
+import { escaped } from "../shared/html.ts";
 import type { Article } from "../shared/types.ts";
 import { shorten } from "./summary.ts";
 
@@ -41,7 +42,7 @@ function contactLink(contact: string): string | null {
   return /^[^\s@<>"]+@[^\s@<>"]+$/.test(contact) ? `mailto:${contact}` : null;
 }
 
-export const escaped = (text: string): string => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+export { escaped };
 
 /**
  * The page as built, with this site's settings filled in.

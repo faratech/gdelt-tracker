@@ -4,7 +4,7 @@ import { BRIEFING_SOURCES, type Article, type Briefing } from "../shared/types.t
 import { Cache } from "./cache.ts";
 import { extract, passages } from "./extractive.ts";
 import { NewsError } from "./gdelt.ts";
-import { freeRequest, freeRouter, material, synthesis } from "./openrouter.ts";
+import { freeOptions, freeRequest, freeRouter, material, synthesis } from "./openrouter.ts";
 import { RateLimiter } from "./rateLimit.ts";
 
 interface Options {
@@ -164,8 +164,7 @@ export class Briefings {
       // A second draw can recover from a slow model, malformed JSON or a
       // headline echo. Never retry a quota error or fall back to paid usage.
       for (const retry of [false, true]) {
-        const wait = this.freeCalls.hit("openrouter");
-        if (wait) throw new NewsError("upstream_busy", "The free models are busy. Please try again in a minute.", wait);
+        this.reserveFreeCall();
         try {
           const attempt = retry ? signal : AbortSignal.any([signal, AbortSignal.timeout(6_500)]);
           return await this.generate(input, sources, attempt, retry);
@@ -181,36 +180,65 @@ export class Briefings {
     }
   }
 
-  private async generate(input: string, sources: Article[], signal: AbortSignal, retry = false): Promise<Briefing> {
-    const { token, model, url, local } = this.options;
-    const choices = local ? passages(sources) : null;
+  private reserveFreeCall(): void {
+    const wait = this.freeCalls.hit("openrouter");
+    if (wait) throw new NewsError("upstream_busy", "The free models are busy. Please try again in a minute.", wait);
+  }
+
+  /** Report generation has its own work queue but shares the provider quota
+   * and the same bounded transport with on-demand summaries. */
+  async writeArticle(input: Record<string, unknown>, signal: AbortSignal): Promise<string> {
+    if (!this.router) throw invalid();
+    this.reserveFreeCall();
+    // Keep routing, prices and credentials server-owned even if a future
+    // writer accidentally supplies provider options or a paid model name.
+    const { messages, response_format, max_tokens, temperature } = input;
+    const result = await this.request({
+      ...freeOptions(), messages, response_format, max_tokens, temperature,
+    }, signal);
+    return this.content(result);
+  }
+
+  private content(result: Awaited<ReturnType<typeof answer>>): string {
+    const choice = result?.choices?.[0];
+    const content = choice?.message?.content;
+    if (choice?.finish_reason === "length" || typeof content !== "string") throw invalid();
+    return content.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/iu, "$1");
+  }
+
+  private async request(body: object, signal: AbortSignal): Promise<Awaited<ReturnType<typeof answer>>> {
+    const { token, url } = this.options;
     try {
       const response = await fetch(url, {
-        method: "POST",
-        redirect: "error",
-        signal,
+        method: "POST", redirect: "error", signal,
         headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) },
-        body: JSON.stringify(this.router ? freeRequest(input, retry) : choices ? { model, input: choices.map((s) => s.text) } : {
-          model, stream: false, max_tokens: 450, temperature: 0,
-          messages: [{ role: "system", content: instructions }, { role: "user", content: input }],
-        }),
+        body: JSON.stringify(body),
       });
       if (this.router && [401, 402, 403, 429].includes(response.status)) {
         await response.body?.cancel();
         throw new NewsError("upstream_busy", "Free AI summaries are temporarily unavailable. Please try again later.", 60);
       }
-      const result = await answer(response);
-      if (choices) return extract(choices, sources, result?.scores);
-      const choice = result?.choices?.[0];
-      const content = choice?.message?.content;
-      if (choice?.finish_reason === "length" || typeof content !== "string") throw invalid();
-      if (!this.router) return cited(content, sources);
-      const json = content.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/iu, "$1");
-      return synthesis(cited(json, sources), sources);
+      return await answer(response);
     } catch (error) {
       if (error instanceof NewsError) throw error;
-      if (error instanceof SyntaxError) throw invalid();
       throw new NewsError("upstream_failed", "The summary service did not respond. Try again later.");
+    }
+  }
+
+  private async generate(input: string, sources: Article[], signal: AbortSignal, retry = false): Promise<Briefing> {
+    const { model, local } = this.options;
+    const choices = local ? passages(sources) : null;
+    const result = await this.request(this.router ? freeRequest(input, retry) : choices ? { model, input: choices.map((s) => s.text) } : {
+      model, stream: false, max_tokens: 450, temperature: 0,
+      messages: [{ role: "system", content: instructions }, { role: "user", content: input }],
+    }, signal);
+    if (choices) return extract(choices, sources, result?.scores);
+    try {
+      const brief = cited(this.content(result), sources);
+      return this.router ? synthesis(brief, sources) : brief;
+    } catch (error) {
+      if (error instanceof NewsError) throw error;
+      throw invalid();
     }
   }
 }

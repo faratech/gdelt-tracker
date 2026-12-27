@@ -49,17 +49,25 @@ const onePoint = {
   },
 };
 
-export function freeRequest(input: string, retry: boolean) {
-  const content = retry
-    ? directions + " This time write one self-contained sentence of 20–35 words, combining the main event with one extra detail. Use a different sentence structure from the original."
-    : directions;
+/** Shared constraints for briefs and longer reports. Only the fixed free
+ * route can be used, including retries. */
+export function freeOptions() {
   return {
-    model, stream: false, temperature: 0.15, max_tokens: 320,
+    model, stream: false, temperature: 0.15,
     provider: {
       sort: "latency", preferred_max_latency: 2, preferred_min_throughput: 40,
       max_price: { prompt: 0, completion: 0, request: 0 },
     },
     reasoning: { effort: "none", exclude: true },
+  };
+}
+
+export function freeRequest(input: string, retry: boolean) {
+  const content = retry
+    ? directions + " This time write one self-contained sentence of 20–35 words, combining the main event with one extra detail. Use a different sentence structure from the original."
+    : directions;
+  return {
+    ...freeOptions(), max_tokens: 320,
     response_format: retry ? onePoint : { type: "json_object" },
     messages: [{ role: "system", content }, { role: "user", content: input }],
   };
@@ -105,7 +113,7 @@ function repeats(sentence: string, original: string): boolean {
 }
 
 const small = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(" ");
-function figures(s: string): string[] {
+export function figures(s: string): string[] {
   const plain = s.toLowerCase().replace(/(\d),(?=\d{3}\b)/gu, "$1").replace(/\bone (?:of|another)\b/gu, "");
   const numbers: string[] = plain.match(/\d+(?:\.\d+)?/gu) ?? [];
   for (const word of plain.match(/[a-z]+/gu) ?? []) {

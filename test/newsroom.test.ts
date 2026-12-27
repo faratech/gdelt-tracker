@@ -1,0 +1,196 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { Editions } from "../src/server/desk/editions.ts";
+import { Editor } from "../src/server/desk/editor.ts";
+import { NewsDesk } from "../src/server/desk/newsroom.ts";
+import { selection } from "../src/server/desk/service.ts";
+import type { WriteReport } from "../src/server/desk/writer.ts";
+import { Removals } from "../src/server/site.ts";
+import { idOf } from "../src/shared/links.ts";
+import { reportPath } from "../src/shared/reports.ts";
+import { DAY, HOUR, MINUTE } from "../src/shared/time.ts";
+import type { Article } from "../src/shared/types.ts";
+import { article, at, bodyFor, pageText, sampleReport } from "./deskFixtures.ts";
+
+const sources = [article(1), article(2), article(3)];
+const read = async (a: Article) => ({ paragraphs: pageText(a), published: null });
+const allowed = () => true;
+const write: WriteReport = async (material, previous, fresh) => {
+  const ids = material.map((m) => m.source);
+  if (!previous) return { body: bodyFor(ids) };
+  assert.ok(fresh.has(ids[0]!.id));
+  return {
+    body: bodyFor(ids, "The harbour authority approves the next stage of ferry repairs"),
+    change: { text: "Work on the sea wall has been approved by the port authority.", sources: [ids[0]!.id] },
+  };
+};
+
+describe("developing reports", () => {
+  it("shares work, keeps the permanent address and resumes after a restart without storing publisher prose", async (t) => {
+    const folder = mkdtempSync(join(tmpdir(), "gdelt-desk-"));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    const path = join(folder, "reports.db");
+    let time = at, generations = 0, reads = 0, requests = 0;
+    const options = {
+      allowed, now: () => time, read: async (a: Article) => { reads++; return read(a); },
+      write: ((...args) => { generations++; return write(...args); }) as WriteReport,
+    };
+    let editions = new Editions(path);
+    let desk = new NewsDesk({ editions, ...options });
+    const reserve = () => { requests++; };
+    const [first, second] = await Promise.all([desk.request("ferry", sources, reserve), desk.request("ferry", sources, reserve)]);
+    assert.ok(first);
+    assert.deepEqual(first, second);
+    assert.equal(first.version, 1);
+    assert.equal(generations, 1);
+    assert.equal(requests, 1);
+    assert.equal(reads, 3);
+    editions.close();
+    assert.equal(readFileSync(path).includes(Buffer.from(pageText(sources[0]!)[0]!)), false);
+    editions = new Editions(path);
+    t.after(() => editions.close());
+    desk = new NewsDesk({ editions, ...options });
+    assert.deepEqual(await desk.request("ferry", sources, reserve), first);
+    assert.equal(reads, 3);
+    time += HOUR;
+    const unchanged = await desk.request("ferry", sources, reserve);
+    assert.equal(unchanged?.checkedAt, time);
+    assert.equal(unchanged?.updatedAt, at);
+    assert.equal(generations, 1);
+    time += MINUTE;
+    const changed = await desk.request("ferry", [article(5), ...sources]);
+    assert.ok(changed);
+    assert.equal(changed.version, 2);
+    assert.equal(reportPath(changed), reportPath(first));
+    assert.notEqual(changed.headline, first.headline);
+    assert.equal(changed.publishedAt, first.publishedAt);
+    assert.equal(changed.updatedAt, time);
+    assert.equal(changed.updates[0]?.sources[0]?.url, article(5).url);
+    assert.equal(generations, 2);
+    assert.deepEqual(desk.latest(10), [changed]);
+    editions.expire(time + DAY);
+    assert.equal(desk.get("ferry"), null);
+  });
+
+  it("serves an existing edition immediately while one refresh is shared by active readers", async (t) => {
+    const editions = new Editions(":memory:");
+    t.after(() => editions.close());
+    const ready = Promise.withResolvers<void>();
+    const desk = new NewsDesk({ editions, read, allowed, write: async (...args) => {
+      if (args[1]) await ready.promise;
+      return write(...args);
+    } });
+    const first = await desk.request("test", sources);
+    let requests = 0;
+    const group = [article(8), ...sources];
+    const reserve = () => { requests++; };
+    assert.deepEqual(await desk.open("test", sources, reserve), { report: first });
+    assert.deepEqual(await desk.open("test", group, reserve), { report: first, checking: true });
+    assert.deepEqual(await desk.open("test", group, reserve), { report: first, checking: true });
+    assert.equal(requests, 1);
+    ready.resolve();
+    assert.equal((await desk.request("test", group))?.version, 2);
+    assert.equal((await desk.open("test", group, reserve)).report?.version, 2);
+    assert.equal(requests, 1);
+  });
+
+  it("does not publish a new version for repeat coverage and never replaces good copy on failure", async (t) => {
+    let time = at, calls = 0;
+    const editions = new Editions(":memory:");
+    t.after(() => editions.close());
+    const desk = new NewsDesk({ editions, allowed, read, now: () => time, write: async (...args) => {
+      calls++;
+      if (calls === 1) return write(...args);
+      if (calls === 2) return null;
+      throw new Error("Provider unavailable");
+    } });
+    const first = await desk.request("test", sources);
+    time += 10 * MINUTE;
+    const check = await desk.request("test", [article(4), ...sources]);
+    assert.deepEqual(check, { ...first, checkedAt: time });
+    assert.equal(calls, 2);
+    time += MINUTE;
+    const failed = await desk.request("test", [article(5), ...sources]);
+    assert.deepEqual(failed, check);
+    assert.deepEqual(desk.get("test"), check);
+    assert.equal(calls, 3);
+    const blocked = new NewsDesk({ editions, allowed, read: async () => null, write });
+    assert.deepEqual(await blocked.request("test", [article(6), ...sources]), check);
+    assert.equal(await blocked.request("none", [article(11)]), null);
+  });
+
+  it("never publishes a private selection, or silently adds outlets that a reader filtered out", async (t) => {
+    const editions = new Editions(":memory:");
+    t.after(() => editions.close());
+    const filtered = selection([idOf(sources[1]!.url)], sources, false);
+    assert.deepEqual(filtered, [sources[1]]);
+    assert.throws(() => selection([], sources, true));
+    assert.throws(() => selection(["unknown"], sources, false));
+    assert.throws(() => selection(["id", "id"], sources, false));
+    const unrelated = article(98, "Central bank lowers rates after inflation falls");
+    assert.deepEqual(selection([idOf(unrelated.url), idOf(sources[0]!.url)], [...sources, unrelated], true), [unrelated]);
+    let calls = 0;
+    const desk = new NewsDesk({ editions, allowed, read, write: async (...args) => { calls++; return write(...args); } });
+    const report = await desk.request(null, filtered);
+    assert.equal(report?.id, null);
+    assert.equal(report?.sources.length, 1);
+    assert.equal(report?.sources[0]?.url, sources[1]!.url);
+    assert.deepEqual(await desk.request(null, filtered), report);
+    assert.equal(calls, 1);
+    assert.deepEqual(desk.latest(10), []);
+    assert.throws(() => editions.save({ report: sampleReport(null), fingerprints: {}, key: "" }));
+  });
+
+  it("applies removals to articles, old update links and work still in progress", async (t) => {
+    const removals = new Removals();
+    const editions = new Editions(":memory:");
+    t.after(() => editions.close());
+    const desk = new NewsDesk({ editions, read, allowed: (a) => !removals.has(a), write });
+    const first = await desk.request("old", sources);
+    removals.read(first!.sources[0]!.domain);
+    assert.equal(desk.get("old"), null);
+    assert.deepEqual(desk.latest(20), []);
+    removals.read("retired.example");
+    const old = sampleReport("history");
+    old.updates.push({ at, text: "A change of route.", sources: [{ ...old.sources[0]!, domain: "retired.example" }] });
+    editions.save({ report: old, key: "", fingerprints: {} });
+    assert.equal(desk.get("history"), null);
+    const changed = new NewsDesk({ editions, read, allowed: (a) => !removals.has(a), write: async (...args) => {
+      removals.read(sources[0]!.domain);
+      return write(...args);
+    } });
+    assert.equal(await changed.request("late", sources), null);
+    assert.equal(editions.get("late"), null);
+  });
+
+  it("automatically checks for new sources and alternates developing stories with new ones under the hourly cap", async (t) => {
+    const editions = new Editions(":memory:");
+    const ids = new Set(sources.map((a) => idOf(a.url)));
+    ids.add(idOf(article(9).url));
+    let time = at;
+    const now = () => time;
+    const desk = new NewsDesk({ editions, read, allowed, write, now });
+    const editor = new Editor({ editions, desk, perHour: 3, days: 7, idFor: (name) => ids.has(name) ? "alpha" : "bravo", now });
+    t.after(() => { editor.close(); editions.close(); });
+    editor.accept([sources]);
+    await editor.work();
+    assert.equal(desk.get("alpha")?.version, 1);
+    time += 15 * MINUTE;
+    const next = [article(9), ...sources];
+    const other = [article(11), article(12), article(13)];
+    editor.accept([next, other]);
+    assert.deepEqual(editor.articles("alpha"), next);
+    await editor.work();
+    assert.equal(desk.get("alpha")?.version, 2);
+    assert.equal(desk.get("bravo"), null);
+    await editor.work();
+    assert.equal(desk.get("bravo")?.version, 1);
+    assert.equal(editions.reserve(time, 3), false);
+    assert.equal(editions.reserve(time + HOUR, 3), true);
+    editor.accept([]);
+    assert.equal(editor.articles("alpha"), undefined);
+  });
+});

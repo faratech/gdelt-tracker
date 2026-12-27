@@ -96,8 +96,8 @@ export function serveAsset(
 ): boolean {
   const path = pathname === "/" ? "/index.html" : pathname;
   const asset = assets.get(path);
-  // The page of a day is nothing until it is filled in.
-  if (!asset || path === "/day.html") return false;
+  // Templates are not pages until they are filled in.
+  if (!asset || path === "/day.html" || path === "/desk.html") return false;
 
   const accepts = String(req.headers["accept-encoding"] ?? "");
   let body = asset.body;

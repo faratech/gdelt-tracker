@@ -2,6 +2,7 @@
 @import "@fontsource-variable/geist/wght.css";
 @import "@fontsource-variable/newsreader/standard.css";
 @import "./illustrations.css";
+@import "./desk.css";
 
 :root {
   color-scheme: light dark;

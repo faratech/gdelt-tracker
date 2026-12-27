@@ -63,7 +63,7 @@ const ENOUGH = 1.5;
  * Which sections a story belongs in. Most outlets do not say, but among many
  * reports of one story some file it under a subject, and headlines tell the rest.
  */
-export function sectionsOf(articles: Article[]): Section[] {
+export function sectionsOf(articles: Pick<Article, "title" | "url">[]): Section[] {
   const votes = new Map<Section, number>();
   const add = (name: Section, by: number): void => void votes.set(name, (votes.get(name) ?? 0) + by);
   const folders = articles.map(({ url }) => folderOf(url)).filter((name) => name !== undefined);

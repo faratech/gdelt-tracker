@@ -9,7 +9,7 @@ import type { State } from "./state.ts";
 const input = (id: string) => byId(id, HTMLInputElement);
 const button = (id: string) => byId(id, HTMLButtonElement);
 
-export function setUpSearch(state: State, search: (query: SearchQuery) => void, regroup: () => void, onSummaries: (available: boolean, local: boolean, router: boolean) => void) {
+export function setUpSearch(state: State, search: (query: SearchQuery) => void, regroup: () => void, onSummaries: (available: boolean, local: boolean, router: boolean, desk: boolean) => void) {
   const advanced = byId("advanced-dialog", HTMLDialogElement);
   const builder = byId("builder", HTMLFormElement);
   const period = byId("search-period", HTMLSelectElement);
@@ -165,7 +165,8 @@ export function setUpSearch(state: State, search: (query: SearchQuery) => void, 
     ] : [];
     entries.push(["Translation", translations ? "Available" : "Off"]);
     entries.push(["AI summaries", status.openRouterSummaries ? "OpenRouter · free" : status.localSummaries ? "On this server" : status.summaries ? "On request" : "Off"]);
-    onSummaries(status.summaries, !!status.localSummaries, !!status.openRouterSummaries);
+    if (status.newsDesk) entries.push(["News desk", "Full articles and developing coverage"]);
+    onSummaries(status.summaries, !!status.localSummaries, !!status.openRouterSummaries, !!status.newsDesk);
     details.replaceChildren(h("p", null, mode === "sample" ? "Recorded earthquake coverage. Dates are shifted to the current week."
       : mode === "search" ? "The archive is off. Searches use GDELT directly."
       : "GDELT publishes in 15-minute intervals. Files can arrive late. Times below are local."),

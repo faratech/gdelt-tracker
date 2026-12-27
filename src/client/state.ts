@@ -77,6 +77,7 @@ export interface State {
   aiAvailable: boolean;
   aiRouter: boolean;
   aiLocal: boolean;
+  newsDesk: boolean;
   /** Show the English headlines, where there are any. */
   english: boolean;
   /** Summaries in English, by article address. They are fetched for the story being read. */

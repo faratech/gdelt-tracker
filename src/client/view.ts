@@ -238,7 +238,10 @@ export class PageView {
         el.tabs.append(link);
       }
     }
-    for (const link of el.tabs.querySelectorAll("a")) {
+    const desk = el.tabs.querySelector("#news-desk");
+    if (state.newsDesk && !desk) el.tabs.firstElementChild?.after(h("a", { id: "news-desk", href: "/reports" }, "News desk"));
+    if (!state.newsDesk) desk?.remove();
+    for (const link of el.tabs.querySelectorAll<HTMLAnchorElement>("a[data-tab]")) {
       const here = link.dataset.tab === current;
       if (here === (link.getAttribute("aria-current") === "page")) continue;
       if (here) {

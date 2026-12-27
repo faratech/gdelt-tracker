@@ -23,10 +23,11 @@ const page = {
         return found[0].slice(out.length);
       };
       const font = (name) => built.find(([path]) => path.includes(`${name}-normal`) && path.endsWith(".woff2"))[0].slice(out.length);
-      for (const file of ["index.html", "day.html", "offline.html"]) {
+      for (const file of ["index.html", "day.html", "desk.html", "offline.html"]) {
         const html = (await readFile(`src/client/${file}`, "utf8"))
           .replace("{{styles}}", entry("src/client/styles.css"))
           .replace("{{theme}}", entry("src/client/theme.ts"))
+          .replace("{{desk}}", entry("src/client/desk.ts"))
           .replace("{{offline}}", entry("src/client/offline.ts"))
           .replace("{{title-font}}", font("newsreader-latin-standard"))
           .replace("{{text-font}}", font("geist-latin-wght"))
@@ -54,7 +55,7 @@ const land = {
 };
 
 const client = {
-  entryPoints: ["src/client/main.ts", "src/client/theme.ts", "src/client/styles.css", "src/client/offline.ts"],
+  entryPoints: ["src/client/main.ts", "src/client/theme.ts", "src/client/styles.css", "src/client/offline.ts", "src/client/desk.ts"],
   bundle: true,
   minify: !watch,
   sourcemap: watch,
@@ -75,6 +76,7 @@ const server = {
     server: "src/server/index.ts",
     "search-worker": "src/server/searchWorker.ts",
     "archive-worker": "src/server/archiveWorker.ts",
+    "publisher-worker": "src/server/desk/sourceWorker.ts",
     "preview-worker": "src/server/previewWorker.ts",
     "translate-worker": "src/server/translate/worker.ts",
   },
@@ -96,6 +98,8 @@ const notices = await Promise.all(
     ["Newsreader", "node_modules/@fontsource-variable/newsreader/LICENSE"],
     ["Geist", "node_modules/@fontsource-variable/geist/LICENSE"],
     ["world-atlas", "node_modules/world-atlas/LICENSE"],
+    ...["ipaddr.js", "tldts", "tldts-core", "parse5", "entities"].map((name) => [name, `node_modules/${name}/LICENSE`]),
+    ["robots-parser", "node_modules/robots-parser/LICENSE.md"],
   ].map(async ([name, file]) => `${name}\n${"=".repeat(name.length)}\n\n${(await readFile(file, "utf8")).trim()}\n`),
 );
 notices.push("Translation\n===========\n\nBergamot Translator, unchanged, under the Mozilla Public License 2.0: https://mozilla.org/MPL/2.0/\nIts source is at https://github.com/browsermt/bergamot-translator\nThe language models are Mozilla's: https://github.com/mozilla/translations\n");

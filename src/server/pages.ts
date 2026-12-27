@@ -78,9 +78,15 @@ export class Pages {
   }
 
   /** The story that a report belongs to, by the report's name or the story's own. */
+  idFor(name: string): string | null {
+    if (this.has(name)) return name;
+    const id = this.sql("SELECT story FROM reports WHERE name = ?").get(name)?.story;
+    return typeof id === "string" ? id : null;
+  }
+
   find(name: string): Page | null {
-    const id = this.has(name) ? name : this.sql("SELECT story FROM reports WHERE name = ?").get(name)?.story;
-    const page = typeof id === "string" ? this.read(id) : null;
+    const id = this.idFor(name);
+    const page = id ? this.read(id) : null;
     return page && { ...page, articles: onePerOutlet(page.articles) };
   }
 

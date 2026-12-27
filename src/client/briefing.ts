@@ -3,6 +3,10 @@ import { formatAge } from "../shared/time.ts";
 import { idOf } from "../shared/links.ts";
 import { paramsFromQuery } from "../shared/query.ts";
 import type { Article, Briefing, ErrorResponse } from "../shared/types.ts";
+import { reportMarkup } from "../shared/reportMarkup.ts";
+import { reportPath, type NewsReport } from "../shared/reports.ts";
+import { Outlets } from "./prefs.ts";
+import { watchReport } from "./revisions.ts";
 import { addressOf } from "./address.ts";
 import { byId, h, plural } from "./dom.ts";
 import { icon } from "./icons.ts";
@@ -11,7 +15,8 @@ import { headline, isSaved, visibleStory, type Standing, type State } from "./st
 
 export function summaryButton(state: State, focus: Standing): HTMLButtonElement {
   const button = h("button", { type: "button", className: "summarize", ariaHasPopup: "dialog" }, icon("sparkles"), "AI summary");
-  if (state.aiRouter) button.title = "Summarize public headlines and excerpts with OpenRouter";
+  if (state.newsDesk) button.title = "Read a detailed AI report with paragraph citations and updates";
+  else if (state.aiRouter) button.title = "Summarize public headlines and excerpts with OpenRouter";
   button.onclick = () => openBriefing(state, focus);
   return button;
 }
@@ -22,8 +27,11 @@ interface Point {
   kind?: "headline" | "excerpt";
 }
 
+type CurrentReport = NewsReport & { checking?: boolean };
+
 class SummaryError extends Error {}
 class HeadlineOnly extends SummaryError {}
+class EditionUnavailable extends SummaryError {}
 
 /** Capture the visible sources and query before the feed can update. */
 function prepare(state: State, focus: Standing) {
@@ -59,7 +67,26 @@ function prepare(state: State, focus: Standing) {
     });
     return { points, reviewed: sources.filter((a) => reviewed.has(idOf(a.url))) };
   };
-  return { sources, request };
+  const limited = state.view === "search" || !!(state.country || state.language || state.window) || state.at !== null || new Outlets().all("hide").length > 0;
+  const detailed = async (signal: AbortSignal, cachedOnly = false): Promise<CurrentReport | null> => {
+    if (cachedOnly && limited) return null;
+    const selected = new URLSearchParams(params);
+    if (limited) selected.set("selection", "1");
+    const query = limited ? selected : new URLSearchParams({ story: idOf(focus.story.key) });
+    const response = await fetch(`/api/report?${query}`, {
+      signal, ...(cachedOnly ? {} : { method: "POST", headers: { "X-GDELT-Request": "summary" } }),
+    });
+    if (!response.ok) {
+      const failure = await response.json() as ErrorResponse;
+      if (cachedOnly) return null;
+      if (failure.error.code === "upstream_failed") throw new EditionUnavailable(failure.error.message);
+      throw new SummaryError(failure.error.message);
+    }
+    const { report, checking } = await response.json() as { report: NewsReport | null; checking?: boolean };
+    if (report && limited && (report.id || report.sources.some((s) => index.get(s.id)?.url !== s.url))) throw new Error();
+    return report && checking ? { ...report, checking } : report;
+  };
+  return { sources, request, detailed };
 }
 
 function citations(point: Point, timestamp = false): HTMLElement {
@@ -81,7 +108,8 @@ function openBriefing(state: State, focus: Standing): void {
   const area = byId("briefing-content", HTMLDivElement);
   const local = state.aiLocal;
   const router = state.aiRouter;
-  const { sources, request } = prepare(state, focus);
+  const { sources, request, detailed } = prepare(state, focus);
+  const desk = state.newsDesk;
   const status = h("p", { role: "status", className: "helper brief-status" });
   const run = h("button", { type: "button", className: "solid" }, "Generate summary");
   const output = h("ol", { className: router ? "brief-points synthesis" : "brief-points" });
@@ -98,19 +126,52 @@ function openBriefing(state: State, focus: Standing): void {
     : `Based on ${basis(sources)} from ${plural(sources.length, "report")}. AI can make mistakes. Check the sources.`);
   const loading = h("div", { className: "brief-loading", ariaHidden: "true", hidden: true }, h("i", null), h("i", null), h("i", null));
   const title = h("h3", { dir: "auto", hidden: router }, headline(state, sources[0]!).title);
-  area.replaceChildren(title, about, loading, output, status, run, note, list);
+  if (desk) note.textContent = "OpenRouter uses public article text when available. Each paragraph links to its sources.";
+  const basisNote = h("p", { className: "brief-basis", hidden: true });
+  area.replaceChildren(title, about, loading, basisNote, output, status, run, note, list);
   dialog.addEventListener("close", () => {
     controller.abort();
+    dialog.classList.remove("has-report");
     area.replaceChildren();
   }, { once: true });
   run.onclick = async () => {
     run.hidden = true;
     loading.hidden = false;
-    status.textContent = `Summarizing ${plural(sources.length, "report")}…`;
+    basisNote.hidden = true;
+    status.textContent = desk ? "Reading public articles and comparing accounts…" : `Summarizing ${plural(sources.length, "report")}…`;
     const slow = window.setTimeout(() => {
       status.textContent = "Still working. You can review the sources below while you wait.";
     }, 10_000);
     try {
+      if (desk) {
+        let report: CurrentReport | null = null;
+        let reason = "No readable article text was available.";
+        try {
+          report = await detailed(controller.signal);
+        } catch (error) {
+          if (!(error instanceof EditionUnavailable)) throw error;
+          reason = "The full article did not pass our checks.";
+        }
+        if (controller.signal.aborted) return;
+        if (report) {
+          // The same escaped template as the standalone page. No publisher
+          // HTML or model-supplied link is ever passed to the HTML parser.
+          const template = document.createElement("template");
+          template.innerHTML = reportMarkup(report, true);
+          const notice = h("div", { role: "status", className: "revision-notice" });
+          dialog.classList.add("has-report");
+          status.classList.add("visually-hidden");
+          status.textContent = "Article ready. Each paragraph links to its sources.";
+          area.replaceChildren(status, notice, template.content);
+          dialog.scrollTop = 0;
+          if (report.id) watchReport(report.id, report.updatedAt, notice, controller.signal, report.checking);
+          return;
+        }
+        basisNote.hidden = false;
+        basisNote.textContent = `Short brief · ${reason}`;
+        status.textContent = "Checking the available headlines and excerpts…";
+        note.textContent = "This brief uses only headlines and excerpts. Check the linked sources.";
+      }
       const { points, reviewed } = await request(controller.signal);
       if (controller.signal.aborted) return;
       if (local && points.every((p) => p.kind === "headline")) {
@@ -129,6 +190,7 @@ function openBriefing(state: State, focus: Standing): void {
       status.textContent = "Summary ready. Each point links to its sources.";
       about.hidden = true;
     } catch (error) {
+      if (controller.signal.aborted) return;
       status.textContent = error instanceof SummaryError ? error.message : "Could not load a summary with sources. Please try again.";
       if (error instanceof HeadlineOnly) {
         note.hidden = true;
@@ -192,6 +254,17 @@ export async function readDigest(state: State, listed: Standing[]): Promise<void
   const read = async (entry: typeof stories[number]) => {
     if (controller.signal.aborted) return;
     try {
+      if (state.newsDesk) {
+        const report = await entry.detailed(controller.signal, true).catch(() => null);
+        if (controller.signal.aborted) return;
+        if (report?.id && /^[0-9a-z]{1,12}$/u.test(report.id) && report.happened[0]) {
+          const full = h("a", { href: reportPath(report) }, "Read the article →");
+          entry.output.replaceChildren(h("p", null, report.happened[0].text), h("div", { className: "citations" }, full));
+          count += report.sources.length;
+          completed++;
+          return;
+        }
+      }
       const { points, reviewed } = await entry.request(controller.signal);
       const point = points.find((p) => p.text !== entry.title && p.kind === "excerpt") ?? points.find((p) => p.text !== entry.title) ?? points[0]!;
       entry.output.replaceChildren(...(point.text === entry.title ? [] : [h("p", { dir: "auto" }, point.text)]), citations(point));

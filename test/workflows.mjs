@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { idOf } from "../src/shared/links.ts";
+import { sampleReport } from "./deskFixtures.ts";
 
 const DAY = 86_400_000;
 const when = (time) => new Date(time).toISOString().slice(0, 10);
@@ -425,6 +427,75 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       assert.match(await page.locator(".brief-status").textContent(), /Only a headline/);
       assert.equal(await page.getByRole("button", { name: "Retry summary" }).isVisible(), false);
       assert.equal(calls, 0);
+    }],
+
+    ["the news desk reader links paragraphs, escapes text and offers new editions without changing scroll position", { viewport: { width: 390, height: 820 } }, async (page) => {
+      const report = sampleReport("river12");
+      report.happened[0].text += " <img src=x onerror=alert(1)>";
+      const group = report.sources.map((a, i) => article(i, a));
+      const calls = [];
+      await page.route("**/api/status", (route) => route.fulfill({ json: { summaries: true, openRouterSummaries: true, newsDesk: true, mode: "sample" } }));
+      await page.route("**/api/top", (route) => route.fulfill({ json: { stories: [group], hours: 12, sample: true, fetchedAt: Date.now() } }));
+      await page.route("**/api/report?*", (route) => {
+        const request = route.request();
+        const url = new URL(request.url());
+        calls.push(request.method());
+        assert.equal(request.headers().authorization, undefined);
+        if (request.method() === "GET") {
+          assert.equal(url.searchParams.get("story"), report.id);
+          assert.equal(url.searchParams.get("since"), String(report.updatedAt));
+          return route.fulfill({ json: { report: { ...report, updatedAt: report.updatedAt + 1, version: 2 } } });
+        }
+        assert.equal(request.headers()["x-gdelt-request"], "summary");
+        assert.equal(request.postData(), null);
+        assert.deepEqual(Array.from(url.searchParams.keys()), ["story"]);
+        return route.fulfill({ json: { report } });
+      });
+      await open(page, "/");
+      assert.equal(await page.locator("#news-desk").getAttribute("href"), "/reports");
+      const dialog = page.locator("#briefing-dialog");
+      await page.locator(".story .summarize").first().click();
+      await dialog.locator(".news-report").waitFor();
+      assert.deepEqual(calls, ["POST"]);
+      assert.equal(await dialog.locator(".report-title").textContent(), report.headline);
+      assert.deepEqual(await dialog.locator(".story-section h4").allTextContents(), ["What happened", "Why it matters", "What’s next"]);
+      assert.equal(await dialog.locator(".story-section img").count(), 0);
+      assert.match(await dialog.locator(".story-section").first().textContent(), /<img src=x/);
+      assert.equal(await dialog.locator(".inline-refs a").first().getAttribute("href"), group[0].url);
+      assert.match(await dialog.locator(".open-report").getAttribute("href"), /^\/reports\/river12\//);
+      assert.equal(await dialog.locator(".bibliography li").count(), 2);
+      assert.equal(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+      await dialog.evaluate((el) => { el.scrollTop = 310; document.dispatchEvent(new Event("visibilitychange")); });
+      await dialog.getByText("Read the new edition", { exact: false }).waitFor();
+      assert.ok(await dialog.evaluate((el) => el.scrollTop > 250));
+      assert.deepEqual(calls, ["POST", "GET"]);
+      await press(page, "Escape");
+      await dialog.waitFor({ state: "hidden" });
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      assert.deepEqual(calls, ["POST", "GET"]);
+    }],
+
+    ["a search keeps its source selection private and labels the brief when full text is unavailable", {}, async (page) => {
+      const a = article(1, { title: "Ferry service suspended", summary: "All boats will remain in port until Friday." });
+      const id = idOf(a.url);
+      await page.route("**/api/status", (route) => route.fulfill({ json: { summaries: true, openRouterSummaries: true, newsDesk: true, mode: "sample" } }));
+      await page.route("**/api/news*", (route) => route.fulfill({ json: news([a]) }));
+      await page.route("**/api/report?*", (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        assert.equal(params.get("selection"), "1");
+        assert.equal(params.get("story"), null);
+        assert.deepEqual(params.getAll("source"), [id]);
+        return route.fulfill({ json: { report: null } });
+      });
+      await page.route("**/api/summary?*", (route) => route.fulfill({ json: {
+        reviewed: [id], points: [{ text: "The operator has halted ferry trips through Thursday.", sources: [id] }],
+      } }));
+      await open(page, "/?q=earthquake");
+      await page.locator(".story .summarize").first().click();
+      await page.locator(".brief-points .citations a").waitFor();
+      assert.match(await page.locator(".brief-basis").textContent(), /Short brief.*No readable article text/);
+      assert.equal(await page.locator(".news-report").count(), 0);
+      assert.equal(await page.locator(".brief-points .citations a").getAttribute("href"), a.url);
     }],
 
     ["OpenRouter summarizes in one click and attributes new wording to the reviewed reports", { viewport: { width: 390, height: 820 } }, async (page) => {

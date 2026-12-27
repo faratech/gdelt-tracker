@@ -7,6 +7,8 @@ import { gzip } from "node:zlib";
 import { coverage } from "../shared/coverage.ts";
 import { Metrics } from "./metrics.ts";
 import { configuredBriefing, summaryEdition } from "./briefing.ts";
+import { deskPage, reportsFeed } from "./desk/page.ts";
+import { openDesk, selection } from "./desk/service.ts";
 import { newsDirectory } from "./storage.ts";
 import { toMatch } from "./match.ts";
 import { archiveOnly, bounds, searchFilters, utcDay } from "../shared/search.ts";
@@ -78,6 +80,11 @@ const archiveReady = Promise.race([archive?.loaded, new Promise((r) => setTimeou
 const quickLimiter = new RateLimiter(120, MINUTE);
 const countLimiter = new RateLimiter(20, MINUTE);
 const briefings = configuredBriefing(env);
+const service = env.NEWS_DESK === "1" && !sample ? openDesk({
+  briefings, folder: newsFolder, site, removals, pages, top,
+  perHour: intFromEnv("NEWS_DESK_PER_HOUR", 8), days: intFromEnv("STORY_DAYS", 365),
+}) : null;
+if (service) void archiveReady.then(() => top?.get(null));
 const summaryLimiter = new RateLimiter(briefings?.local ? 20 : briefings?.router ? 10 : 5, MINUTE);
 const MAX_COUNTS = 20;
 const MAX_SUMMARIES = 24;
@@ -114,10 +121,20 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     throw new NewsError("bad_request", "That address is not valid.");
   }
   const url = new URL(req.url ?? "/", "http://localhost");
-  if (url.pathname === "/api/summary") {
+  const reportRequest = url.pathname === "/api/report";
+  if (reportRequest && !service) throw new NewsError("not_found", "The news desk is disabled.");
+  if (reportRequest && service && (req.method === "GET" || req.method === "HEAD")) {
+    limit(quickLimiter, req);
+    const name = url.searchParams.get("story") ?? "";
+    if (!/^[a-z0-9]{1,12}$/u.test(name)) throw new NewsError("bad_request", "Choose a story.");
+    const report = service.desk.get(pages?.idFor(name) ?? name);
+    if (report && url.searchParams.get("since") === String(report.updatedAt)) return sendJson(req, res, 200, { current: true });
+    return sendJson(req, res, 200, { report });
+  }
+  if (url.pathname === "/api/summary" || reportRequest) {
     if (!briefings) throw new NewsError("not_found", "AI summaries are disabled.");
     if (req.method !== "POST") {
-      res.writeHead(405, { Allow: "POST" }).end();
+      res.writeHead(405, { Allow: reportRequest ? "GET, HEAD, POST" : "POST" }).end();
       return;
     }
     // Explicit action only. Cross-origin forms and link prefetches cannot
@@ -129,9 +146,24 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     const params = url.searchParams;
     const story = params.get("story");
     const ids = params.getAll("source");
+    const reserve = () => {
+      const wait = summaryLimiter.hit(clientAddress(req));
+      if (wait > 0) throw new NewsError("rate_limited", "Please wait a moment before requesting another summary.", wait);
+    };
     let articles: Article[];
     if (story) {
       await archiveReady;
+      if (reportRequest && service && params.get("selection") !== "1") {
+        await top?.get(null);
+        const page = await pageOf(story);
+        if (!page) throw new NewsError("not_found", "This story is not available.");
+        const current = service.editor.articles(page.id);
+        // An old shared story can still be read without turning a request
+        // from the archive into a newly published front-page article.
+        if (current) return sendJson(req, res, 200, await service.desk.open(page.id, current, reserve));
+        const report = service.desk.get(page.id) ?? await service.desk.request(null, page.articles, reserve);
+        return sendJson(req, res, 200, { report });
+      }
       const current = shown(await top?.reportsFor(story) ?? [], site, removals);
       articles = await summaryEdition(ids, current, async () => (await pageOf(story))?.articles ?? []);
     } else {
@@ -139,10 +171,11 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       const news = archiveOnly(query) ? await localNews(query) : await combine(query, gdelt.last(query));
       articles = news?.articles ?? [];
     }
-    const brief = await briefings.summarize(ids, articles, () => {
-      const wait = summaryLimiter.hit(clientAddress(req));
-      if (wait > 0) throw new NewsError("rate_limited", "Please wait a moment before requesting another summary.", wait);
-    });
+    if (reportRequest && service) {
+      const report = await service.desk.request(null, selection(ids, articles, !story), reserve);
+      return sendJson(req, res, 200, { report });
+    }
+    const brief = await briefings.summarize(ids, articles, reserve);
     return sendJson(req, res, 200, brief);
   }
   if (req.method !== "GET" && req.method !== "HEAD") {
@@ -186,6 +219,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         summaries: !!briefings,
         localSummaries: briefings?.local ?? false,
         openRouterSummaries: briefings?.router ?? false,
+        newsDesk: !!service,
         ...metrics.snapshot(),
       };
       return sendJson(req, res, 200, status);
@@ -198,7 +232,11 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     case "/sitemap.xml":
       if (!site.open || !pages) break;
       limit(quickLimiter, req);
-      return sendText(req, res, 200, "application/xml; charset=utf-8", sitemap(pages.latest(MAX_IN_SITEMAP), pages.days(), removals, originOf(req, site, trustProxy)));
+      return sendText(req, res, 200, "application/xml; charset=utf-8", sitemap(pages.latest(MAX_IN_SITEMAP), pages.days(), removals, originOf(req, site, trustProxy), service?.desk.latest(200)));
+    case "/reports.xml":
+      if (!service) break;
+      limit(quickLimiter, req);
+      return sendText(req, res, 200, "application/rss+xml; charset=utf-8", reportsFeed(service.desk.latest(MAX_IN_FEED), originOf(req, site, trustProxy), site));
     case "/day":
       if (!pages) break;
       if (sample) await sampleTop(null);
@@ -214,6 +252,17 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       // Links shared from the PHP version.
       res.writeHead(301, { Location: `/${url.search}` }).end();
       return;
+  }
+  const reportPage = /^\/reports(?:\/([0-9a-z]{1,12})(?:\/[^/]+)?)?\/?$/u.exec(url.pathname);
+  if (reportPage && service) {
+    limit(quickLimiter, req);
+    const id = reportPage[1];
+    const report = id ? service.desk.get(id) : null;
+    if (id && !report) throw new NewsError("not_found", "This report is no longer available.");
+    const { html = "", policy = "" } = assets.get("/desk.html") ?? {};
+    setPagePolicy(res, policy);
+    const recent = service.desk.latest(report ? 4 : 31);
+    return sendText(req, res, 200, "text/html; charset=utf-8", deskPage(html, site, originOf(req, site, trustProxy), recent, report));
   }
   const name = storyIn(url.pathname);
   if (name) return storyHtml(req, res, name);
@@ -609,7 +658,10 @@ server.listen(port, host, () => {
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
-    server.close(() => process.exit(0));
+    server.close(() => {
+      service?.close();
+      process.exit(0);
+    });
     server.closeAllConnections();
   });
 }

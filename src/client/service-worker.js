@@ -22,7 +22,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  const page = request.mode === "navigate" && /^\/(?:index\.html|story\/.*|day(?:\/.*)?)?$/.test(url.pathname);
+  const page = request.mode === "navigate" && /^\/(?:index\.html|story\/.*|reports(?:\/.*)?|day(?:\/.*)?)?$/.test(url.pathname);
   if (page) {
     event.respondWith(fetch(request).catch(async () => {
       const cache = await caches.open(version);

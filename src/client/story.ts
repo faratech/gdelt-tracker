@@ -53,7 +53,7 @@ export class StoryPage {
     const draw = (force: boolean): void => {
       const signature = JSON.stringify([
         focus.story.key, focus.story.lead.url, focus.seen.map((a) => a.url), Math.floor(now / 60_000), state.country, state.english, state.translations.size, state.summaries.size,
-        [...state.originals], state.aiAvailable, sameStory(state.kept, focus.story) !== undefined, this.all, ranked.length, focus.story.articles.map(this.events.prefers).filter(Boolean).length,
+        [...state.originals], state.aiAvailable, state.newsDesk, sameStory(state.kept, focus.story) !== undefined, this.all, ranked.length, focus.story.articles.map(this.events.prefers).filter(Boolean).length,
       ]);
       if (!force && signature === this.signature) return;
       this.signature = signature;

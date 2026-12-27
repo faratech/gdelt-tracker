@@ -166,6 +166,7 @@ export class TopStories {
   private byReport = new Map<string, Article[]>();
   private running: Promise<void> | null = null;
   private again = false;
+  onEdition?: (stories: Article[][]) => void;
 
   /**
    * @param allowed Leaves out articles that are not to be shown.
@@ -220,6 +221,7 @@ export class TopStories {
     for (const group of edition) for (const report of group) byReport.set(idOf(report.url), group);
     this.byReport = byReport;
     this.latest = { stories, fetchedAt: Date.now() };
+    this.onEdition?.(edition);
   }
 }
 

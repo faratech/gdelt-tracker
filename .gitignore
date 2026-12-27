@@ -6,3 +6,4 @@ dist/
 *.key
 *.env
 openrouter-api-key
+reports.db*

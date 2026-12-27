@@ -136,7 +136,7 @@ export class StoryList {
     const minutes = Math.floor((now - (seen[0]?.seenAt ?? 0)) / 60_000);
     const kept = sameStory(state.kept, story) !== undefined;
     return JSON.stringify([title, story.lead.url, seen.map((a) => a.url), outlets, countries, gained, minutes, large, kept, words,
-      this.events.prefers(story.lead), state.country, state.english, state.summaries.size, state.aiAvailable && !isSaved(state), breaking]);
+      this.events.prefers(story.lead), state.country, state.english, state.summaries.size, state.aiAvailable && !isSaved(state), state.newsDesk, breaking]);
   }
 
   private row(state: State, standing: Standing, now: number, large: boolean, words: string[], breaking: number, section: string, illustration: Illustration | null): HTMLLIElement {

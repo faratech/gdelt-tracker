@@ -85,6 +85,29 @@ describe("OpenRouter news summaries", () => {
     assert.deepEqual(await summaryEdition(["removed"], [ferry], page), []);
   });
 
+  it("enforces the free route at the article transport boundary even if writer options change", async (t) => {
+    let calls = 0;
+    t.mock.method(globalThis, "fetch", async (url: URL, options: RequestInit) => {
+      calls++;
+      assert.equal(String(url), "https://openrouter.ai/api/v1/chat/completions");
+      assert.equal(options.redirect, "error");
+      const body = JSON.parse(String(options.body));
+      assert.equal(body.model, "openrouter/free");
+      assert.equal(body.models, undefined);
+      assert.equal(body.plugins, undefined);
+      assert.equal(body.provider.sort, "latency");
+      assert.deepEqual(body.provider.max_price, { prompt: 0, completion: 0, request: 0 });
+      assert.doesNotMatch(String(options.body), /test-credential/);
+      return reply(sentence);
+    });
+    const service = configuredBriefing(config)!;
+    await service.writeArticle({
+      model: "another-route", models: ["other"], provider: { max_price: { prompt: 5 } }, plugins: [{}],
+      messages: [{ role: "user", content: "Public source" }],
+    }, AbortSignal.timeout(1000));
+    assert.equal(calls, 1);
+  });
+
   it("sends only public material to the free route, coalesces clicks and rechecks source access on cache hits", async (t) => {
     const calls: { endpoint: string; options: RequestInit }[] = [];
     t.mock.method(globalThis, "fetch", async (url: URL, options: RequestInit) => {

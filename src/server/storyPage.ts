@@ -3,6 +3,7 @@
 // browsers without scripts. The page's own script then takes over.
 import type { IncomingMessage } from "node:http";
 import { accounts, bestAccount } from "../shared/accounts.ts";
+import { reportPath, type NewsReport } from "../shared/reports.ts";
 import { storyPath } from "../shared/links.ts";
 import { toStory } from "../shared/stories.ts";
 import type { Article, StoryResponse } from "../shared/types.ts";
@@ -79,7 +80,11 @@ export function robots(site: Site, origin: string): string {
   return `User-agent: *\nDisallow: /api/\nDisallow: /*?q=\n${site.open ? `\nSitemap: ${origin}/sitemap.xml\n` : ""}`;
 }
 
-export function sitemap(stories: Listed[], days: string[], removals: Removals, origin: string): string {
+export function sitemap(stories: Listed[], days: string[], removals: Removals, origin: string, reports?: NewsReport[]): string {
   const entries = stories.map((s) => `<url><loc>${escaped(origin + pathOf(s, removals))}</loc><lastmod>${new Date(s.changedAt).toISOString()}</lastmod></url>`);
+  if (reports) {
+    entries.push(`<url><loc>${escaped(origin)}/reports</loc></url>`);
+    for (const report of reports) entries.push(`<url><loc>${escaped(origin + reportPath(report))}</loc><lastmod>${new Date(report.updatedAt).toISOString()}</lastmod></url>`);
+  }
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[`<url><loc>${escaped(origin)}/</loc></url>`, ...days.map((day) => `<url><loc>${escaped(origin)}/day/${day}</loc></url>`), ...entries].join("\n")}\n</urlset>\n`;
 }

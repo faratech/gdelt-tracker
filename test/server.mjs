@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { gzipSync } from "node:zlib";
+import { Editions } from "../src/server/desk/editions.ts";
+import { sampleReport } from "./deskFixtures.ts";
 import { Store, QUARTER } from "../src/server/store.ts";
 import { idOf } from "../src/shared/links.ts";
 import { utcDay } from "../src/shared/search.ts";
@@ -224,4 +226,64 @@ test("a search-only installation has no archive or model and never substitutes l
   assert.equal(status.mode, "search");
   assert.equal(status.summaries, false);
   assert.equal(status.retentionDays, 0);
+});
+
+test("the public news desk serves escaped, linkable reports without inferring from GET requests", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "gdelt-desk-http-"));
+  const now = Date.now();
+  const store = new Store(join(folder, "news.db"));
+  try {
+    store.setNote("outlets", gzipSync(""));
+    for (let at = Math.floor(now / QUARTER) * QUARTER + QUARTER; at >= now - DAY - 2 * QUARTER; at -= QUARTER) {
+      store.add(at + MINUTE, null);
+      store.add(at + 2 * MINUTE, null);
+    }
+  } finally {
+    store.close();
+  }
+  const editions = new Editions(join(folder, "reports.db"));
+  const report = sampleReport("abcd123");
+  report.headline = 'Ferry returns <script>void(0)</script> & "more"';
+  report.sources[0].title = 'A "quote" <img src=x onerror=alert(1)>';
+  report.happened[1].text = "An untrusted <script>fragment</script> inside a paragraph.";
+  report.version = 2;
+  report.updatedAt = report.checkedAt = now;
+  report.updates = [{ at: now, text: "Repairs have been approved.", sources: report.sources.slice(0, 1) }];
+  editions.save({ report, fingerprints: {}, key: "records" });
+  editions.close();
+  const get = await start(t, {
+    ARCHIVE_DIR: folder, ARCHIVE_DAYS: "1", SITE_URL: "https://example.org", PUBLIC_SITE: "1", SUMMARY_MODE: "openrouter",
+    OPENROUTER_API_KEY: "test-only-do-not-forward", NEWS_DESK: "1", NEWS_DESK_PER_HOUR: "0",
+  });
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  assert.equal((await (await get("/api/status")).json()).newsDesk, true);
+  const page = await get("/reports/abcd123/old-slug");
+  assert.match(page.headers.get("content-security-policy"), /script-src 'self' 'nonce-/);
+  assert.equal(page.status, 200);
+  const body = await page.text();
+  assert.match(body, /rel="canonical" href="https:\/\/example.org\/reports\/abcd123\//);
+  assert.match(body, /What happened/);
+  assert.match(body, /Why it matters/);
+  assert.match(body, /What’s next/);
+  assert.match(body, /What changed/);
+  assert.match(body, /Full article/);
+  assert.match(body, /&#60;script&#62;fragment/);
+  assert.doesNotMatch(body, /<img src=x|<script>void|test-only-do-not-forward|fingerprints|\{\{\w+\}\}/);
+  const home = await (await get("/reports")).text();
+  assert.match(home, /href="\/reports\/abcd123\//);
+  assert.doesNotMatch(home, /<script>void/);
+  const rss = await (await get("/reports.xml")).text();
+  assert.match(rss, /<guid>https:\/\/example.org\/reports\/abcd123\//);
+  assert.doesNotMatch(rss, /<script>void/);
+  assert.match(await (await get("/sitemap.xml")).text(), /<loc>https:\/\/example.org\/reports\/abcd123\//);
+  const api = "/api/report?story=abcd123";
+  assert.deepEqual(await (await get(api)).json(), { report });
+  assert.deepEqual(await (await get(api + "&since=" + now)).json(), { current: true });
+  assert.deepEqual(await (await get("/api/report?story=unused")).json(), { report: null });
+  assert.equal((await get(api, { method: "POST" })).status, 400);
+  assert.equal((await get(api, { ...summary, headers: { ...summary.headers, "sec-fetch-site": "cross-site" } })).status, 400);
+  assert.equal((await get("/api/report?story=https://example.org")).status, 400);
+  assert.equal((await get("/api/report?story=missing", summary)).status, 404);
+  assert.equal((await get("/reports/missing")).status, 404);
+  assert.equal((await get("/desk.html")).status, 404);
 });

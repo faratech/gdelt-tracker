@@ -117,6 +117,7 @@ export interface ServiceStatus {
   /** The summary service runs on this host and supports direct requests. */
   localSummaries?: boolean;
   openRouterSummaries?: boolean;
+  newsDesk?: boolean;
   uptimeSeconds: number;
   requests: number;
   errors: number;

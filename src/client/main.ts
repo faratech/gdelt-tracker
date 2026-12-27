@@ -71,6 +71,7 @@ const state: State = {
   aiAvailable: false,
   aiRouter: false,
   aiLocal: false,
+  newsDesk: false,
   english: prefersEnglish(),
   summaries: new Map(),
   originals: new Set(),
@@ -398,11 +399,12 @@ setUpRange(state, (window) => {
 const builder = setUpSearch(state, search, () => {
   loader.regroup();
   view.render();
-}, (available, local, router) => {
-  if (state.aiAvailable === available && state.aiLocal === local && state.aiRouter === router) return;
+}, (available, local, router, desk) => {
+  if (state.aiAvailable === available && state.aiLocal === local && state.aiRouter === router && state.newsDesk === desk) return;
   state.aiAvailable = available;
   state.aiLocal = local;
   state.aiRouter = router;
+  state.newsDesk = desk;
   view.render();
 });
 const watchlist = setUpWatchlist(saved, search, () => builder.open(true));
