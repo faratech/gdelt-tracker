@@ -4,7 +4,7 @@ import { idOf } from "../shared/links.ts";
 import { paramsFromQuery } from "../shared/query.ts";
 import type { Article, Briefing, ErrorResponse } from "../shared/types.ts";
 import { reportMarkup } from "../shared/reportMarkup.ts";
-import { reportPath, type NewsReport } from "../shared/reports.ts";
+import { opening, reportPath, type NewsReport } from "../shared/reports.ts";
 import { Outlets } from "./prefs.ts";
 import { watchReport } from "./revisions.ts";
 import { addressOf } from "./address.ts";
@@ -273,7 +273,7 @@ export async function readDigest(state: State, listed: Standing[]): Promise<void
         if (controller.signal.aborted) return;
         if (report?.id && /^[0-9a-z]{1,12}$/u.test(report.id) && report.happened[0]) {
           const full = h("a", { href: reportPath(report) }, "Read the article →");
-          entry.output.replaceChildren(h("p", null, report.happened[0].text), h("div", { className: "citations" }, full));
+          entry.output.replaceChildren(h("p", null, opening(report).summary.text), h("div", { className: "citations" }, full));
           count += report.sources.length;
           completed++;
           return;

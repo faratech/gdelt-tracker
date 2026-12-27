@@ -1,5 +1,5 @@
 import { idOf } from "../../shared/links.ts";
-import type { ReportPreview } from "../../shared/reports.ts";
+import { opening, type ReportPreview } from "../../shared/reports.ts";
 import { DAY, HOUR, MINUTE } from "../../shared/time.ts";
 import type { Article, DeskCoverage } from "../../shared/types.ts";
 import type { FreeQuota, Priority } from "../freeQuota.ts";
@@ -89,16 +89,27 @@ export class Editor {
   }
 
   /** This read never fetches a publisher page or schedules a model request. */
+  preview(key: string): ReportPreview | undefined {
+    const id = this.ids.get(key);
+    return id ? this.edition(id) : undefined;
+  }
+
+  edition(id: string): ReportPreview | undefined {
+    const r = this.options.desk.get(id);
+    if (!r?.happened.length) return;
+    return {
+      id, slug: r.slug, headline: r.headline, lead: opening(r).summary.text, version: r.version,
+      updatedAt: r.updatedAt, sourceCount: r.sources.length,
+    };
+  }
+
   previews(stories: Article[][]): Record<string, ReportPreview> {
     const result: Record<string, ReportPreview> = {};
     for (const group of stories) {
       if (!group.length) continue;
       const key = idOf(group.at(-1)!.url);
-      const id = this.ids.get(key);
-      if (!id) continue;
-      const report = this.options.desk.get(id);
-      const lead = report?.happened[0]?.text;
-      if (report && lead) result[key] = { id, slug: report.slug, headline: report.headline, lead, version: report.version };
+      const preview = this.preview(key);
+      if (preview) result[key] = preview;
     }
     return result;
   }

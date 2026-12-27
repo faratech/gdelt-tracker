@@ -94,7 +94,7 @@ const MAX_IN_SITEMAP = 10_000;
 const MAX_IN_FEED = 50;
 const DAYS_IN_FEED = 14;
 const limiter = new RateLimiter(intFromEnv("GDELT_RATE_LIMIT", 20), MINUTE);
-const assets = loadAssets(new URL("./public/", import.meta.url), site, pages !== null);
+const assets = loadAssets(new URL("./public/", import.meta.url), site, pages !== null, !!service);
 
 const STATUS = {
   bad_request: 400,
@@ -201,7 +201,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     case "/api/top": {
       const data = await topNews(req, url.searchParams);
       if (service) data.previews = service.editor.previews(data.stories);
-      if (top && !url.searchParams.has("section")) data.highlights = top.highlights(data.fetchedAt, (group) => shown(group, site, removals));
+      if (top && !url.searchParams.has("section")) {
+        data.highlights = top.highlights(data.fetchedAt, (group) => shown(group, site, removals));
+        if (service) for (const pick of data.highlights) pick.preview = service.editor.preview(pick.story);
+      }
       return sendJson(req, res, 200, data);
     }
     case "/api/coverage":
@@ -284,8 +287,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (name) return storyHtml(req, res, name);
   const day = /^\/day\/([\d-]{10})$/.exec(url.pathname)?.[1];
   if (day && isDay(day) && pages && days) return dayHtml(req, res, day, pages, days);
-  const pictured = /^\/preview\/([0-9a-z]{1,12})\.png$/.exec(url.pathname)?.[1];
-  if (pictured) return preview(req, res, pictured);
+  const pictured = /^\/preview\/(report-)?([0-9a-z]{1,12})\.png$/.exec(url.pathname);
+  if (pictured) return preview(req, res, pictured[2]!, !!pictured[1]);
   // Start the front page request alongside the app bundle. A search or saved
   // view has its own data and must not request the front page speculatively.
   if (req.method === "GET" && url.pathname === "/" && !url.search && (archive || sample)) {
@@ -372,7 +375,7 @@ async function story(req: IncomingMessage, res: ServerResponse, params: URLSearc
   limit(quickLimiter, req);
   const page = await pageOf(params.get("id") ?? "");
   if (!page) throw new NewsError("not_found", "This story is not available.");
-  const response: StoryResponse = { path: page.path, articles: page.articles };
+  const response: StoryResponse = { path: page.path, articles: page.articles, preview: service?.editor.edition(page.id) };
   sendJson(req, res, 200, response);
 }
 
@@ -382,7 +385,7 @@ async function storyHtml(req: IncomingMessage, res: ServerResponse, name: string
   const page = await pageOf(name);
   const { html = "", policy = "" } = assets.get("/index.html") ?? {};
   setPagePolicy(res, policy);
-  sendText(req, res, page ? 200 : 404, "text/html; charset=utf-8", page ? storyPage(html, page, site, originOf(req, site, trustProxy)) : html);
+  sendText(req, res, page ? 200 : 404, "text/html; charset=utf-8", page ? storyPage(html, page, site, originOf(req, site, trustProxy), service?.editor.edition(page.id)) : html);
 }
 
 async function dayHtml(req: IncomingMessage, res: ServerResponse, day: string, pages: Pages, days: Days) {
@@ -407,13 +410,16 @@ function eachDay(pages: Pages, origin: string): string {
   return dailyFeed(over.flatMap((day) => ({ day, stories: days?.of(day) ?? [] })).filter((d) => d.stories.length > 0), site, origin);
 }
 
-async function preview(req: IncomingMessage, res: ServerResponse, name: string | null) {
+async function preview(req: IncomingMessage, res: ServerResponse, name: string | null, article = false) {
   limit(quickLimiter, req);
+  const report = article && name ? service?.desk.get(name) : null;
   const page = name ? await pageOf(name) : null;
-  if (name && !page) throw new NewsError("not_found", "This story is not available.");
-  const png = page
-    ? await previews.get(`${page.id} ${page.changedAt} ${page.articles.length}`, page.articles)
-    : await previews.get("cover", []);
+  if (article ? !report : name && !page) throw new NewsError("not_found", "This story is not available.");
+  const png = report
+    ? await previews.get(`report ${report.id} ${report.updatedAt}`, page?.articles ?? [], { headline: report.headline, sourceCount: report.sources.length })
+    : page
+      ? await previews.get(`${page.id} ${page.changedAt} ${page.articles.length}`, page.articles)
+      : await previews.get("cover", []);
   if (res.destroyed) return;
   res.writeHead(200, { "Content-Type": "image/png", "Content-Length": png.length, "Cache-Control": "public, max-age=3600" });
   res.end(req.method === "HEAD" ? undefined : png);

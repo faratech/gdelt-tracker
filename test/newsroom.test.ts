@@ -184,6 +184,7 @@ describe("developing reports", () => {
     const first = await desk.request("river12", sources);
     assert.deepEqual(editor.previews(groups), { [key]: {
       id: "river12", slug: first!.slug, headline: first!.headline, lead: first!.happened[0]!.text, version: 1,
+      updatedAt: first!.updatedAt, sourceCount: first!.sources.length,
     } });
     const next = [article(9), ...sources];
     editor.accept([next]);

@@ -50,6 +50,46 @@ describe("source-grounded news writing", () => {
     assert.ok(parseDraft(JSON.stringify(draft), precise, null, fresh));
   });
 
+  it("asks for a separate summary and edits its citations in the same two passes", async () => {
+    const summary = { text: "Island commuters can return to their usual crossing after repairs ended a long detour to a different town.", sources: [2] };
+    const draft = { ...submission(), summary };
+    const corrected = "Island residents can take the direct route to work again after the operator brought back the local ferry service.";
+    const { write, requests } = sequence(draft, { ...approval, fixes: [{ paragraph: 5, text: corrected, sources: [1] }] });
+    const report = await write(material, null, fresh);
+    assert.equal(requests.length, 2);
+    assert.ok(JSON.stringify(requests[0]!.response_format).includes('"summary"'));
+    assert.ok(JSON.stringify(requests[1]!.messages).includes('\\"section\\":\\"summary\\"'));
+    assert.deepEqual(report?.body.summary, { text: corrected, sources: [material[0]!.source.id] });
+  });
+
+  it("keeps unsupported or repetitive summaries off the front page and out of the source quota", () => {
+    const draft = submission();
+    for (const text of [
+      draft.happened[0]!.text, material[1]!.text.split("\n")[0]!, headline,
+      "A group of 27,900 island commuters now has a more direct ferry route after repairs.",
+    ]) assert.equal(parse({ ...draft, summary: { text, sources: [2] } })?.body.summary, undefined);
+    const text = "Local families will no longer have to travel to another town to make the ferry crossing.";
+    assert.throws(() => parse({ ...draft, summary: { text, sources: [3] } }));
+    for (const p of [...draft.happened, ...draft.matters, ...draft.next]) p.sources = [1];
+    assert.throws(() => parse({ ...draft, summary: { text, sources: [2] } }));
+  });
+
+  it("rejects a near-copy even with different punctuation and chooses only a checked alternative", async () => {
+    const copied = "Update — FERRY service resumes after repairs to harbour bridge!";
+    assert.throws(() => parse({ ...submission(), headline: copied }));
+    assert.throws(() => parse({ ...submission(), headline: copied, alternative: "Port records 97897 passenger trips after reopening" }));
+    const { write, requests } = sequence(submission(), { ...approval, headline: copied, alternative: headline });
+    assert.equal((await write(material, null, fresh))?.body.headline, headline);
+    assert.equal(requests.length, 2);
+    const outside = "Island residents return to local passenger ferries after bridge works";
+    const extra = sequence(submission(), { ...approval, alternative: outside });
+    assert.equal((await extra.write(material, null, fresh, [headline]))?.body.headline, outside);
+    assert.ok(!JSON.stringify(extra.requests).includes(outside));
+    const other = structuredClone(material);
+    other[1]!.source.title = "Engineers permit ferry to sail after clearing damaged dock";
+    assert.throws(() => parseDraft(JSON.stringify({ ...submission(), headline: "New engineers permit ferry to sail after clearing damaged town dock" }), other, null, fresh));
+  });
+
   it("distinguishes daily rates from aggregate caps and financial amounts from percentages", () => {
     const support = structuredClone(material);
     support[0]!.text += " The operator faces a fine of €100,000 per day up to a total of €10 million. Ferry traffic is down 12 percent.";

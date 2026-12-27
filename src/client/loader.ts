@@ -228,6 +228,10 @@ export class Loader {
       state.data = news ? { ...news, articles: this.visible(news.articles) } : null;
       state.stories = state.data ? groupStories(state.data.articles, state.groupLanguages && state.english ? state.translations : undefined).map((s) => (s.articles.length > 1 ? toStory(s.articles, this.prefers) : s)) : [];
     }
+    if (state.page && this.page?.preview && !this.outlets.all("hide").length) {
+      const key = idOf(state.page.key);
+      state.previews = { [key]: this.page.preview, ...state.previews };
+    }
     this.keepChosen(chosen);
   }
 
@@ -271,7 +275,9 @@ export class Loader {
         if (current.signal.aborted || top.fetchedAt < state.data.fetchedAt) return;
         // A report can be published between two GDELT file arrivals.
         const reports = showPreviews(state) && !this.outlets.all("hide").length &&
-          Object.entries(top.previews ?? {}).some(([key, p]) => p.id !== state.previews?.[key]?.id || p.version !== state.previews[key]?.version);
+          (Object.entries(top.previews ?? {}).some(([key, p]) => p.id !== state.previews?.[key]?.id || p.version !== state.previews[key]?.version)
+          || (state.rank === "top" && top.highlights?.some(({ preview }, i) =>
+            preview && (preview.id !== state.highlights?.[i]?.preview?.id || preview.version !== state.highlights[i]?.preview?.version))));
         const newer = top.fetchedAt > state.data.fetchedAt;
         const visible = newer ? top.stories.map(this.visible).filter((group) => group.length) : [];
         const moved = newer && state.rank === "top" && !state.country && !state.window && state.at === null && (

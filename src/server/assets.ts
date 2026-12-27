@@ -51,12 +51,12 @@ export type Assets = Map<string, Asset>;
 
 /** The generic edition card contains no reader data. A direct story link
  * gets its own title, canonical URL and preview from the unmodified template. */
-function editionPage(template: string, site: Site): string {
+function editionPage(template: string, site: Site, desk: boolean): string {
   const tags = [
     meta("og:type", "website"),
     meta("og:site_name", escaped(site.name)),
     meta("og:title", escaped(site.name)),
-    meta("og:description", "Compare how publishers around the world cover a story and explore the news on a live globe."),
+    meta("og:description", desk ? "Read original AI reports on developing stories, check the sources and compare news coverage around the world." : "Compare how publishers around the world cover a story and explore the news on a live globe."),
   ];
   if (site.address) tags.push(
     meta("og:image", escaped(`${site.address}/cover.png`)), meta("og:image:width", "1200"), meta("og:image:height", "630"),
@@ -66,7 +66,7 @@ function editionPage(template: string, site: Site): string {
 }
 
 /** Read the built files once and compress them, so requests only copy memory. */
-export function loadAssets(directory: URL, site: Site, feeds: boolean): Assets {
+export function loadAssets(directory: URL, site: Site, feeds: boolean, desk = false): Assets {
   const root = fileURLToPath(directory);
   const assets: Assets = new Map();
   for (const file of readdirSync(root, { recursive: true, withFileTypes: true })) {
@@ -74,8 +74,15 @@ export function loadAssets(directory: URL, site: Site, feeds: boolean): Assets {
     const path = join(file.parentPath, file.name);
     const extension = extname(file.name);
     const page = extension === ".html";
-    const html = page ? fillPage(readFileSync(path, "utf8"), site, feeds) : undefined;
-    const body = html === undefined ? readFileSync(path) : Buffer.from(file.name === "index.html" ? editionPage(html, site) : html);
+    let html = page ? fillPage(readFileSync(path, "utf8"), site, feeds) : undefined;
+    if (html && desk && file.name === "index.html") {
+      html = html.replace('<!-- desk-feed -->', '<link rel="alternate" type="application/rss+xml" title="News desk" href="/reports.xml">')
+        .replace('<!-- desk-link -->', '<a href="/reports">Read the news desk</a> for original articles with sources. ')
+        .replace('<!-- desk-rss -->', '<a href="/reports.xml">News desk RSS</a>')
+        .replace(/<meta name="description" content="[^"]*">/u, meta("description", "Read original AI reports on developing stories, check the sources and compare coverage from news outlets worldwide."))
+        .replace('<html lang="en"', '<html lang="en" data-desk');
+    }
+    const body = html === undefined ? readFileSync(path) : Buffer.from(file.name === "index.html" ? editionPage(html, site, desk) : html);
     const asset: Asset = { type: TYPES[extension] ?? "application/octet-stream", body, ...(html !== undefined && { html, policy: policy(site.photos) }) };
     if (COMPRESSIBLE.has(extension)) {
       asset.gzip = gzipSync(body);

@@ -23,7 +23,8 @@ const brief = [
   "Check the exact scope of any impact. A local ruling is not a worldwide restriction. A figure for total sales does not tell you how many people are affected. Do not imply causation or a legal precedent without explicit evidence.",
   "Keep matters and next grounded. State concrete consequences, scheduled steps, or the specific question still unresolved. Do not turn a prior event into a forecast. Drop generalizations. Preserve conflicting accounts, caveats and attribution.",
   "Verify times and deadlines including noon, midnight, days of the week and local dates against the current cited text. Remove earlier details if those sources are missing. A temporary suspension gives no reopening time by itself.",
-  "Provide a concise, original, accurate headline of 8 to 14 words, no final period. It must identify the event, not summarize the whole article.",
+  "Provide two verified, distinct headlines of 8 to 14 words. Put the best in headline and the other in alternative. Change the grammatical subject and word order, avoid even six consecutive words from any source title. Preserve attribution and uncertainty. Use sentence case, no final period.",
+  "Check the summary against the edited body and its own citations. It must give a concrete fact beyond the headline in 20 to 36 words, without repeating the opening paragraph. Remove unsupported claims from the summary.",
   "Return a fixes list only for paragraphs needing corrections. Use the explicit paragraph IDs from the draft. A paragraph ID may appear at most once. For each, use its paragraph number, supply the full corrected paragraph in fresh wording, and include only the report numbers that directly support it. Prefer one or two precise sources. Leave other paragraphs out of fixes.",
   "Verify that each number including ages, dates, units, percentages and spelled-out quantities occurs in the sources for its specific paragraph. Never describe a total cap as a daily rate or a rate as a total. Where attribution for a number is uncertain, remove the number.",
   "Always correct paragraphs marked rewrite. Remove values marked unsupported or correct the citations after checking the underlying facts. Never repeat the wording in avoidPhrase. Recast the facts in original language, choosing a different subject and order. Preserve the supported detail, about 30–50 words per corrected paragraph. Keep the whole article above 140 words when possible. If several articles are supplied, retain citations to at least two different article bodies across the story. Never reuse a six-word sequence. Avoid quotation and markup.",
@@ -36,7 +37,7 @@ const format = {
   json_schema: {
     name: "review", strict: true,
     schema: {
-      type: "object", required: ["fixes", "headline", "decision"], additionalProperties: false,
+      type: "object", required: ["fixes", "headline", "alternative", "decision"], additionalProperties: false,
       properties: {
         fixes: {
           type: "array", items: {
@@ -44,7 +45,7 @@ const format = {
             properties: { paragraph: { type: "integer" }, text: { type: "string" }, sources: { type: "array", minItems: 1, maxItems: 2, items: { type: "integer" } } },
           },
         },
-        headline: { type: "string" },
+        headline: { type: "string" }, alternative: { type: "string" },
         decision: { type: "string", enum: ["publish", "withhold"] },
       },
     },
@@ -65,8 +66,8 @@ export class ReviewError extends NewsError {
 export async function review(complete: Complete, context: object, raw: string, previous: NewsReport | null, flagged: Map<string, Repair>, guidance = ""): Promise<string | null> {
   const draft = JSON.parse(raw) as Record<string, unknown>;
   const items: Item[] = [];
-  for (const section of [...Object.keys(sections), ...(previous ? ["change"] : [])]) {
-    const values = section === "change" ? [draft.change] : draft[section];
+  for (const section of [...Object.keys(sections), ...(draft.summary ? ["summary"] : []), ...(previous ? ["change"] : [])]) {
+    const values = section === "change" || section === "summary" ? [draft[section]] : draft[section];
     if (!Array.isArray(values) || !values.length || values.length > 5) throw new ReviewError("draft_format");
     for (const value of values) {
       if (typeof value?.text !== "string" || !Array.isArray(value.sources)) throw new ReviewError("draft_format");
@@ -91,7 +92,7 @@ export async function review(complete: Complete, context: object, raw: string, p
       { role: "user", content: JSON.stringify({ ...context, proposedHeadline: draft.headline, draft: items }) },
     ],
   }, AbortSignal.timeout(22_000));
-  const result = JSON.parse(response) as { decision?: string; headline?: string; fixes?: unknown[] };
+  const result = JSON.parse(response) as { decision?: string; headline?: string; alternative?: string; fixes?: unknown[] };
   if (previous && result.decision === "unchanged") return null;
   if (result.decision === "withhold") throw new ReviewError("withheld");
   if (result.decision !== "publish" || typeof result.headline !== "string" || !Array.isArray(result.fixes) || result.fixes.length > items.length) throw new ReviewError("review_format");
@@ -107,7 +108,9 @@ export async function review(complete: Complete, context: object, raw: string, p
   }
   const group = (key: string) => items.filter((i) => i.section === key).map(({ text, sources }) => ({ text, sources }));
   return JSON.stringify({
-    headline: result.headline.trim().replace(/\.$/u, ""), happened: group("happened"), matters: group("matters"),
+    headline: result.headline.trim().replace(/\.$/u, ""),
+    ...(typeof result.alternative === "string" && { alternative: result.alternative.trim().replace(/\.$/u, "") }),
+    summary: group("summary")[0], happened: group("happened"), matters: group("matters"),
     next: group("next"), ...(previous && { change: group("change")[0] }),
   });
 }

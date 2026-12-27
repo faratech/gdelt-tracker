@@ -71,7 +71,7 @@ const state: State = {
   aiAvailable: false,
   aiRouter: false,
   aiLocal: false,
-  newsDesk: false,
+  newsDesk: document.documentElement.hasAttribute("data-desk"),
   english: prefersEnglish(),
   summaries: new Map(),
   originals: new Set(),

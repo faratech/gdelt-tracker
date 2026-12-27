@@ -48,6 +48,7 @@ export interface NewsResponse {
 }
 
 export interface Highlight {
+  preview?: ReportPreview;
   section: Section;
   story: string;
   title: string;
@@ -70,6 +71,7 @@ export interface TopResponse {
 
 /** A story that has a page of its own. */
 export interface StoryResponse {
+  preview?: ReportPreview;
   /** The address of its page. */
   path: string;
   /** Its reports, newest first. */

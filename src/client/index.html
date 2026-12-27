@@ -6,6 +6,7 @@
   <title>{{name}}</title>
   <meta name="description" content="See which stories the world's news outlets are covering, where, and how they spread, using live GDELT data.">
   <!-- head -->
+  <!-- desk-feed -->
   <!-- feeds --><link rel="alternate" type="application/rss+xml" title="Big stories" href="/feed.xml">
   <link rel="alternate" type="application/rss+xml" title="Each day" href="/daily.xml"><!-- /feeds -->
   <meta name="color-scheme" content="light dark">
@@ -58,7 +59,7 @@
     <main id="main" tabindex="-1">
       <div id="list-page">
         <noscript>
-          <p>Enable JavaScript for live search, AI summaries and the globe.<!-- feeds --> You can also <a href="/day">read the day’s top stories</a> or follow the <a href="/feed.xml">news feed</a>.<!-- /feeds --></p>
+          <p><!-- desk-link -->Enable JavaScript for live search, AI summaries and the globe.<!-- feeds --> You can also <a href="/day">read the day’s top stories</a> or follow the <a href="/feed.xml">news feed</a>.<!-- /feeds --></p>
         </noscript>
         <div class="editions">
           <div class="heading">
@@ -140,7 +141,7 @@
       <a href="/" data-go class="footer-brand"><img src="/favicon.svg" alt="" width="24" height="24">{{name}}</a>
       <nav aria-label="More ways to read">
         <button class="link" type="button" id="install-app" hidden>Install app</button>
-        <!-- feeds --><a href="/day">Day by day</a><a href="/feed.xml">Top stories RSS</a><a href="/daily.xml">Daily RSS</a><!-- /feeds -->
+        <!-- desk-rss --><!-- feeds --><a href="/day">Day by day</a><a href="/feed.xml">Top stories RSS</a><a href="/daily.xml">Daily RSS</a><!-- /feeds -->
         <a href="/licenses.txt">Licences</a>
       </nav>
     </div>
@@ -263,7 +264,7 @@
       <dt>Install and read offline</dt>
       <dd>Use your browser’s install or Add to Home Screen option. Once the offline reader is ready, saved headlines and excerpts stay available on this device without a connection. Full reports open at their publishers when you’re online.</dd>
       <dt>AI summaries</dt>
-      <dd>Choose <b>AI summary</b> for one story or <b>AI briefing</b> to catch up on five. When the <b>News desk</b> is available, free models on OpenRouter use public article text to explain events, their significance and what comes next. Short briefs use headlines and excerpts. Your search terms and reading preferences stay out of model requests. AI can make mistakes. Check the linked sources.</dd>
+      <dd>A headline labeled <b>AI report</b> opens our article. Use the source count to see what it cites or compare outlets to explore wider coverage. Choose <b>AI summary</b> for one story or <b>AI briefing</b> to catch up on five. When the <b>News desk</b> is available, free models on OpenRouter use public article text to explain events, their significance and what comes next. Short briefs use headlines and excerpts. Your search terms and reading preferences stay out of model requests. AI can make mistakes. Check the linked sources.</dd>
       <dt>Pictures</dt>
       <dd>Show or hide pictures in <b>Filters</b>. Thematic illustrations are AI-generated and represent a topic. They do not depict actual events. A story taken up around the world also has a map: the country where it was first seen is yellow, and the others are white. That may not be where it happened.</dd>
       <dt>Globe</dt>

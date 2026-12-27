@@ -79,13 +79,15 @@ function editionCover(shapes: Globe, name: string): string {
   </svg>`;
 }
 
-export function previewOf(articles: Article[], shapes: Globe, name: string): string {
-  if (!articles.length) return editionCover(shapes, name);
-  const story = toStory(articles);
-  const ground = groundOf(story);
-  const lines = linesOf(story.lead.title);
+export interface ReportCover { headline: string; sourceCount: number }
+
+export function previewOf(articles: Article[], shapes: Globe, name: string, report?: ReportCover): string {
+  if (!articles.length && !report) return editionCover(shapes, name);
+  const story = articles.length ? toStory(articles) : null;
+  const ground = story ? groundOf(story) : "#0c2030";
+  const lines = linesOf(report?.headline ?? story!.lead.title);
   const below = 130 + lines.length * TITLE * 1.12;
-  const spots = spotsOf(story);
+  const spots = story ? spotsOf(story) : [];
   const mapped = spread(spots);
   // Without a map, the headline stands in the middle.
   const high = mapped ? HIGH - below : (HIGH - below) / 2;
@@ -112,8 +114,9 @@ export function previewOf(articles: Article[], shapes: Globe, name: string): str
     for (const { x, y, r } of ends) map.push(`<circle cx="${round(x)}" cy="${round(y)}" r="${round(r * 1.3)}" fill="${PALE}" stroke="${ground}" stroke-width="3"/>`);
     map.push(`<circle cx="${round(first.x)}" cy="${round(first.y)}" r="${round(first.r * 1.3)}" fill="${YELLOW}"/><circle cx="${round(first.x)}" cy="${round(first.y)}" r="${round(first.r * 1.3 + 8)}" fill="none" stroke="${YELLOW}" stroke-width="3"/>`);
   }
-  const { outlets, countries } = story;
-  const extent = `Reported by ${outlets} ${outlets === 1 ? "outlet" : "outlets"}${countries > 1 ? ` in ${countries} countries` : ""}`;
+  const { outlets, countries } = story ?? { outlets: 0, countries: 0 };
+  const extent = report ? `AI report · ${report.sourceCount} cited source${report.sourceCount === 1 ? "" : "s"}`
+    : `Reported by ${outlets} ${outlets === 1 ? "outlet" : "outlets"}${countries > 1 ? ` in ${countries} countries` : ""}`;
   const room = LOWEST - extent.length;
   const signed = name.length <= room ? name : `${name.slice(0, room - 1).trimEnd()}…`;
   const text = lines.map((line, i) => `<text x="${MARGIN}" y="${round(high + 62 + i * TITLE * 1.12)}" font-family="${TITLE_FONT}" font-weight="800" font-size="${TITLE}" fill="${PALE}">${escaped(line)}</text>`);
@@ -137,23 +140,23 @@ export class Previews {
   }
 
   /** @param key Tells this state of the story from others. */
-  get(key: string, articles: Article[]): Promise<Uint8Array> {
+  get(key: string, articles: Article[], report?: ReportCover): Promise<Uint8Array> {
     const known = this.made.get(key, Infinity);
     if (known) return known;
-    const png = this.make(articles);
+    const png = this.make(articles, report);
     this.made.set(key, png);
     png.catch(() => this.made.delete(key));
     return png;
   }
 
-  private make(articles: Article[]): Promise<Uint8Array> {
+  private make(articles: Article[], report?: ReportCover): Promise<Uint8Array> {
     const worker = (this.worker ??= this.start());
     const number = ++this.asked;
     clearTimeout(this.idle);
     this.idle = setTimeout(() => void this.worker?.terminate(), IDLE_MS).unref();
     return new Promise((resolve, reject) => {
       this.waiting.set(number, { resolve, reject });
-      worker.postMessage({ number, articles, name: this.name });
+      worker.postMessage({ number, articles, name: this.name, report });
     });
   }
 

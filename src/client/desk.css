@@ -131,6 +131,16 @@ body.desk-page main { max-width: calc(72rem + var(--edge) * 2); padding-top: 2.1
   text-wrap: pretty;
 }
 #briefing-content .news-report .report-title { font-size: clamp(1.9rem, 4.5vw, 2.55rem); }
+.news-report .report-deck {
+  margin: 0 0 1.15rem;
+  max-width: 48rem;
+  color: var(--text);
+  font: 445 clamp(1.24rem, 1.85vw, 1.49rem)/1.42 var(--serif);
+  text-wrap: pretty;
+}
+.news-report .source-jump { color: var(--teal); font-weight: 630; text-decoration: none; }
+.bibliography:target { scroll-margin-top: 1.5rem; }
+.bibliography:target h2 { color: var(--teal); }
 .report-meta { row-gap: 0.2rem; }
 .report-meta span + span { padding-left: 1rem; border-left: 1px solid var(--line); }
 .report-kicker a, .method-link, .revision-log .citations a { color: var(--teal); font-weight: 625; text-decoration: none; }
@@ -149,7 +159,6 @@ body.desk-page main { max-width: calc(72rem + var(--edge) * 2); padding-top: 2.1
   font: 422 1.265rem/1.58 var(--serif);
   text-wrap: pretty;
 }
-.desk-page .story-section:first-child p:first-of-type { font-size: 1.46rem; font-weight: 485; line-height: 1.44; }
 .news-report .story-section p + p { margin-top: 1rem; }
 .news-report .inline-refs { display: inline; white-space: nowrap; font-family: "Geist Variable", system-ui, sans-serif; }
 .news-report .inline-refs a {
@@ -236,7 +245,6 @@ body.desk-page main { max-width: calc(72rem + var(--edge) * 2); padding-top: 2.1
   body.desk-page main { padding-top: 1.15rem; }
   .desk-page .news-report .report-title { font-size: clamp(2rem, 8.5vw, 2.8rem); line-height: 1.075; }
   .news-report .story-section p { font-size: 1.195rem; line-height: 1.5; }
-  .desk-page .story-section:first-child p:first-of-type { font-size: 1.285rem; line-height: 1.46; }
   .news-report .report-top { margin-bottom: 1.2rem; }
   .report-meta { column-gap: 0.7rem; font-size: 0.78rem; }
   .report-meta span:first-child { flex-basis: 100%; }

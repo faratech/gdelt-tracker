@@ -12,8 +12,11 @@ import { summaryButton } from "./briefing.ts";
 import { illustrationFor, subjectOf, type Illustration } from "./editorial.ts";
 import { icon } from "./icons.ts";
 import { h, plural } from "./dom.ts";
-import { age, marked, namesOf, Pages, picture, starButton } from "./parts.ts";
+import { age, marked, namesOf, Pages, picture, siteName, starButton } from "./parts.ts";
 import { headline, isForeign, isSaved, sameStory, showPreviews, summaryOf, visibleStory, type Moment, type Standing, type State } from "./state.ts";
+
+// Older cached editions lack the count. Keep the source index reachable.
+const sourceLabel = (preview: ReportPreview) => preview.sourceCount ? plural(preview.sourceCount, "source") : "Sources";
 
 export interface ListEvents {
   /** A story is pointed at, or none any more. */
@@ -147,18 +150,21 @@ export class StoryList {
       const minute = Math.floor(now / 60_000).toString();
       if (this.highlights.dataset.minute !== minute) {
         this.highlights.dataset.minute = minute;
-        this.highlights.querySelectorAll("time").forEach((time, i) => time.replaceWith(age(highlights[i]!.seenAt, now)));
+        this.highlights.querySelectorAll("time").forEach((time, i) => time.replaceWith(age(highlights[i]!.preview?.updatedAt ?? highlights[i]!.seenAt, now)));
       }
       return;
     }
     this.edition = highlights;
-    const columns = highlights.map(({ section, story, title, seenAt, outlets }) => {
+    const columns = highlights.map(({ section, story, title, seenAt, outlets, preview }) => {
       const tab = h("a", { className: "section-label", href: addressOf(state, { tab: section }) },
         SECTIONS[section], h("span", { ariaHidden: "true" }, " →"));
-      const link = h("a", { className: "roundup-headline", href: addressOf(state, { story, title }), dir: "auto" }, title);
-      tab.dataset.go = link.dataset.go = "";
+      const href = preview ? reportPath(preview) : addressOf(state, { story, title });
+      const link = h("a", { className: "roundup-headline", href, dir: "auto" }, preview?.headline ?? title);
+      tab.dataset.go = "";
+      if (!preview) link.dataset.go = "";
       return h("div", { className: "roundup-item" }, tab, link,
-        h("div", { className: "roundup-meta" }, age(seenAt, now), " · ", plural(outlets, "outlet")));
+        h("div", { className: "roundup-meta" }, age(preview?.updatedAt ?? seenAt, now), " · ",
+          preview ? `AI report · ${sourceLabel(preview)}` : plural(outlets, "outlet")));
     });
     this.highlights.replaceChildren(h("h3", null, "Across the sections"), h("div", { className: "roundup-grid" }, ...columns));
   }
@@ -178,15 +184,23 @@ export class StoryList {
     const story = visibleStory(standing);
     const { prefers } = this.events;
     const { title, translated } = headline(state, story.lead);
-    const link = h("a", { className: "story-link", href: addressOf(state, { story: idOf(story.key), title: story.lead.title }), dir: "auto" }, ...marked(title, words));
-    link.dataset.go = "";
+    const coverage = addressOf(state, { story: idOf(story.key), title: story.lead.title });
+    const displayTitle = preview?.headline ?? title;
+    const link = h("a", { className: "story-link", href: preview ? reportPath(preview) : coverage, dir: "auto" }, ...marked(displayTitle, words));
+    if (preview) {
+      link.classList.add("report-link");
+      link.addEventListener("click", () => state.read.mark(standing.story));
+    } else link.dataset.go = "";
 
     const account = bestAccount(story, prefers);
     // A summary in another language says nothing under an English headline.
     const summary = account && !(translated && isForeign(account) && !state.summaries.has(account.url)) ? summaryOf(state, account) : "";
     const kicker = h("div", { className: "kicker" },
       h("span", { className: "section-label" }, section),
-      age(seen[0]?.seenAt ?? null, now),
+      preview
+        ? h("span", { className: "desk-credit" }, preview.version > 1 ? "AI report · Updated" : "AI report")
+        : state.newsDesk && state.view === "home" && !isSaved(state) && h("span", { className: "source-credit" }, `Source · ${siteName(story.lead.domain)}`),
+      age(preview?.updatedAt ?? seen[0]?.seenAt ?? null, now),
       state.view === "search" && story.lead.inText && h("span", { className: "text-match",
         title: "GDELT Web NGrams matched your search in this article. The headline and summary may use different wording." }, "In article text"),
       breaking > 0 && h("b", { className: "breaking", title: "Coverage grew across multiple countries and headlines" }, `Breaking · ${breaking} new outlets in 1h`),
@@ -194,22 +208,26 @@ export class StoryList {
     const publishers = namesOf(seen, story.lead, prefers);
     const sources = outlets > 1 ? plural(outlets, "outlet") : publishers;
     const geography = countries > 1 ? plural(countries, "country", "countries") : story.lead.country;
+    const compare = h("a", { className: "compare-link", href: coverage, title: [publishers, geography].filter(Boolean).join(" · ") },
+      icon("outlets"), `Compare ${sources}`);
+    compare.dataset.go = "";
     const meta = h(
       "div",
       { className: "meta" },
-      state.aiAvailable && !isSaved(state) && seen.length > 0 && summaryButton(state, standing),
-      h("span", { className: "byline", title: publishers }, icon("outlets"), sources, geography && ` · ${geography}`),
-      translated && h("span", null, `Translated from ${story.lead.language}`),
+      preview
+        ? h("a", { className: "source-link", href: reportPath(preview) + "#sources" }, sourceLabel(preview))
+        : state.aiAvailable && !isSaved(state) && seen.length > 0 && summaryButton(state, standing),
+      preview ? compare : h("span", { className: "byline", title: publishers }, icon("outlets"), sources, geography && ` · ${geography}`),
+      !preview && translated && h("span", null, `Translated from ${story.lead.language}`),
       gained !== null && gained > 0 && h("b", { className: "gained" }, `${plural(gained, "new report")} since you read it`),
       starButton(sameStory(state.kept, story) !== undefined, () => this.events.keep(standing)),
     );
     const element = h(
       "li",
       { className: `story${large ? " is-large" : ""}${gained === 0 ? " is-read" : ""}` },
-      h("div", { className: "story-text" }, kicker, h("h3", { className: title.length > 95 ? "long-title" : "" }, link),
+      h("div", { className: "story-text" }, kicker, h("h3", { className: displayTitle.length > 95 ? "long-title" : "" }, link),
         preview
-          ? h("a", { className: "story-summary report-link", href: reportPath(preview), title: preview.headline },
-            h("strong", null, "AI report →"), " ", preview.lead)
+          ? h("p", { className: "story-summary desk-summary" }, preview.lead)
           : summary !== "" && h("p", { className: "story-summary", dir: "auto" }, ...marked(summary, words)), meta),
       picture(story, large ? "large" : "small", illustration),
     );

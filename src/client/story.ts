@@ -1,3 +1,5 @@
+import { idOf } from "../shared/links.ts";
+import { reportPath } from "../shared/reports.ts";
 import { sought } from "../shared/query.ts";
 import type { Article } from "../shared/types.ts";
 import { accounts, bestAccount, type Account } from "../shared/accounts.ts";
@@ -6,7 +8,7 @@ import { summaryButton } from "./briefing.ts";
 import { byId, h, plural } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { age, marked, outletButton, Pages, picture, siteName, starButton } from "./parts.ts";
-import { extent, headline, isForeign, isSaved, sameStory, summaryOf, visibleStory, type Moment, type Standing, type State } from "./state.ts";
+import { extent, headline, isForeign, isSaved, sameStory, showPreviews, summaryOf, visibleStory, type Moment, type Standing, type State } from "./state.ts";
 
 export interface StoryEvents {
   back: () => void;
@@ -53,7 +55,7 @@ export class StoryPage {
     const draw = (force: boolean): void => {
       const signature = JSON.stringify([
         focus.story.key, focus.story.lead.url, focus.seen.map((a) => a.url), Math.floor(now / 60_000), state.country, state.english, state.translations.size, state.summaries.size,
-        [...state.originals], state.aiAvailable, state.newsDesk, sameStory(state.kept, focus.story) !== undefined, this.all, ranked.length, focus.story.articles.map(this.events.prefers).filter(Boolean).length,
+        showPreviews(state) && state.previews?.[idOf(focus.story.key)], [...state.originals], state.aiAvailable, state.newsDesk, sameStory(state.kept, focus.story) !== undefined, this.all, ranked.length, focus.story.articles.map(this.events.prefers).filter(Boolean).length,
       ]);
       if (!force && signature === this.signature) return;
       this.signature = signature;
@@ -86,6 +88,7 @@ export class StoryPage {
     const { events } = this;
     const { lead } = story;
     const words = state.view === "search" ? sought(state.query.q) : [];
+    const preview = showPreviews(state) ? state.previews?.[idOf(focus.story.key)] : undefined;
     const { title, translated } = headline(state, lead);
     const button = (label: string, className: string, act: () => void, name?: Parameters<typeof icon>[0]): HTMLButtonElement => {
       const element = h("button", { type: "button", className }, name ? icon(name) : null, label);
@@ -119,6 +122,8 @@ export class StoryPage {
     const intro = best && h("div", { className: "intro" }, h("p", { dir: "auto" }, ...marked(summaryOf(state, best), words)), h("p", { className: "meta" }, h("span", null, `Summary by ${siteName(best.domain)}`), this.swap(state, best)));
     const parts: (HTMLElement | null)[] = [
       this.nav(ranked, story.key, button, state),
+      preview ? h("a", { className: "desk-return", href: reportPath(preview) },
+        h("span", null, "Read the AI report →"), preview.headline) : null,
       heading,
       translated ? h("p", { className: "meta" }, h("span", null, `Translated from ${lead.language}`), this.swap(state, lead)) : isForeign(lead) && state.originals.has(lead.url) ? h("p", { className: "meta" }, this.swap(state, lead)) : null,
       facts,

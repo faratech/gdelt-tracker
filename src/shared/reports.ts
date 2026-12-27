@@ -23,7 +23,11 @@ export interface ReportParagraph {
   sources: string[];
 }
 
-export type ReportBody = Record<keyof typeof sections, ReportParagraph[]> & { headline: string };
+export type ReportBody = Record<keyof typeof sections, ReportParagraph[]> & {
+  headline: string;
+  /** Older editions use their first cited paragraph as a standfirst. */
+  summary?: ReportParagraph;
+};
 
 export interface ReportUpdate {
   at: number;
@@ -49,7 +53,26 @@ export interface ReportPreview {
   slug?: string;
   headline: string;
   lead: string;
+  updatedAt: number;
+  sourceCount: number;
   version: number;
+}
+
+/** Promote the existing lead for older editions without repeating or
+ * dropping any of the original article text. Keep the citations with it. */
+export function opening(report: ReportBody): { summary: ReportParagraph; happened: ReportParagraph[] } {
+  if (report.summary) return { summary: report.summary, happened: report.happened };
+  const [lead, ...happened] = report.happened;
+  if (!lead) throw new Error("Missing lead");
+  if (lead.text.length > 275 && typeof Intl.Segmenter === "function") {
+    const sentences = new Intl.Segmenter("en", { granularity: "sentence" }).segment(lead.text);
+    const first = sentences[Symbol.iterator]().next().value?.segment;
+    if (first && first.trim().length >= 60 && first.length < lead.text.length) {
+      happened.unshift({ ...lead, text: lead.text.slice(first.length).trim() });
+      return { summary: { ...lead, text: first.trim() }, happened };
+    }
+  }
+  return { summary: lead, happened };
 }
 
 export const reportPath = (report: Pick<NewsReport, "id" | "headline" | "slug">): string =>

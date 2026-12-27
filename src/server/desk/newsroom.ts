@@ -162,7 +162,7 @@ export class NewsDesk {
         ...Object.entries(last?.fingerprints ?? {}).filter(([id]) => !bodies.some((m) => m.source.id === id)),
         ...bodies.map((m) => [m.source.id, m.fingerprint]),
       ].slice(-96));
-      const draft = fresh.size ? await write(material, previous, fresh) : null;
+      const draft = fresh.size ? await write(material, previous, fresh, selected.map((a) => a.title)) : null;
       if (!valid()) return null;
       const now = this.now();
       let report: NewsReport;

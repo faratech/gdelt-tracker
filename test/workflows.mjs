@@ -436,7 +436,7 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
         article(2, { domain, url: "https://" + domain + "/today", summary: "The harbour authority has suspended local ferry crossings." }),
       ];
       const key = idOf(group[1].url);
-      const preview = { id: "river12", slug: "original-link", headline: "A new headline", lead: "The river has risen <b>above the quay</b>.", version: 2 };
+      const preview = { id: "river12", slug: "original-link", headline: "A new headline", lead: "The river has risen <b>above the quay</b>.", version: 2, sourceCount: 2, updatedAt: Date.now() };
       let calls = 0;
       await page.route("**/api/status", (route) => route.fulfill({ json: { newsDesk: true, summaries: true, openRouterSummaries: true, mode: "sample" } }));
       await page.route("**/api/top", (route) => route.fulfill({ json: {
@@ -447,13 +447,18 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       const link = page.locator(".story .report-link");
       await link.click({ trial: true });
       assert.equal(await link.getAttribute("href"), "/reports/river12/original-link");
-      assert.equal(await link.textContent(), "AI report → " + preview.lead);
-      assert.equal(await link.locator("b").count(), 0);
-      assert.equal(await page.locator(".story .summarize").count(), 1);
+      assert.equal(await link.textContent(), preview.headline);
+      assert.equal(await links(page).textContent(), preview.headline);
+      assert.equal(await page.locator(".story .desk-summary").textContent(), preview.lead);
+      assert.equal(await page.locator(".story .desk-summary b").count(), 0);
+      assert.equal(await page.locator(".story .source-link").textContent(), "2 sources");
+      assert.equal(await page.locator(".story .source-link").getAttribute("href"), "/reports/river12/original-link#sources");
+      assert.equal(await page.locator(".story .summarize").count(), 0);
       await page.locator(".story .star").click();
       assert.doesNotMatch(await page.evaluate(() => localStorage.getItem("stories")), /above the quay/);
-      await openStory(page);
+      await page.locator(".story .compare-link").click();
       await page.locator(".accounts .site").waitFor();
+      assert.equal(await page.locator(".desk-return").getAttribute("href"), "/reports/river12/original-link");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       await page.evaluate(() => localStorage.setItem("outlets", JSON.stringify([["another.example", "hide"]])));
       await open(page, "/");
@@ -484,6 +489,7 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       assert.equal(await link.count(), 0);
       await notice.click();
       await link.waitFor();
+      assert.equal(await page.locator(".story .source-link").textContent(), "Sources");
       await page.click("#filters-toggle");
       await page.selectOption("#country", "France");
       await link.waitFor({ state: "detached" });
@@ -522,8 +528,9 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       assert.deepEqual(calls, ["POST"]);
       assert.equal(await dialog.locator(".report-title").textContent(), report.headline);
       assert.deepEqual(await dialog.locator(".story-section h4").allTextContents(), ["What happened", "Why it matters", "What’s next"]);
-      assert.equal(await dialog.locator(".story-section img").count(), 0);
-      assert.match(await dialog.locator(".story-section").first().textContent(), /<img src=x/);
+      assert.equal(await dialog.locator(".story-section img, .report-deck img").count(), 0);
+      assert.match(await dialog.locator(".report-deck").textContent(), /<img src=x/);
+      assert.doesNotMatch(await dialog.locator(".story-section").first().textContent(), /<img src=x/);
       assert.equal(await dialog.locator(".inline-refs a").first().getAttribute("href"), group[0].url);
       assert.match(await dialog.locator(".open-report").getAttribute("href"), /^\/reports\/river12\//);
       assert.equal(await dialog.locator(".bibliography li").count(), 2);

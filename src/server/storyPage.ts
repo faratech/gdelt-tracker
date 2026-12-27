@@ -3,7 +3,7 @@
 // browsers without scripts. The page's own script then takes over.
 import type { IncomingMessage } from "node:http";
 import { accounts, bestAccount } from "../shared/accounts.ts";
-import { reportPath, type NewsReport } from "../shared/reports.ts";
+import { reportPath, type NewsReport, type ReportPreview } from "../shared/reports.ts";
 import { storyPath } from "../shared/links.ts";
 import { toStory } from "../shared/stories.ts";
 import type { Article, StoryResponse } from "../shared/types.ts";
@@ -29,7 +29,7 @@ const siteName = (domain: string): string => domain.replace(/^www\d?\./, "");
 const [ACCOUNTS, REPORTS] = [8, 40];
 const DESCRIPTION = 200;
 
-export function storyPage(html: string, page: { path: string; id: string; articles: Article[] }, site: Site, origin: string): string {
+export function storyPage(html: string, page: { path: string; id: string; articles: Article[] }, site: Site, origin: string, preview?: ReportPreview): string {
   const { path, id, articles } = page;
   const story = toStory(articles);
   const { lead, outlets, countries } = story;
@@ -57,6 +57,7 @@ export function storyPage(html: string, page: { path: string; id: string; articl
   const link = ({ url }: Article, text: string, className = ""): string => (/^https?:/.test(url) ? `<a${className && ` class="${className}"`} href="${escaped(url)}" rel="noopener noreferrer">${escaped(text)}</a>` : escaped(text));
   const said = accounts(articles).filter((a) => a.article !== best).slice(0, ACCOUNTS);
   const body = [
+    preview ? `<a class="desk-return" href="${reportPath(preview)}"><span>Read the AI report →</span>${escaped(preview.headline)}</a>` : "",
     `<h2 id="story-title" tabindex="-1" dir="auto">${title}</h2>`,
     `<p class="facts"><span><b>${extent}</b></span></p>`,
     best ? `<div class="intro"><p dir="auto">${escaped(best.summary)}</p><p class="meta"><span>Summary by ${escaped(siteName(best.domain))}</span></p></div>` : "",
@@ -64,7 +65,7 @@ export function storyPage(html: string, page: { path: string; id: string; articl
     `<h3>Reports</h3><ol class="reports">${articles.slice(0, REPORTS).map((a) => `<li>${link(a, a.title, "report")}<p class="meta"><span>${escaped(siteName(a.domain))}</span><span>${escaped(a.country)}</span></p></li>`).join("")}</ol>`,
   ];
   // Not a script that runs. A "<" could end it early.
-  const data: StoryResponse = { path, articles };
+  const data: StoryResponse = { path, articles, preview };
   const json = `<script type="application/json" id="story-data">${JSON.stringify(data).replaceAll("<", "\\u003c")}</script>`;
 
   return html
