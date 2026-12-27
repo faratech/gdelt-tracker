@@ -18,6 +18,9 @@ const method = `<section id="method" class="desk-method">
 
 function index(reports: NewsReport[], coverage?: DeskCoverage): string {
   const recent = new Map<Illustration, number>();
+  const main = coverage?.published ?? 0;
+  const picks = coverage?.picks;
+  const highlighted = picks?.published ?? 0;
   const rows = reports.map((r, i) => {
     const section = sectionsOf(r.sources).find((s) => s !== "world") ?? "world";
     const subject = themeFor(r.headline) ?? { label: SECTIONS[section], pictures: [section] };
@@ -27,7 +30,8 @@ function index(reports: NewsReport[], coverage?: DeskCoverage): string {
     const href = reportPath(r);
     const lead = r.happened[0]!.text;
     const excerpt = lead.length > 305 ? lead.slice(0, 305).replace(/\s+\S*$/u, "") + "…" : lead;
-    const divider = i === coverage?.published && i > 0 ? '<h2 class="desk-more">More coverage</h2>' : "";
+    const divider = i === 0 ? "" : i === main && highlighted ? '<h2 class="desk-more">Across the sections</h2>'
+      : i === main + highlighted ? '<h2 class="desk-more">More coverage</h2>' : "";
     return `${divider}<article class="desk-entry${i ? "" : " desk-lead"}">
       ${picture}<div>
         <div class="story-stamp"><span>${escaped(label)}</span> ${stamp(r.updatedAt)}</div>
@@ -37,8 +41,8 @@ function index(reports: NewsReport[], coverage?: DeskCoverage): string {
       </div>
     </article>`;
   }).join("");
-  const progress = coverage?.top ? `<div class="desk-coverage" data-latest="${coverage.latest}" data-count="${coverage.published}">
-    <span>Covering ${coverage.published} of ${coverage.top} top stories</span>
+  const progress = coverage?.top ? `<div class="desk-coverage" data-latest="${Math.max(coverage.latest, picks?.latest ?? 0)}" data-count="${coverage.published}" data-picks="${highlighted}">
+    <span>Covering ${coverage.published} of ${coverage.top} top stories${picks ? ` · ${highlighted} of ${picks.total} section picks` : ""}</span>
     <a hidden href="/reports">Show new reports</a></div>` : "";
   return `<div class="desk-title"><h1>News desk</h1><a href="/reports.xml">RSS feed</a></div>
     <div class="desk-intro"><p>AI reports on what happened, why it matters and what’s next. <a href="#method">How it works</a></p>${progress}</div>

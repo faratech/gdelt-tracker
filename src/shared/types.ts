@@ -141,6 +141,8 @@ export interface DeskCoverage {
   waiting: number;
   updating: number;
   latest: number;
+  /** Additional section highlights beyond the main edition. */
+  picks?: { total: number; published: number; latest: number };
 }
 
 /** Operational information without visitor identifiers, search terms or paths. */

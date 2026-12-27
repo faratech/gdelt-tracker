@@ -92,6 +92,33 @@ describe("using the free router throughout the day", () => {
     assert.equal(quota.wait("section", 30, 0), 0);
   });
 
+  it("admits a first edition during turnover without spending the rest of the day’s allowance", async () => {
+    let time = DAY / 3, left = 560;
+    const quota = new FreeQuota(async () => snapshot(left), () => time);
+    await quota.refresh();
+    // The 24h target would defer all new stories when another app has
+    // already used hundreds of requests. First editions can catch up.
+    assert.equal(quota.wait("front", 30, 0, 7), 0);
+    assert.ok(quota.wait("lead", 30, 0, 7) > 0);
+    assert.ok(quota.wait("update", 30, 0, 7) > 0);
+    assert.ok(quota.wait("section", 30, 0, 0) > 0);
+    assert.equal(quota.wait("lead", 30, 0, 0), 0);
+    time += MINUTE;
+    left = 505;
+    await quota.refresh();
+    quota.take();
+    assert.ok(quota.wait("front", 30, 0, 2) > 0);
+    assert.ok(quota.wait("lead", 30, 0, 0) > 0);
+    // With only a few hours left, never use a fixed front-page allowance
+    // that could exhaust the last requests in a single burst.
+    time = DAY - 2 * 60 * MINUTE;
+    left = 56;
+    await quota.refresh();
+    quota.take();
+    assert.ok(quota.wait("front", 30, 0) > 0);
+    assert.ok(quota.wait("lead", 30, 0, 0) > 0);
+  });
+
   it("honors retry seconds, dates and reset times for readers and background work", () => {
     let time = at;
     const quota = new FreeQuota(async () => null, () => time);

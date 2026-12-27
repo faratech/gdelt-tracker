@@ -3,7 +3,7 @@ import { NewsError } from "./gdelt.ts";
 
 const RPM = 20;
 const utcDay = (t: number) => Math.floor(t / DAY) * DAY;
-export type Priority = "front" | "update" | "section";
+export type Priority = "front" | "update" | "lead" | "section";
 
 export interface FreeCallLog {
   callsSince(since: number): number[];
@@ -112,12 +112,19 @@ export class FreeQuota {
     if (remaining < 2 + running * 3) return this.counter ? left : Math.min(left, MINUTE);
     // A full first pass may take three calls. Allow a second draft and
     // review for each missing story before slowing to the daily pace.
-    const burst = priority === "front" ? 5 * front : priority === "update" ? 5 * front - 2 * missing : 0;
-    const paced = limit - Math.min(burst, Math.floor(limit / 2));
+    const reserve = priority === "front" ? 5 * front : priority === "section" ? 0 : Math.max(0, 5 * front - 2 * missing);
+    const burst = Math.min(reserve, Math.floor(limit / 2));
+    const paced = limit - burst;
     const available = remaining - running * 3 - 2;
-    if (paced <= 0 || available >= Math.floor(paced * left / DAY)) return 0;
-    const delay = Math.max(1, Math.min(5 * MINUTE, Math.ceil(left - DAY * (available + 1) / paced) + 1));
-    if (running || priority === "section" || (priority === "update" && missing)) return delay;
+    // Smooth the cost of updates over the UTC day. For first editions keep
+    // room for a whole lineup change even later in the day. Never advance
+    // the pace by more than a quarter of the prorated daily allowance here.
+    const allowance = limit * left / DAY;
+    const catchUp = priority === "front" || (priority === "lead" && !missing);
+    const floor = Math.min(paced * left / DAY, catchUp ? allowance - Math.min(burst, allowance / 4) : Infinity);
+    if (available >= Math.floor(floor)) return 0;
+    const delay = Math.max(1, Math.min(catchUp ? MINUTE : 5 * MINUTE, Math.ceil(left - DAY * (available + 1) / paced) + 1));
+    if (running || priority === "section" || (priority !== "front" && missing)) return delay;
     // If another app spent much of the day’s quota, a fixed UTC target
     // could otherwise starve the front page for hours. Space the remaining
     // stories using the actual allowance left and the last local call.

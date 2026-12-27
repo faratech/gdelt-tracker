@@ -107,11 +107,20 @@ export class Editor {
    * selections, draft contents, or individual publisher failures. */
   coverage(): DeskCoverage {
     let published = 0, checking = 0, queued = 0, waiting = 0, updating = 0, latest = 0;
+    const picks = { total: 0, published: 0, latest: 0 };
     const now = this.now();
     const attempts = this.options.editions.attempted(now);
-    for (const { id, top, key } of this.active.values()) {
-      if (!top) continue;
+    for (const { id, top, lead, key } of this.active.values()) {
+      if (!top && !lead) continue;
       const report = this.options.desk.get(id);
+      if (lead) {
+        picks.total++;
+        if (report) {
+          picks.published++;
+          picks.latest = Math.max(picks.latest, report.updatedAt);
+        }
+        continue;
+      }
       if (report) {
         published++;
         latest = Math.max(latest, report.updatedAt);
@@ -123,7 +132,7 @@ export class Editor {
         else queued++;
       }
     }
-    return { top: this.front, published, checking, queued, waiting, updating, latest };
+    return { top: this.front, published, checking, queued, waiting, updating, latest, ...(picks.total && { picks }) };
   }
 
   /** Match the order on the home page. Section articles and stories no
@@ -180,9 +189,9 @@ export class Editor {
       const same = last?.key === key;
       if (same && now < last.retryAt) continue;
       const failures = same ? last.failures : 0;
-      // Section leads can use the update allowance. Deeper section
-      // coverage uses only spare capacity after the main edition.
-      const priority = top ? (previous ? "update" : "front") : lead ? "update" : "section";
+      // Give unpublished section leads a chance to catch up after the
+      // front page. Deep section coverage uses only surplus capacity.
+      const priority = !top && !lead ? "section" : previous ? "update" : top ? "front" : "lead";
       const rank = reread ? 9 : lead ? 4 + failures : !top ? 10 + failures
         : failures ? 2 + failures : Number(!!previous !== this.preferUpdate);
       jobs.push({ story, key, priority, failures, rank, rotate: same && last.reason === "review" });

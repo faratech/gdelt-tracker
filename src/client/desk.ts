@@ -39,7 +39,8 @@ if (board && refresh) {
       const response = await fetch("/api/status", { signal: AbortSignal.timeout(8000) });
       if (!response.ok) return;
       const { newsDeskCoverage: live } = await response.json() as ServiceStatus;
-      if (live && (live.latest > Number(board.dataset.latest) || live.published > Number(board.dataset.count))) {
+      if (live && (Math.max(live.latest, live.picks?.latest ?? 0) > Number(board.dataset.latest) ||
+        live.published > Number(board.dataset.count) || (live.picks?.published ?? 0) > Number(board.dataset.picks))) {
         refresh.hidden = false;
         clearInterval(timer);
         document.removeEventListener("visibilitychange", check);

@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { Editions } from "../src/server/desk/editions.ts";
 import { Editor } from "../src/server/desk/editor.ts";
+import { deskPage } from "../src/server/desk/page.ts";
+import { siteFrom } from "../src/server/site.ts";
 import { editionKey } from "../src/server/desk/evidence.ts";
 import { NewsDesk } from "../src/server/desk/newsroom.ts";
 import { selection } from "../src/server/desk/service.ts";
@@ -332,8 +334,15 @@ describe("automatic Top stories coverage", () => {
     }
     await editor.work();
     assert.equal(editor.coverage().published, 4);
+    assert.deepEqual(editor.coverage().picks, { total: 2, published: 2, latest: at });
     assert.equal(desk.get("s6"), null);
     assert.deepEqual(editor.frontPage().map((r) => r.id), ["s0", "s1", "s2", "s3", "s4", "s5"]);
+    const page = deskPage("<!-- reports -->", siteFrom({}), "https://paper.test",
+      [...editor.frontPage(), sampleReport("past")], null, editor.coverage());
+    assert.match(page, /Covering 4 of 4 top stories · 2 of 2 section picks/);
+    assert.ok(page.indexOf("/reports/s3/") < page.indexOf("Across the sections"));
+    assert.ok(page.indexOf("Across the sections") < page.indexOf("/reports/s4/"));
+    assert.ok(page.indexOf("/reports/s5/") < page.indexOf("More coverage"));
   });
 
   it("reads a newly arriving publisher outside the first 24 and skips a syndicated repeat", async (t) => {
