@@ -5,6 +5,7 @@ import { fullCount, paragraphsOf, sections, type NewsReport, type ReportBody, ty
 import { NewsError } from "../gdelt.ts";
 import { freeOptions } from "../openrouter.ts";
 import { unsupportedAttribution } from "./attribution.ts";
+import { copyNotes } from "./copy.ts";
 import { supportedLocation } from "./location.ts";
 import { quantities } from "./quantities.ts";
 import { review, ReviewError, type Repair } from "./review.ts";
@@ -40,6 +41,8 @@ const instructions = [
   "background: 0–2 paragraphs on the most useful reported context, such as the earlier decision that led here, a prior comparison, the role of an unfamiliar organization, or what changed since the last event. Explain why it is relevant. Use an empty list if the sources lack context.",
   "matters: 1–3 paragraphs. Show exactly who is affected and how. Explain mechanisms, scale, meaningful comparisons or the practical implications of the decision using specific reported evidence. Never extrapolate a local impact, infer causation or use background figures as impact estimates.",
   "next: 1–2 paragraphs. Lead with a confirmed next action, deadline and responsible party. When no plans are announced, identify the precise outcome still unknown. Do not predict, speculate, invent reactions or write generic conclusions.",
+  "Every paragraph must add a specific fact the reader has not yet seen in the body. Assign each statistic, historical comparison or quote to one body paragraph. Think in scenes and decisions, not recaps. In a game or election, explain turning points. In a vote, distinguish a proposal from an enacted measure. In a disaster, distinguish the site, toll, official response and continuing risk. Verify what actually happened in each year. A first appearance since a date is not a first win since that date.",
+  "Prefer two or three short sentences over a single long sentence. Use concrete nouns, active verbs and plain language. Explain unfamiliar terms. Drop slogans, generic takeaways, labels such as the event highlights, and empty transitions. Never infer that no announcement was made just because a report does not mention it. Say precisely which relevant details the available accounts omit.",
   "Draw distinctive details from different outlets. When two or more full articles are supplied cite at least two. Aim to use three or more for wider stories when each adds evidence. Treat syndicated copies as one account. Supplement a lone full article with an excerpt only if it adds a supported fact. Attribute claims to the named person, agency or publication. Avoid vague phrases like according to reports. Use neutral language, give relevant responses, preserve uncertainty and explain conflicting accounts.",
   "Reconstruct the story from facts. Avoid even six consecutive words from a publisher. Change sentence structure, subject and order. Do not repeat facts across the body or paste the summary into the first paragraph. Write complete sentences. Never add filler to meet a target.",
   "Avoid relative time words like today and tomorrow. Do not turn completed events into future plans. Distinguish recurring rates from total amounts or caps. Keep quantities and units as written and only where supported by that paragraph’s sources. Never infer missing facts from truncated material. Do not mistake publication dates for event dates.",
@@ -105,7 +108,7 @@ function prompt(context: ReturnType<typeof background>, previous: NewsReport | n
 
 class EditorialError extends NewsError {
   readonly repairs: Map<string, Repair>;
-  readonly reason: "overlap" | "figures" | "attribution" | "validation" | "citations" | "length";
+  readonly reason: "overlap" | "figures" | "attribution" | "validation" | "citations" | "length" | "repetition";
   constructor(issue: string, repairs = new Map<string, Repair>(), reason: EditorialError["reason"] = "validation") {
     super("upstream_failed", "We couldn’t verify this article against its sources. Try again shortly.");
     this.cause = issue;
@@ -221,8 +224,10 @@ export function parseDraft(raw: string, evidence: Evidence[], previous: NewsRepo
   }
   const change = previous ? read(parsed.change, true) : null;
   if ([...repairs.values()].some((r) => r.unsupported)) throw new EditorialError("Each quantity, age, date and time must occur in that paragraph’s cited material.", repairs, "figures");
-  if ([...repairs.values()].some((r) => r.attribution)) throw new EditorialError("Use only titles directly attached to the correct person. Recast quotations as attributed indirect speech.", repairs, "attribution");
+  if ([...repairs.values()].some((r) => r.attribution)) throw new EditorialError("Check which action each historical date describes. Remove unsupported comparisons. Keep titles with the correct person and use attributed indirect speech.", repairs, "attribution");
   if (repairs.size) throw new EditorialError("Rewrite paragraphs with overlapping language.", repairs, "overlap");
+  const repeated = [...copyNotes(paragraphsOf(body).map((p) => p.text)).values()].find((n) => n.required);
+  if (repeated) throw new EditorialError(repeated.concern, repairs, "repetition");
   // The summary never counts towards body length, source diversity or
   // evidence of a development. Drop a weak standfirst without a third
   // model call. The reviewed opening paragraph is a safe fallback.
@@ -286,7 +291,7 @@ async function rewrite(complete: Complete, raw: string, problem: EditorialError,
     .map((r) => problem.reason === "overlap" ? { number: r.number, publisher: r.publisher } : r);
   const constraint = problem.reason === "overlap"
     ? "Only rephrase the facts in each checked paragraph. Introduce no new details."
-    : "Use only the reports cited by each paragraph. Remove unsupported figures, comparisons and times. Do not estimate or spell them out. For attribution issues, remove the disputed title entirely and paraphrase direct quotations with the correct speaker.";
+    : "Use only the reports cited by each paragraph. Remove unsupported figures, comparisons and times. Do not estimate or spell them out. For attribution issues, drop the disputed historical comparison or job title entirely. Paraphrase quotations with the correct speaker.";
   const list = { type: "array", minItems: texts.length, maxItems: texts.length, items: { type: "string" } };
   // Free providers occasionally take longer on the last edit than on
   // the whole draft. Leave time to finish a request already counted.
@@ -410,7 +415,9 @@ export function reporter(send: Complete): WriteReport {
           return parse(await rewrite(complete, checked, error, context));
         }
         // Correct an invalid edit, never overturn a decision to withhold.
-        const corrected = await review(complete, check, raw, previous, flagged, String(error.cause));
+        const corrected = error.reason === "repetition"
+          ? await review(complete, check, checked, previous, new Map(), String(error.cause))
+          : await review(complete, check, raw, previous, flagged, String(error.cause));
         return corrected ? parse(corrected) : null;
       }
     } catch (error) {

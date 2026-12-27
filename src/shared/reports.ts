@@ -38,6 +38,8 @@ export const paragraphsOf = (report: ReportBody): ReportParagraph[] =>
   [...report.happened, ...(report.background ?? []), ...report.matters, ...report.next];
 
 export interface ReportUpdate {
+  correction?: true;
+  earlierSources?: ReportSource[];
   at: number;
   text: string;
   sources: ReportSource[];

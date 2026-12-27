@@ -1,3 +1,5 @@
+import { unsupportedMilestones } from "./milestones.ts";
+
 /** Check the relationship between a named person and a role. Merely
  * finding the name and office somewhere in a report is not sufficient. */
 const offices = /\b((?:(?:former|interim|acting|incoming|outgoing|deputy|vice)\s+)?(?:opposition leader|party leader|prime minister|foreign minister|defen[cs]e minister|finance minister|president(?:-elect)?|governor|mayor|secretary of state|chief executive(?: officer)?|CEO|head coach))\b/giu;
@@ -19,7 +21,7 @@ function pairings(text: string): { phrase: string; role: string; name: string }[
 }
 
 export function unsupportedAttribution(text: string, cited: string[]): string[] {
-  const issues: string[] = [];
+  const issues = unsupportedMilestones(text, cited);
   for (const phrase of quotes(text)) {
     if (phrase.split(/\s+/u).length < 3) continue;
     const exact = normalize(phrase);

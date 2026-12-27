@@ -45,7 +45,8 @@ export class NewsDesk {
   }
 
   private visible(report: NewsReport): boolean {
-    return report.sources.every(this.options.allowed) && report.updates.every((u) => u.sources.every(this.options.allowed));
+    return report.sources.every(this.options.allowed) && report.updates.every((u) =>
+      u.sources.every(this.options.allowed) && (u.earlierSources ?? []).every(this.options.allowed));
   }
 
   /** Cache geographic labels by immutable edition and GKG snapshot.
@@ -145,7 +146,7 @@ export class NewsDesk {
       throw busy();
     }
     before?.();
-    const task = this.prepare(id, key, selected, last, round).catch((error: unknown) => {
+    const task = this.prepare(id, key, selected, last, round, record?.report.updatedAt ?? 0).catch((error: unknown) => {
       this.options.rejected?.(error instanceof Unpublished ? error.category : error instanceof NewsError ? error.code : "internal");
       this.unavailable.set(key, error instanceof Unpublished ? "failed" : error instanceof NewsError && error.code === "upstream_busy" ? "busy" : "interrupted");
       if (last && this.visible(last.report)) return last.report;
@@ -155,7 +156,7 @@ export class NewsDesk {
     return task;
   }
 
-  private async prepare(id: string | null, key: string, selected: Article[], last: Edition | null, round: number): Promise<NewsReport | null> {
+  private async prepare(id: string | null, key: string, selected: Article[], last: Edition | null, round: number, expected: number): Promise<NewsReport | null> {
     if (this.active >= 3) await new Promise<void>((resolve) => this.waiting.push(resolve));
     else this.active++;
     try {
@@ -192,14 +193,14 @@ export class NewsDesk {
         const updates = change ? [
           { text: change.text, at: now, sources: sources.filter((s) => change.sources.includes(s.id)) },
           ...(previous?.updates ?? []),
-        ].slice(0, HISTORY) : [];
+        ].filter((entry, index) => index < HISTORY || ("correction" in entry && entry.correction)) : [];
         report = this.present({
           ...body, id, ...(id && { slug: previous?.slug ?? slugOf(body.headline) }), sources: sources.filter((s) => used.has(s.id)), updates,
           publishedAt: previous?.publishedAt ?? now, updatedAt: now, checkedAt: now, version: (previous?.version ?? 0) + 1,
         });
       }
       if (id) {
-        editions.save({ report, key, fingerprints });
+        if (!editions.save({ report, key, fingerprints }, expected)) return this.get(id);
         this.observed.set(id, { key, ids: new Set(selected.map((a) => idOf(a.url))) });
       } else this.privateReports.set(key, report);
       this.unavailable.delete(key);

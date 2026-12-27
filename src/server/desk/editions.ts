@@ -14,7 +14,7 @@ export interface Edition {
 }
 
 /** Only our own copy, links, source labels and digests survive a restart.
- * Replacing a story including its update history is one atomic statement. */
+ * Replacing a story including its update history is one atomic transaction. */
 export class Editions {
   private readonly db: DatabaseSync;
   /** A list is read many times per edition. Cache misses as well as hits,
@@ -62,12 +62,32 @@ export class Editions {
     return new Map(rows.map((r) => [String(r.id), { key: String(r.selection), checked: Number(r.checked) }]));
   }
 
-  save({ report, key, fingerprints }: Edition): void {
+  /** A correction can be committed by the operator while a draft is
+   * being prepared. Never overwrite a different edition with stale work. */
+  save({ report, key, fingerprints }: Edition, expectedUpdate?: number): boolean {
     if (!report.id) throw new Error("A private selection cannot be published.");
-    this.db.prepare("INSERT OR REPLACE INTO editions VALUES (?, ?, ?, ?, ?, ?)").run(
-      report.id, report.updatedAt, report.checkedAt, key, JSON.stringify(fingerprints), JSON.stringify(report),
-    );
-    this.cache.delete(report.id);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (expectedUpdate !== undefined) {
+        const current = this.db.prepare("SELECT updated FROM editions WHERE id=?").get(report.id);
+        if (Number(current?.updated ?? 0) !== expectedUpdate) {
+          this.db.exec("ROLLBACK");
+          return false;
+        }
+      }
+      this.db.prepare(`INSERT INTO editions VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET updated=excluded.updated, checked=excluded.checked,
+          selection=excluded.selection, fingerprints=excluded.fingerprints, report=excluded.report`).run(
+        report.id, report.updatedAt, report.checkedAt, key, JSON.stringify(fingerprints), JSON.stringify(report),
+      );
+      this.db.exec("COMMIT");
+      return true;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    } finally {
+      this.cache.delete(report.id);
+    }
   }
 
   latest(limit: number): NewsReport[] {

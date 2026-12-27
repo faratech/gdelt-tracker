@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { correctEdition } from "../src/server/desk/correction.ts";
 import { Editions } from "../src/server/desk/editions.ts";
 import { Editor } from "../src/server/desk/editor.ts";
 import { deskPage } from "../src/server/desk/page.ts";
@@ -18,7 +19,7 @@ import { idOf } from "../src/shared/links.ts";
 import { reportPath } from "../src/shared/reports.ts";
 import { DAY, HOUR, MINUTE } from "../src/shared/time.ts";
 import type { Article } from "../src/shared/types.ts";
-import { article, at, bodyFor, pageText, sampleReport } from "./deskFixtures.ts";
+import { article, at, bodyFor, pageText, sampleReport, submission, reference } from "./deskFixtures.ts";
 
 const sources = [article(1), article(2), article(3)];
 const read = async (a: Article) => ({ paragraphs: pageText(a), published: null });
@@ -34,6 +35,37 @@ const write: WriteReport = async (material, previous, fresh) => {
 };
 
 describe("developing reports", () => {
+  it("publishes an explicit correction with the same address and rejects a stale write", async (t) => {
+    const db = new Editions(":memory:");
+    t.after(() => db.close());
+    const report = sampleReport();
+    report.slug = "original-headline";
+    const extra = reference(article(3));
+    report.sources.push(extra);
+    const first = { report, key: "initial", fingerprints: {} };
+    db.save(first);
+    const revision = { ...submission(), change: { text: "The port authority approved the work on Monday.", sources: [1] } };
+    revision.happened[0]!.text += " Engineers gave clearance after the inspection.";
+    const ids = report.sources.slice(0, 2).map((s) => s.id);
+    const corrected = await correctEdition(first, revision, read, at + 1, ids);
+    assert.equal(corrected.report.publishedAt, at);
+    assert.equal(reportPath(corrected.report), reportPath(report));
+    assert.equal(corrected.report.version, 2);
+    assert.equal(corrected.report.updates[0]?.correction, true);
+    assert.match(corrected.report.updates[0]!.text, /^Correction\./u);
+    assert.deepEqual(corrected.report.updates[0]!.earlierSources, [extra]);
+    assert.equal(db.save(corrected, at), true);
+    assert.equal(db.save(first, at), false);
+    assert.equal(db.get("harbour")?.report.version, 2);
+    const desk = new NewsDesk({ editions: db, read, write, allowed: (s) => s.domain !== extra.domain });
+    assert.equal(desk.get("harbour"), null);
+    await assert.rejects(correctEdition(first, revision, async () => null, at + 2));
+    await assert.rejects(correctEdition(first, revision, read, at + 2, [ids[0]!, "new-url"]));
+    await assert.rejects(correctEdition(first, revision, read, at + 2, [ids[0]!, ids[0]!]));
+    await assert.rejects(correctEdition(first, { ...revision, change: { text: "The first trip had 922 passengers.", sources: [1] } }, read, at + 2, ids));
+    await assert.rejects(correctEdition(first, submission(), read, at + 2));
+  });
+
   it("shares work, keeps the permanent address and resumes after a restart without storing publisher prose", async (t) => {
     const folder = mkdtempSync(join(tmpdir(), "gdelt-desk-"));
     t.after(() => rmSync(folder, { recursive: true, force: true }));

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { copyNotes } from "../src/server/desk/copy.ts";
 import { unsupportedAttribution } from "../src/server/desk/attribution.ts";
 import { parseDraft, reporter, Unpublished, type Complete } from "../src/server/desk/writer.ts";
 import { NewsError } from "../src/server/gdelt.ts";
@@ -21,6 +22,40 @@ const sequence = (...responses: unknown[]) => {
 };
 
 describe("source-grounded news writing", () => {
+  it("distinguishes the date of an appearance from a win and a vote from an opening", () => {
+    const sources = ["The Hawks earned a victory in their first bowl game since 2023.", "The Hawks were winning their first bowl game since 2021."];
+    assert.ok(unsupportedAttribution("It was the first bowl victory since 2023.", sources).length);
+    assert.deepEqual(unsupportedAttribution("Their previous bowl win came in 2021.", sources), []);
+    assert.deepEqual(unsupportedAttribution("The Hawks made their first bowl appearance since 2023.", sources), []);
+    assert.ok(unsupportedAttribution("Its first opening since 2004.", ["It was the first vote since 2004."]).length);
+    assert.ok(unsupportedAttribution("The last approval came in 2021.", ["The last opening came in 2021."]).length);
+    assert.deepEqual(unsupportedAttribution("The agency approved the design in 2024.", []), []);
+  });
+
+  it("checks repetition across the body without suppressing new figures or legitimate uncertainty", () => {
+    const first = "The council raised £5,200 at the auction for repairs to the local ferry terminal and the railings.";
+    const extra = "The council raised £5,200 at the auction for repairs to the local ferry terminal and 20 railings.";
+    const notes = copyNotes([first, extra, "The final price of £5,200 was announced by the auctioneer."]);
+    assert.equal(notes.get(extra)?.mayDelete, false);
+    assert.equal([...notes.values()].filter((n) => n.required).length, 2);
+    assert.equal(copyNotes(["A bridge closed in Wales.", "Police in Wales are investigating the accident."]).size, 0);
+    assert.equal(copyNotes(["This highlights the growing importance of ferry crossings."]).size, 1);
+    assert.equal(copyNotes(["The operator has yet to announce a new timetable."]).size, 0);
+  });
+
+  it("requires the review to fix boilerplate and may cut an optional wholly redundant paragraph", async () => {
+    const draft = { ...submission(), background: [{ text: "Passengers returned to the town harbour on Monday after crews completed work on the bridge.", sources: [1, 2] }] };
+    const { write, requests } = sequence(draft, { ...approval, fixes: [{ paragraph: 3, text: "", sources: [1] }] });
+    const result = await write(material, null, fresh);
+    assert.ok(result && !result.body.background);
+    assert.match(JSON.stringify(requests[1]), /mayDelete/u);
+    const generic = submission();
+    generic.matters[0]!.text += " This highlights the growing importance of ferry crossings.";
+    assert.throws(() => parse(generic));
+    const fixed = await sequence(generic, { ...approval, fixes: [{ paragraph: 3, ...submission().matters[0] }] }).write(material, null, fresh);
+    assert.ok(fixed && !fixed.body.matters[0]!.text.includes("highlights"));
+  });
+
   it("requires each section, enough depth and valid paragraph-level attribution to different article bodies", () => {
     const draft = submission();
     assert.equal(parse(draft)?.body.happened[0]?.sources[0], material[0]!.source.id);
