@@ -314,6 +314,28 @@ describe("automatic Top stories coverage", () => {
     assert.equal(editions.callsSince(at).length, 64);
   });
 
+  it("gives every section lead a turn before using surplus capacity for lower stories", async (t) => {
+    const editions = new Editions(":memory:");
+    const now = () => at;
+    const quota = new FreeQuota(async () => ({ data: { free_model_daily_requests: { limit: 1000, remaining: 330 } } }), now);
+    const desk = new NewsDesk({ editions, read, allowed, write, now });
+    const editor = new Editor({ desk, editions, quota, perHour: null, days: 7, idFor, now });
+    t.after(() => { editor.close(); editions.close(); });
+    editor.accept(groups.slice(0, 7), 4, 2);
+    await quota.refresh();
+    assert.equal(quota.wait("update", 4, 0, 0), 0);
+    assert.ok(quota.wait("section", 4, 0, 0) > 0);
+    for (let i = 0; i < 6; i++) {
+      await editor.work();
+      assert.ok(desk.get("s" + i));
+      assert.equal(desk.get("s" + (i + 1)), null);
+    }
+    await editor.work();
+    assert.equal(editor.coverage().published, 4);
+    assert.equal(desk.get("s6"), null);
+    assert.deepEqual(editor.frontPage().map((r) => r.id), ["s0", "s1", "s2", "s3", "s4", "s5"]);
+  });
+
   it("reads a newly arriving publisher outside the first 24 and skips a syndicated repeat", async (t) => {
     const editions = new Editions(":memory:");
     t.after(() => editions.close());

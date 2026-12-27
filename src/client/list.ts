@@ -1,5 +1,6 @@
 import { idOf } from "../shared/links.ts";
 import { reportPath, type ReportPreview } from "../shared/reports.ts";
+import { isSection, SECTIONS } from "../shared/sections.ts";
 import { pace } from "../shared/coverage.ts";
 import { HOUR } from "../shared/time.ts";
 import { sought } from "../shared/query.ts";
@@ -25,6 +26,7 @@ export interface ListEvents {
 const DWELL_MS = 180;
 /** The person's own topics come after this many stories. */
 const BEFORE_TOPICS = 4;
+const BEFORE_HIGHLIGHTS = 7;
 
 /** The stories, to look through and choose from. */
 export class StoryList {
@@ -32,6 +34,8 @@ export class StoryList {
   private readonly events: ListEvents;
   private readonly pages: Pages;
   private readonly topics = h("li", { className: "topics-row" });
+  private readonly highlights = h("li", { className: "section-roundup" });
+  private edition?: State["highlights"];
   private rows = new Map<string, { signature: string; source: Standing["story"]; element: HTMLLIElement }>();
   private subject = "";
   private latest: (() => void) | null = null;
@@ -103,13 +107,14 @@ export class StoryList {
         ? pace(standing.seen, end) : null;
       const breaking = speed?.breaking ? speed.recent : 0;
       const subject = subjectOf(visibleStory(standing));
+      const section = state.view === "home" && isSection(state.tab) ? SECTIONS[state.tab] : subject.label;
       const illustration = illustrationFor(subject, recent, i);
       const preview = previews && !this.events.prefers(standing.story.lead) ? previews[idOf(key)] : undefined;
-      const signature = this.signature(state, standing, moment.now, large, words, breaking) + illustration + JSON.stringify(preview);
+      const signature = this.signature(state, standing, moment.now, large, words, breaking) + section + illustration + JSON.stringify(preview);
       const known = this.rows.get(key);
       if (known?.source === standing.story && known.signature === signature) rows.set(key, known);
       else {
-        const element = this.row(state, standing, moment.now, large, words, breaking, subject.label, illustration, preview);
+        const element = this.row(state, standing, moment.now, large, words, breaking, section, illustration, preview);
         // A new row takes over the focus of the one it replaces.
         const focused = known?.element.contains(document.activeElement) ? document.activeElement?.className : undefined;
         known?.element.replaceWith(element);
@@ -120,6 +125,11 @@ export class StoryList {
     this.rows = rows;
 
     const wanted: HTMLElement[] = [...rows.values()].map((r) => r.element);
+    if (state.view === "home" && state.tab === "top" && state.rank === "top" && state.data && state.highlights?.length &&
+        !state.country && !state.window && !state.language && !state.hideRead && state.at === null) {
+      this.roundup(state, state.highlights, moment.now);
+      wanted.splice(BEFORE_HIGHLIGHTS, 0, this.highlights);
+    }
     if (topics && wanted.length > 0) {
       if (this.topics.firstChild !== topics) this.topics.replaceChildren(topics);
       wanted.splice(BEFORE_TOPICS, 0, this.topics);
@@ -130,6 +140,27 @@ export class StoryList {
     for (const [i, element] of wanted.entries()) if (this.root.children[i] !== element) this.root.insertBefore(element, this.root.children[i] ?? null);
     observeArt(this.root);
     this.pages.watch(this.root, moment.listed.length);
+  }
+
+  private roundup(state: State, highlights: NonNullable<State["highlights"]>, now: number): void {
+    if (this.edition === highlights) {
+      const minute = Math.floor(now / 60_000).toString();
+      if (this.highlights.dataset.minute !== minute) {
+        this.highlights.dataset.minute = minute;
+        this.highlights.querySelectorAll("time").forEach((time, i) => time.replaceWith(age(highlights[i]!.seenAt, now)));
+      }
+      return;
+    }
+    this.edition = highlights;
+    const columns = highlights.map(({ section, story, title, seenAt, outlets }) => {
+      const tab = h("a", { className: "section-label", href: addressOf(state, { tab: section }) },
+        SECTIONS[section], h("span", { ariaHidden: "true" }, " →"));
+      const link = h("a", { className: "roundup-headline", href: addressOf(state, { story, title }), dir: "auto" }, title);
+      tab.dataset.go = link.dataset.go = "";
+      return h("div", { className: "roundup-item" }, tab, link,
+        h("div", { className: "roundup-meta" }, age(seenAt, now), " · ", plural(outlets, "outlet")));
+    });
+    this.highlights.replaceChildren(h("h3", null, "Across the sections"), h("div", { className: "roundup-grid" }, ...columns));
   }
 
   private signature(state: State, standing: Standing, now: number, large: boolean, words: string[], breaking: number): string {

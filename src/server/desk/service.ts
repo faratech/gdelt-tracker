@@ -43,7 +43,7 @@ export function openDesk(options: {
     rejected: (category) => console.warn(`News desk held an article (${category}).`),
   });
   const editor = new Editor({ desk, editions, quota: briefings.quota, perHour, days, idFor: (name) => pages.idFor(name) });
-  top.onEdition = (stories, count) => editor.accept(stories.map((group) => shown(group, site, removals)), count);
+  top.onEdition = (stories, count, leads) => editor.accept(stories.map((group) => shown(group, site, removals)), count, leads);
   return {
     desk, editor,
     close() {

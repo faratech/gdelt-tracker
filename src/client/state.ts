@@ -12,14 +12,14 @@ export type View = "home" | "search";
 /** The parts of the home page. */
 export type Tab = "top" | Section | "saved";
 /** The order of the stories. Rising also leaves stories out. */
-export type Rank = "covered" | "rising" | "newest" | "relevance";
+export type Rank = "top" | "covered" | "rising" | "newest" | "relevance";
 export interface Period {
   from: number;
   to: number;
 }
 
 export interface State {
-  /** The most covered stories, or the results of a search. */
+  /** The ranked edition, or the results of a search. */
   view: View;
   tab: Tab;
   /** What was searched. query.country is set only for a country-only search. */
@@ -80,6 +80,7 @@ export interface State {
   newsDesk: boolean;
   /** Public article leads, kept separate from saved stories and publisher text. */
   previews?: TopResponse["previews"];
+  highlights?: TopResponse["highlights"];
   /** Show the English headlines, where there are any. */
   english: boolean;
   /** Summaries in English, by article address. They are fetched for the story being read. */
@@ -208,14 +209,17 @@ export function look(state: State, clock = Date.now()): Moment {
   return { now, period: span, ranked, listed, focus, shown: find(state.hover) ?? focus };
 }
 
-function order(stories: Standing[], { rank, view }: State): Standing[] {
+function order(stories: Standing[], { rank, view, at, window }: State): Standing[] {
+  // The server chose the leads using the whole edition. Historical
+  // playback must only rank by reports visible at the selected time.
+  if (rank === "top" && at === null && !window) return stories;
   const newest = (s: Standing): number => s.seen[0]?.seenAt ?? 0;
   const match = (s: Standing): number => Math.max(...s.seen.map((a) => a.relevance));
   // Distinct outlets and different headlines both matter. An identical wire
   // headline repeated by four sites should not beat three separate accounts.
   const wide = (s: Standing): number => view === "home" ? s.reach
     : s.outlets * Math.min(s.outlets, new Set(s.seen.map((a) => a.title.toLowerCase())).size);
-  const scores: Record<Rank, (s: Standing) => number> = { covered: wide, rising: (s) => s.rising, newest, relevance: match };
+  const scores: Record<Rank, (s: Standing) => number> = { top: wide, covered: wide, rising: (s) => s.rising, newest, relevance: match };
   return stories
     .map((s) => ({ s, score: scores[rank](s), newest: newest(s) }))
     .sort((a, b) => b.score - a.score || b.newest - a.newest)

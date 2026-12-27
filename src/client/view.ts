@@ -73,7 +73,7 @@ export const el = {
 
 const TOPICS = ["climate change", "election", "earthquake", "economy", "artificial intelligence", "football"];
 const RANKS: Record<State["view"], [Rank, string][]> = {
-  home: [["covered", "Widest coverage"], ["rising", "Rising"], ["newest", "Newest"]],
+  home: [["top", "Top now"], ["covered", "Widest coverage"], ["rising", "Rising"], ["newest", "Newest"]],
   search: [["covered", "Most covered"], ["rising", "Rising"], ["newest", "Newest"], ["relevance", "Best match"]],
 };
 const TABS: [Tab, string][] = [["top", "Top stories"], ...(Object.entries(SECTIONS) as [Tab, string][]), ["saved", "Saved"]];
@@ -426,6 +426,10 @@ export class PageView {
   private renderStatus(): void {
     const { state, moment } = this;
     const { data } = state;
+    const title = state.view === "home" && !isSaved(state) ? "How stories are ranked" : "How complete is this?";
+    el.about.setAttribute("aria-label", title);
+    el.about.title = title;
+    byId("about-title", HTMLHeadingElement).textContent = title;
     el.about.hidden = !data || data.articles.length === 0;
     el.refresh.hidden = !data;
     const summary: string[] = [];
@@ -527,12 +531,14 @@ function completeness(state: State): string[] {
   const { data } = state;
   if (!data) return [];
   if (data.sample) return ["These are recorded articles for trying the page out. The dates are shifted to look recent."];
+  if (isSaved(state)) return ["Stories saved in this browser include new reports when they appear among the top stories."];
   if (state.view === "home") {
     return [
       state.tab === "top"
-        ? "These are English-language stories reported by at least 5 outlets in 3 countries, found by comparing headlines."
-        : "These are English-language stories reported by at least 3 outlets. They are sorted into sections by the outlets' own sections and by the words in headlines, so a few land in the wrong place.",
-      "Only one report from each outlet is counted. News in other languages is included when you search.",
+        ? `Top stories draws on the last ${state.hours} hours of English-language reporting. Each story has coverage from at least five sites across three publisher countries.`
+        : `This section ranks stories from the last ${state.hours} hours of English-language reporting. Each has at least three sites covering it. Headlines, publishers’ sections and GDELT topics help identify the subject.`,
+      "Top now weighs the range of reporting, how recently new outlets joined and signs of public impact described in different headlines. Repeated headlines count less. Similar stories are spaced out near the top.",
+      "Times show when GDELT first saw a report. An earlier publication date counts toward its age when available. Countries refer to publishers. Grouping and ranking are automatic and can make mistakes. Search includes other languages.",
     ];
   }
   const lines = ["Reports with similar headlines are shown as one story. This is done by a program, so now and then a story is split or two are joined."];

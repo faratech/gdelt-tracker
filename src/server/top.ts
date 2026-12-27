@@ -1,14 +1,13 @@
 import { idOf } from "../shared/links.ts";
 import { grouping, headlineWords, reach, toStory, type Story } from "../shared/stories.ts";
-import { SECTIONS, sectionsOf, type Section } from "../shared/sections.ts";
+import { SECTIONS, type Section } from "../shared/sections.ts";
 import { HOUR } from "../shared/time.ts";
-import type { Article, Topic, TopResponse } from "../shared/types.ts";
+import type { Article, Highlight, NewsroomStatus, Topic, TopResponse } from "../shared/types.ts";
 import type { Archive } from "./archive.ts";
+import { assess, lineup, type Candidate } from "./ranking.ts";
 
 export const TOP_HOURS = 12;
 const MAX_STORIES = 30;
-/** Smaller groups are not candidates, but may belong to a larger one. */
-const MAX_COMPARED = 1200;
 /** From 0, no words in common, to 1, the same words. */
 const SAME_STORY = 0.4;
 /** Work done before letting waiting requests through. */
@@ -39,25 +38,37 @@ export async function inTurns<T>(steps: Generator<unknown, T>): Promise<T> {
   }
 }
 
-/** The stories with the widest coverage, widest first, and those of each section. */
-export async function topStories(articles: Iterable<Article>, bar = BAR): Promise<{ top: Article[][]; sections: Record<Section, Article[][]> }> {
-  const stories = await inTurns(grouping(articles));
-  await pause();
-  const large = widest(stories.filter((s) => s.outlets >= Math.min(SECTION_OUTLETS, bar.outlets) && isNews(s.lead.title)), MAX_COMPARED);
-  const merged = widest(await inTurns(merge(large)), MAX_COMPARED);
-  const wide = merged.filter((s) => s.outlets >= bar.outlets && s.countries >= bar.countries);
-  const sections = Object.fromEntries(Object.keys(SECTIONS).map((name) => [name, []])) as unknown as Record<Section, Article[][]>;
-  await inTurns(sort(merged, sections));
-  return { top: wide.slice(0, MAX_STORIES).map((story) => onePerOutlet(story.articles)), sections };
+export interface EditionLists {
+  top: Article[][];
+  sections: Record<Section, Article[][]>;
+  candidates: number;
 }
 
-/** Put each story in the sections it belongs to, keeping their order. */
-function* sort(stories: Story[], into: Record<Section, Article[][]>): Generator<void, void> {
-  for (const story of stories) {
-    yield;
-    const articles = onePerOutlet(story.articles);
-    for (const name of sectionsOf(articles)) if (into[name].length < MAX_IN_SECTION) into[name].push(articles);
+/** Every section chooses its own leads. Never truncate the subject pool
+ * to the global most-covered stories before looking for specialist news. */
+export async function topStories(articles: Iterable<Article>, bar = BAR, now = Date.now(),
+  topics?: ReadonlyMap<string, number>): Promise<EditionLists> {
+  const stories = await inTurns(grouping(articles));
+  const minimum = Math.min(SECTION_OUTLETS, bar.outlets);
+  const eligible = stories.filter((s) => s.outlets >= minimum && isNews(s.lead.title));
+  const merged = await inTurns(merge(widest(eligible)));
+  function* rank(): Generator<void, EditionLists> {
+    const pool: Candidate[] = [];
+    for (const story of merged) {
+      yield;
+      const candidate = assess(onePerOutlet(story.articles), now, topics);
+      if (candidate.sites >= minimum) pool.push(candidate);
+    }
+    const wide = pool.filter((s) => s.sites >= bar.outlets && s.countries >= bar.countries);
+    const top = lineup(wide, null, MAX_STORIES);
+    const sections = {} as Record<Section, Article[][]>;
+    for (const name of Object.keys(SECTIONS) as Section[]) {
+      yield;
+      sections[name] = lineup(pool, name, MAX_IN_SECTION);
+    }
+    return { top, sections, candidates: pool.length };
   }
+  return inTurns(rank());
 }
 
 const REPORTS_IN_BRIEF = 8;
@@ -79,11 +90,10 @@ export async function newestStories(articles: Article[], byPublisher = false): P
     }));
 }
 
-function widest(stories: Story[], count: number): Story[] {
+function widest(stories: Story[]): Story[] {
   return stories
     .map((story) => ({ story, reach: reach(story.articles, story.countries) }))
     .sort((a, b) => b.reach - a.reach)
-    .slice(0, count)
     .map(({ story }) => story);
 }
 
@@ -114,33 +124,46 @@ function* merge(stories: Story[]): Generator<void, Story[]> {
   }
   const holders = new Map<string, number>();
   for (const profile of profiles) for (const word of profile.keys()) holders.set(word, (holders.get(word) ?? 0) + 1);
-  const vectors = profiles.map((profile) => {
-    const vector = new Map<string, number>();
+  // An inverted index gives exactly the non-zero contributions to cosine
+  // similarity. Compare only with retained groups so chains cannot form.
+  const kept: Article[][] = [];
+  const postings = new Map<string, { index: number; weight: number }[]>();
+  for (const [i, story] of stories.entries()) {
+    yield;
+    const vector = profiles[i]!;
     let sum = 0;
-    for (const [word, share] of profile) {
+    for (const [word, share] of vector) {
       const weight = share * Math.log(1 + stories.length / (holders.get(word) ?? 1));
       vector.set(word, weight);
       sum += weight * weight;
     }
-    for (const [word, weight] of vector) vector.set(word, weight / Math.sqrt(sum));
-    return vector;
-  });
-  const alike = (a: Map<string, number>, b: Map<string, number>): number => {
-    let sum = 0;
-    for (const [word, weight] of a) sum += weight * (b.get(word) ?? 0);
-    return sum;
-  };
-
-  // Largest first. Comparing only with the largest keeps chains from forming.
-  const kept: { index: number; articles: Article[] }[] = [];
-  for (const [i, story] of stories.entries()) {
-    yield;
-    const vector = vectors[i];
-    const home = vector && kept.find((k) => alike(vectors[k.index] ?? new Map(), vector) >= SAME_STORY);
-    if (home) home.articles.push(...story.articles);
-    else kept.push({ index: i, articles: [...story.articles] });
+    const norm = Math.sqrt(sum) || 1;
+    const scores = new Map<number, number>();
+    for (const [word, weight] of vector) {
+      for (const item of postings.get(word) ?? []) {
+        scores.set(item.index, (scores.get(item.index) ?? 0) + item.weight * weight / norm);
+      }
+    }
+    let best = -1, high = SAME_STORY;
+    for (const [index, score] of scores) {
+      if (score > high || (score === high && (best === -1 || index < best))) {
+        best = index;
+        high = score;
+      }
+    }
+    if (best !== -1) {
+      kept[best]!.push(...story.articles);
+      continue;
+    }
+    const index = kept.length;
+    kept.push([...story.articles]);
+    for (const [word, weight] of vector) {
+      const entries = postings.get(word) ?? [];
+      entries.push({ index, weight: weight / norm });
+      postings.set(word, entries);
+    }
   }
-  return kept.map((k) => toStory(k.articles));
+  return kept.map((group) => toStory(group));
 }
 
 /** Keep the first report from each outlet. */
@@ -152,21 +175,55 @@ export function onePerOutlet(articles: Article[]): Article[] {
 
 type Keep = (stories: Article[][], since: number) => Generator<void, void>;
 
-/** Every story shown anywhere, once each, widest first. */
-export const allStories = ({ top, sections }: Awaited<ReturnType<typeof topStories>>): Article[][] => [
-  ...new Map([...top, ...Object.values(sections).flat()].map((articles) => [articles[0]?.url, articles])).values(),
-];
+type Lists = Pick<EditionLists, "top" | "sections">;
+
+/** Find a distinct lead from each section beyond the main lineup. Take
+ * turns by rank so a second choice can never displace another desk’s first. */
+export function sectionLeads({ top, sections }: Lists): Map<Section, Article[]> {
+  const used = new Set(top.map((group) => group[0]?.url));
+  const leads = new Map<Section, Article[]>();
+  const names = Object.keys(sections) as Section[];
+  for (let i = 0; i < MAX_IN_SECTION && leads.size < names.length; i++) {
+    for (const name of names) {
+      if (leads.has(name)) continue;
+      const group = sections[name][i];
+      if (group?.[0] && !used.has(group[0].url)) {
+        leads.set(name, group);
+        used.add(group[0].url);
+      }
+    }
+  }
+  return leads;
+}
+
+/** Process front-page stories first, then the section highlights and
+ * remaining stories in round-robin order. A crossover only runs once. */
+export function allStories(stories: Lists, leads = sectionLeads(stories)): Article[][] {
+  const { top, sections } = stories;
+  const edition = new Map([...top, ...leads.values()].map((group) => [group[0]?.url, group]));
+  const lists = Object.values(sections);
+  for (let i = 0; i < MAX_IN_SECTION; i++) {
+    for (const list of lists) {
+      const group = list[i];
+      if (group?.[0]) edition.set(group[0].url, group);
+    }
+  }
+  return [...edition.values()];
+}
 
 /** Keeps the top stories ready, working them out again when articles arrive. */
 export class TopStories {
   private readonly archive: Archive;
   private readonly allowed: (article: Article) => boolean;
   private readonly keep: Keep;
-  private latest: { fetchedAt: number; stories: Awaited<ReturnType<typeof topStories>> } | null = null;
+  private latest: { fetchedAt: number; stories: EditionLists; leads: Map<Section, Article[]> } | null = null;
+  private stats?: NewsroomStatus;
   private byReport = new Map<string, Article[]>();
   private running: Promise<void> | null = null;
   private again = false;
-  onEdition?: (stories: Article[][], topCount: number) => void;
+  onEdition?: (stories: Article[][], topCount: number, leads: number) => void;
+
+  get status() { return this.stats; }
 
   /**
    * @param allowed Leaves out articles that are not to be shown.
@@ -175,20 +232,40 @@ export class TopStories {
   constructor(archive: Archive, allowed: (article: Article) => boolean = () => true, keep: Keep = function* () {}) {
     [this.archive, this.allowed, this.keep] = [archive, allowed, keep];
     archive.onArticles = () => void this.refresh();
+    archive.onPoll = () => {
+      if (this.latest && Date.now() - this.latest.fetchedAt >= HOUR / 4 && !this.running) void this.refresh();
+    };
   }
 
   /** Waits for the first list. Null if it could not be made. */
   async get(section: Section | null): Promise<TopResponse | null> {
-    if (!this.latest) await this.refresh();
+    if (!this.latest) await (this.running ?? this.refresh());
     if (!this.latest) return null;
     const { fetchedAt, stories } = this.latest;
     return { hours: TOP_HOURS, fetchedAt, sample: false, stories: section ? stories.sections[section] : stories.top };
   }
 
+  /** Compact, publication-safe links to section leads from the same
+   * edition. Opening the home page requires no extra section queries. */
+  highlights(fetchedAt: number, visible: (group: Article[]) => Article[]): Highlight[] {
+    const edition = this.latest;
+    if (!edition || edition.fetchedAt !== fetchedAt) return [];
+    const result: Highlight[] = [];
+    for (const section of Object.keys(SECTIONS) as Section[]) {
+      const group = edition.leads.get(section);
+      if (!group) continue;
+      const articles = visible(group);
+      if (articles.length < SECTION_OUTLETS) continue;
+      const { key, lead, outlets } = toStory(articles);
+      result.push({ section, story: idOf(key), title: lead.title, seenAt: articles[0]!.seenAt, outlets });
+    }
+    return result;
+  }
+
   /** Reports as shown in the current edition, before a longer-lived story
    * page selects a different day's article from the same newspaper. */
   async reportsFor(id: string): Promise<Article[]> {
-    if (!this.latest) await this.refresh();
+    if (!this.latest) await (this.running ?? this.refresh());
     return this.byReport.get(id) ?? [];
   }
 
@@ -212,22 +289,38 @@ export class TopStories {
   private async work(): Promise<void> {
     const started = Date.now();
     const articles: Article[] = [];
-    await inTurns(collect(this.archive.recent(TOP_HOURS * HOUR, "English"), articles, this.allowed));
-    const stories = await topStories(articles);
+    const graph = this.archive.knowledge;
+    const { matched, older } = await inTurns(collect(this.archive.recent(TOP_HOURS * HOUR, "English"),
+      articles, this.allowed, started - TOP_HOURS * HOUR, graph?.topics));
+    const stories = await topStories(articles, BAR, started, graph?.topics);
     // Their pages come first, so that every link on the home page leads somewhere.
-    const edition = allStories(stories);
+    const leads = sectionLeads(stories);
+    const edition = allStories(stories, leads);
     await inTurns(this.keep(edition, started - TOP_HOURS * HOUR)).catch((error: unknown) => console.error("The pages of stories could not be saved.", error));
     const byReport = new Map<string, Article[]>();
     for (const group of edition) for (const report of group) byReport.set(idOf(report.url), group);
     this.byReport = byReport;
-    this.latest = { stories, fetchedAt: Date.now() };
-    this.onEdition?.(edition, stories.top.length);
+    this.latest = { stories, leads, fetchedAt: Date.now() };
+    this.stats = {
+      asOf: this.latest.fetchedAt, windowHours: TOP_HOURS, articles: articles.length, olderArticles: older,
+      candidates: stories.candidates, latestTopicFile: graph?.latest || null, topicMatches: matched,
+      sections: Object.fromEntries(Object.entries(stories.sections).map(([name, groups]) => [name, groups.length])),
+    };
+    this.onEdition?.(edition, stories.top.length, leads.size);
   }
 }
 
-function* collect(from: Generator<Article>, into: Article[], allowed: (article: Article) => boolean): Generator<void, void> {
+function* collect(from: Generator<Article>, into: Article[], allowed: (article: Article) => boolean,
+  since: number, topics?: ReadonlyMap<string, number>): Generator<void, { matched: number; older: number }> {
+  let matched = 0, older = 0;
   for (const article of from) {
-    if (allowed(article)) into.push(article);
     yield;
+    if (!allowed(article)) continue;
+    if (article.publishedAt && article.publishedAt < since) older++;
+    else {
+      into.push(article);
+      if (topics?.has(idOf(article.url))) matched++;
+    }
   }
+  return { matched, older };
 }

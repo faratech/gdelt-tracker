@@ -17,7 +17,7 @@ import { DAY, HOUR, MINUTE } from "../src/shared/time.ts";
 
 async function start(t, env) {
   const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "dist/server.js"], {
-    env: { PATH: process.env.PATH, PORT: "0", HOST: "127.0.0.1", GDELT_API_BASE: "http://127.0.0.1:1", TRANSLATE: "0", ...env },
+    env: { PATH: process.env.PATH, PORT: "0", HOST: "127.0.0.1", GDELT_API_BASE: "http://127.0.0.1:1", TRANSLATE: "0", GDELT_THEMES: "0", GDELT_RSS: "0", ...env },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const exited = once(child, "exit");

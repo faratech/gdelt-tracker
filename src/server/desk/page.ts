@@ -12,7 +12,7 @@ const method = `<section id="method" class="desk-method">
   <h2>How the news desk works</h2>
   <div><p>We group headlines from GDELT by story, look for public articles from different publishers and filter out repeat copies. It skips pages it cannot access and does not sign in or bypass paywalls.</p>
   <p>Free models on OpenRouter write each article from the available reporting. Source labels distinguish full articles from selected passages, excerpts and headlines. The numbers after a paragraph link to its sources. A single source can be wrong, and AI can misread even several accounts.</p>
-  <p>We check the top stories automatically as new coverage arrives. We hold articles that lack readable sources or fail review. Substantive developments appear in the same article with a dated note and links. Rechecking alone does not change the publication time.</p>
+  <p>We check top stories and section leads automatically as coverage arrives. We give more weight to new reporting from different outlets and less to repeated headlines. We hold articles that lack readable sources or fail review. Substantive developments appear in the same article with a dated note and links. Rechecking alone does not change the publication time.</p>
   <p>Publishers can set rules for <b>GDELTTracker</b> in robots.txt. We also check for restrictions on snippets and AI input.</p></div>
 </section>`;
 

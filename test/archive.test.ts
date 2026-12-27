@@ -8,9 +8,9 @@ import { gzipSync } from "node:zlib";
 import { Archive } from "../src/server/archive.ts";
 import { toMatch } from "../src/server/match.ts";
 import { Store } from "../src/server/store.ts";
-import { countryOf, Updater, type Status } from "../src/server/updater.ts";
+import { announcedFile, countryOf, Updater, type Status } from "../src/server/updater.ts";
 import { findCountry } from "../src/shared/countries.ts";
-import { DAY, HOUR, type Timespan } from "../src/shared/time.ts";
+import { DAY, HOUR, MINUTE, type Timespan } from "../src/shared/time.ts";
 
 const NOW = Date.parse("2026-01-02T12:10:00Z");
 /** Stands for a download that fails. */
@@ -82,6 +82,66 @@ describe("Archive", () => {
       url: "https://news.example.com/Flood", title: "Flood", summary: "", seenAt: Date.parse("2026-01-02T12:00:00Z"), image: null,
       domain: "news.example.com", language: "Chinese", country: "France", relevance: 10,
     }]);
+  });
+
+  it("uses older GAL publication dates only for the edition and keeps the search clock unchanged", async () => {
+    const { archive } = await setUp({ "202601021201": [
+      story("Flood old", { date: "2025-12-24T20:00:03.000Z" }),
+      story("Flood now", { date: "2026-01-02T12:01:00.000Z" }),
+      story("Flood malformed", { date: "2026-12-99" }),
+      story("Flood future", { date: "2028-01-02T12:01:00Z" }),
+    ] });
+    const rows = [...archive.recent(HOUR, "English")];
+    assert.deepEqual(rows.map((a) => a.publishedAt), [Date.parse("2025-12-24T20:00:03Z"), undefined, undefined, undefined]);
+    const found = archive.search({ q: "flood", timespan: "1h", country: null })!.articles;
+    assert.equal(found.length, 4);
+    assert.ok(found.every((a) => a.seenAt === NOW - 10 * MINUTE && !a.publishedAt));
+  });
+
+  it("only trusts a recent whole-minute RSS channel time, including when the server ignores Range", async () => {
+    const valid = new Date(NOW - 2 * MINUTE).toUTCString();
+    const query = (text: string) => announcedFile(NOW, async (input, options) => {
+      assert.equal(input, "https://data.gdeltproject.org/gdeltv3/gal/feed.rss");
+      assert.equal(options?.redirect, "error");
+      assert.equal(new Headers(options?.headers).get("Range"), "bytes=0-2047");
+      return new Response(`<rss><channel>${text}</channel></rss>`);
+    });
+    assert.equal(await query(`<lastBuildDate>${valid}</lastBuildDate>`), NOW - 2 * MINUTE);
+    for (const date of [new Date(NOW - HOUR), new Date(NOW + MINUTE), new Date(NOW - 1000)]) {
+      assert.equal(await query(`<lastBuildDate>${date.toUTCString()}</lastBuildDate>`), null);
+    }
+    assert.equal(await query(`<item><lastBuildDate>${valid}</lastBuildDate>`), null);
+    assert.equal(await query(`${"_".repeat(3000)}<lastBuildDate>${valid}</lastBuildDate>`), null);
+    assert.equal(await announcedFile(NOW, async () => { throw new Error("unavailable"); }), null);
+  });
+
+  it("discovers an unusual minute, remembers a temporarily missing batch and retries past a cached 404", async () => {
+    const files: Record<string, object[]> = {};
+    const { updater, asked, advance, find } = await setUp(files, 1);
+    const time = NOW - 7 * MINUTE;
+    assert.ok(!asked.includes("202601021203"));
+    await updater.update(time);
+    assert.ok(asked.includes("202601021203"));
+    advance(55 * MINUTE);
+    files["202601021203"] = [story("New flood")];
+    await updater.update();
+    assert.deepEqual(find("flood", "7d"), ["New flood"]);
+    asked.length = 0;
+    await updater.update();
+    assert.ok(!asked.includes("202601021203"));
+  });
+
+  it("delays speculative requests for the newest files until they are announced or the grace period passes", async () => {
+    const { updater, asked, advance } = await setUp({}, 1);
+    advance(7 * MINUTE);
+    asked.length = 0;
+    await updater.update();
+    assert.ok(!asked.includes("202601021216") && !asked.includes("202601021217"));
+    await updater.update(NOW + 6 * MINUTE);
+    assert.ok(asked.includes("202601021216") && !asked.includes("202601021217"));
+    advance(4 * MINUTE);
+    await updater.update();
+    assert.ok(asked.includes("202601021217"));
   });
 
   it("filters by country", async () => {

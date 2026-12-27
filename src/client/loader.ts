@@ -212,9 +212,13 @@ export class Loader {
     const own = this.visible(this.page?.articles ?? []);
     state.page = own.length > 0 ? toStory(own, this.prefers) : null;
     state.previews = undefined;
+    state.highlights = undefined;
     if (received && "top" in received) {
       const { fetchedAt, sample } = received.top;
-      if (!this.outlets.all("hide").length) state.previews = received.top.previews;
+      if (!this.outlets.all("hide").length) {
+        state.previews = received.top.previews;
+        state.highlights = received.top.highlights;
+      }
       const stories = received.top.stories.map(this.visible).filter((articles) => articles.length > 0);
       state.stories = stories.map((articles) => toStory(articles, this.prefers));
       const rest = { stale: false, translates: false, pending: false, capped: false, coveredFrom: null };
@@ -268,7 +272,13 @@ export class Loader {
         // A report can be published between two GDELT file arrivals.
         const reports = showPreviews(state) && !this.outlets.all("hide").length &&
           Object.entries(top.previews ?? {}).some(([key, p]) => p.id !== state.previews?.[key]?.id || p.version !== state.previews[key]?.version);
-        const label = top.fetchedAt > state.data.fetchedAt ? topChanges(state.data.articles, top.stories.map(this.visible)) : "";
+        const newer = top.fetchedAt > state.data.fetchedAt;
+        const visible = newer ? top.stories.map(this.visible).filter((group) => group.length) : [];
+        const moved = newer && state.rank === "top" && !state.country && !state.window && state.at === null && (
+          visible.slice(0, 5).some((group, i) => group.at(-1)?.url !== state.stories[i]?.key) ||
+          (state.highlights && top.highlights?.some((lead, i) => lead.story !== state.highlights?.[i]?.story))
+        );
+        const label = newer ? topChanges(state.data.articles, visible) || (moved ? "Show the latest edition" : "") : "";
         if (!label && reports) return this.setWaiting("Show updated AI reports", () => this.showTop(top, false));
         if (top.fetchedAt === state.data.fetchedAt) return;
         this.setWaiting(label, () => this.showTop(top, false));

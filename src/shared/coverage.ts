@@ -122,8 +122,9 @@ export function pace(articles: Article[], end: number) {
     if (a.seenAt === null || a.seenAt > end) continue;
     if ((first.get(a.domain)?.seenAt ?? Infinity) > a.seenAt) first.set(a.domain, a);
   }
-  const recent = [...first.values()].filter((a) => a.seenAt! > end - HOUR);
-  const previous = [...first.values()].filter((a) => a.seenAt! > end - 2 * HOUR && a.seenAt! <= end - HOUR).length;
+  const activity = (a: Article) => Math.min(a.seenAt!, a.publishedAt ?? Infinity);
+  const recent = [...first.values()].filter((a) => activity(a) > end - HOUR);
+  const previous = [...first.values()].filter((a) => activity(a) > end - 2 * HOUR && activity(a) <= end - HOUR).length;
   const countries = new Set(recent.map((a) => a.country).filter(Boolean)).size;
   const headlines = new Set(recent.map((a) => a.title.toLowerCase())).size;
   const breaking = recent.length >= Math.max(3, previous * 2) && countries >= 2 && headlines >= 2;

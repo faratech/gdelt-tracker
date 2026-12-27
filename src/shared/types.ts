@@ -1,4 +1,5 @@
 import type { ReportPreview } from "./reports.ts";
+import type { Section } from "./sections.ts";
 
 export interface Article {
   url: string;
@@ -7,6 +8,8 @@ export interface Article {
   summary: string;
   /** When GDELT first saw the article, in epoch milliseconds. Null if unreadable. */
   seenAt: number | null;
+  /** Earlier publication time supplied by the Article List, when available for ranking. */
+  publishedAt?: number;
   image: string | null;
   domain: string;
   language: string;
@@ -40,13 +43,23 @@ export interface NewsResponse {
   articles: Article[];
 }
 
-/** The most widely covered stories. Each is a list of reports, newest first. */
+export interface Highlight {
+  section: Section;
+  story: string;
+  title: string;
+  seenAt: number | null;
+  outlets: number;
+}
+
+/** The ranked edition. Each story is a list of reports, newest first. */
 export interface TopResponse {
   /** How far back the stories go. */
   hours: number;
   fetchedAt: number;
   sample: boolean;
   stories: Article[][];
+  /** Highest-ranked distinct stories beyond the main list, one per section. */
+  highlights?: Highlight[];
   /** Published articles by the list story's current key, which can differ from its permanent ID. */
   previews?: Record<string, ReportPreview>;
 }
@@ -109,6 +122,17 @@ export interface ErrorResponse {
   error: { code: ErrorCode; message: string; retryAfter?: number };
 }
 
+export interface NewsroomStatus {
+  asOf: number;
+  windowHours: number;
+  articles: number;
+  candidates: number;
+  olderArticles: number;
+  latestTopicFile: number | null;
+  topicMatches: number;
+  sections: Record<string, number>;
+}
+
 export interface DeskCoverage {
   top: number;
   published: number;
@@ -133,6 +157,7 @@ export interface ServiceStatus {
   openRouterSummaries?: boolean;
   newsDesk?: boolean;
   newsDeskCoverage?: DeskCoverage;
+  newsroom?: NewsroomStatus;
   uptimeSeconds: number;
   requests: number;
   errors: number;

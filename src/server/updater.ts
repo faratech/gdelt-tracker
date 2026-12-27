@@ -9,16 +9,49 @@ const FILES = "https://data.gdeltproject.org/gdeltv3/gal/";
 const OUTLETS =
   "https://data.gdeltproject.org/blog/2018-news-outlets-by-country-may2018-update/MASTER-GDELTDOMAINSBYCOUNTRY-MAY2018.TXT";
 
-/** GDELT writes its files one and two minutes into each quarter of an hour. */
+/** Usual release times. The RSS feed can announce additional minutes. */
 const FILE_MINUTES = [1, 2];
-/** Files appear some minutes late. After this, a missing one is not coming. */
-const LATE_MS = HOUR;
+// Early misses on the public endpoint can be cached for an hour.
+// Wait briefly for an announcement and retry beyond that negative cache.
+const GRACE = 4 * MINUTE;
+const LATE_MS = HOUR + 10 * MINUTE;
 export const POLL_MS = 2 * MINUTE;
 const DOWNLOADS = 6;
 /** The home page needs this much. Searches wait for it at the first start, but not for the rest. */
 const FIRST_MS = 12 * HOUR;
 /** How often progress is reported while loading. */
 const REPORT_MS = 5_000;
+
+/** Read just the channel timestamp. RSS items, links, and arbitrary
+ * locations from the feed are never used as download targets. */
+export async function announcedFile(now = Date.now(), request = fetch): Promise<number | null> {
+  try {
+    const max = 2048;
+    const response = await request(FILES + "feed.rss", {
+      headers: { Range: `bytes=0-${max - 1}` }, redirect: "error", signal: AbortSignal.timeout(3000),
+    });
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      return null;
+    }
+    const reader = response.body.getReader();
+    let prefix = "";
+    try {
+      while (prefix.length < max && !prefix.includes("</lastBuildDate>")) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        prefix += Buffer.from(value.subarray(0, max - prefix.length)).toString("latin1");
+      }
+    } finally {
+      await reader.cancel();
+    }
+    const date = /<lastBuildDate>([^<]{8,60})<\/lastBuildDate>/iu.exec(prefix.split("<item", 1)[0] ?? "")?.[1];
+    const at = date ? Date.parse(date) : NaN;
+    return at % MINUTE === 0 && at <= now && at > now - HOUR ? at : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Fetch a file, or null if it does not exist. */
 export type GetFile = (url: string) => Promise<Buffer | null>;
@@ -42,6 +75,7 @@ export class Updater {
   private readonly now: () => number;
   private readonly log: (message: string) => void;
   private outlets: Map<string, string> | null = null;
+  private readonly announced = new Set<number>();
 
   constructor(
     store: Store,
@@ -55,22 +89,26 @@ export class Updater {
   }
 
   /** Fetch files not held yet, newest first, and drop those that are too old. */
-  async update(): Promise<void> {
+  async update(latest: number | null = null): Promise<void> {
     await this.loadOutlets();
     const now = this.now();
     const oldest = now - this.days * DAY - QUARTER;
     this.store.dropBefore(oldest);
 
     const held = this.store.files();
-    const wanted: number[] = [];
+    if (latest && latest % MINUTE === 0 && latest <= now && latest > now - HOUR) this.announced.add(latest);
+    for (const at of this.announced) if (held.has(at) || now - at > LATE_MS + POLL_MS) this.announced.delete(at);
+    const wanted = new Set(this.announced);
+    const ready = Math.max(now - GRACE, ...this.announced);
     for (let quarter = Math.floor(now / QUARTER) * QUARTER; quarter >= oldest; quarter -= QUARTER) {
       for (const minute of FILE_MINUTES) {
         const time = quarter + minute * MINUTE;
-        if (time >= oldest && time <= now && !held.has(time)) wanted.push(time);
+        if (time >= oldest && time <= ready && !held.has(time)) wanted.add(time);
       }
     }
     // Times still to come in, apart from the newest, which are often late.
-    const open = new Set(wanted.filter((time) => now - time > LATE_MS));
+    const times = [...wanted].sort((a, b) => b - a);
+    const open = new Set(times.filter((time) => now - time > LATE_MS));
     let added = false;
     let reportedAt = -Infinity;
     const report = (): void => {
@@ -89,7 +127,7 @@ export class Updater {
             try {
               const file = await this.getFile(`${FILES}${stamp(time)}.gal.json.gz`);
               if (file) {
-                this.store.add(time, this.read(file));
+                this.store.add(time, this.read(file, time));
                 added = true;
               } else if (now - time > LATE_MS) this.store.add(time, null);
               open.delete(time);
@@ -103,9 +141,9 @@ export class Updater {
         }),
       );
     };
-    await fetchAll(wanted.filter((time) => time > now - FIRST_MS));
+    await fetchAll(times.filter((time) => time > now - FIRST_MS));
     report();
-    const rest = wanted.filter((time) => time <= now - FIRST_MS);
+    const rest = times.filter((time) => time <= now - FIRST_MS);
     if (rest.length > 0) {
       await fetchAll(rest);
       report();
@@ -133,7 +171,7 @@ export class Updater {
     }
   }
 
-  private read(file: Buffer): Entry[] {
+  private read(file: Buffer, at: number): Entry[] {
     const entries: Entry[] = [];
     for (const line of gunzipSync(file).toString("utf8").split("\n")) {
       let raw: Record<string, unknown>;
@@ -147,7 +185,12 @@ export class Updater {
       if (!url || !full) continue;
       const domain = field(raw.domain) || new URL(url).hostname;
       const title = withoutOutlet(full, domain);
+      // GAL falls back to the file timestamp when it has no publication
+      // date. Never give future or malformed dates a freshness boost.
+      const date = field(raw.date);
+      const publishedAt = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/u.test(date) ? Date.parse(date) : NaN;
       entries.push({
+        ...(publishedAt > 0 && publishedAt < at && { publishedAt }),
         url,
         title,
         summary: tidySummary(field(raw.desc), full),

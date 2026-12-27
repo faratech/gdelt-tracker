@@ -24,6 +24,7 @@ interface Story {
   id: string;
   articles: Article[];
   top: boolean;
+  lead: boolean;
   key?: string;
 }
 interface Job {
@@ -52,6 +53,7 @@ export class Editor {
   private readonly running = new Set<string>();
   private wakeAt = Infinity;
   private front = 0;
+  private frontRuns = 0;
   private indexed?: Promise<void>;
   private closed = false;
 
@@ -60,7 +62,7 @@ export class Editor {
     this.now = options.now ?? Date.now;
   }
 
-  accept(stories: Article[][], topCount = stories.length): void {
+  accept(stories: Article[][], topCount = stories.length, sectionLeads = 0): void {
     this.indexed = undefined;
     this.active.clear();
     this.ids.clear();
@@ -71,7 +73,8 @@ export class Editor {
       if (!id || this.active.has(id)) continue;
       const top = index < topCount;
       if (top) this.front++;
-      this.active.set(id, { id, articles: group, top });
+      const lead = !top && index < topCount + sectionLeads;
+      this.active.set(id, { id, articles: group, top, lead });
       // Like toStory(), use the oldest visible report for the list link.
       const key = idOf(group.at(-1)!.url);
       if (this.options.idFor(key) === id) this.ids.set(key, id);
@@ -127,7 +130,7 @@ export class Editor {
    * longer on the front page remain accessible below current coverage. */
   frontPage() {
     const { desk } = this.options;
-    const front = [...this.active.values()].flatMap(({ id, top }) => top ? desk.get(id) ?? [] : []);
+    const front = [...this.active.values()].flatMap(({ id, top, lead }) => top || lead ? desk.get(id) ?? [] : []);
     const present = new Set(front.map((report) => report.id));
     const more = desk.latest(front.length + 12).filter((r) => !present.has(r.id)).slice(0, 12);
     return [...front, ...more];
@@ -167,19 +170,28 @@ export class Editor {
     const attempts = editions.attempted(now);
     const jobs: Job[] = [];
     for (const story of this.active.values()) {
-      const { id, top, key } = story;
+      const { id, top, lead, key } = story;
       if (this.running.has(id)) continue;
       if (!key) continue;
       const previous = current.get(id);
       const reread = previous?.key === key;
-      if (reread && (!top || now - previous.checked < HOUR)) continue;
+      if (reread && ((!top && !lead) || now - previous.checked < HOUR)) continue;
       const last = attempts.get(id);
       const same = last?.key === key;
       if (same && now < last.retryAt) continue;
       const failures = same ? last.failures : 0;
-      const priority = !top ? "section" : previous ? "update" : "front";
-      const rank = !top ? 10 + failures : reread ? 8 : failures ? 2 + failures : Number(!!previous !== this.preferUpdate);
+      // Section leads can use the update allowance. Deeper section
+      // coverage uses only spare capacity after the main edition.
+      const priority = top ? (previous ? "update" : "front") : lead ? "update" : "section";
+      const rank = reread ? 9 : lead ? 4 + failures : !top ? 10 + failures
+        : failures ? 2 + failures : Number(!!previous !== this.preferUpdate);
       jobs.push({ story, key, priority, failures, rank, rotate: same && last.reason === "review" });
+    }
+    // During a sustained news cycle, make room for a section lead
+    // after four front-page checks once every new story has had a turn.
+    if (this.frontRuns >= 4 && !jobs.some((job) => job.priority === "front" && !job.failures)) {
+      const lead = jobs.find((job) => job.story.lead && job.rank === 4);
+      if (lead) lead.rank = -1;
     }
     return jobs.sort((a, b) => a.rank - b.rank);
   }
@@ -206,7 +218,10 @@ export class Editor {
     if (!job) return this.schedule(Math.max(250, delay));
     const { story: { id, articles }, key, failures, priority } = job;
     if (!editions.reserve(now, perHour, id, key)) return this.schedule(MINUTE);
-    if (priority !== "section") this.preferUpdate = priority === "front";
+    if (job.story.top) {
+      this.preferUpdate = priority === "front";
+      this.frontRuns++;
+    } else if (job.story.lead) this.frontRuns = 0;
     this.running.add(id);
     this.schedule(500);
     let issue: DelayReason | undefined;

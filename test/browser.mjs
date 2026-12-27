@@ -553,7 +553,58 @@ const checks = [
     }
   }],
 
-  ["the home page shows the most covered stories", {}, async (page) => {
+  ["Top now keeps the server’s section order and supports switching to coverage and newest", {}, async (page) => {
+    const fetchedAt = Date.now();
+    const group = (key, title, hours, count) => Array.from({ length: count }, (_, i) => ({
+      title, domain: `outlet${i}.test`, country: i % 2 ? "France" : "Peru",
+      language: "English", relevance: 0, image: null, seenAt: fetchedAt - HOUR * hours,
+      url: `https://outlet${i}.test/${key}`, summary: "",
+    }));
+    const stories = [group("first", "Satellite launch succeeds", 1, 4), group("wide", "Eclipse visible from shore", 5, 20),
+      group("new", "Comet seen over the Pacific", 0.1, 3)];
+    await page.route("**/api/top?section=science", (route) => route.fulfill({ json: { fetchedAt, hours: 12, stories, sample: false } }));
+    await open(page, "/?section=science");
+    assert.equal(await title(page), "Science");
+    const first = () => links(page).first().textContent();
+    assert.equal(await first(), stories[0][0].title);
+    assert.equal(await page.locator(".story .section-label").first().textContent(), "Science");
+    assert.ok(await page.isChecked('#rank input[value="top"]'));
+    await page.check('#rank input[value="covered"]', { force: true });
+    assert.equal(await first(), stories[1][0].title);
+    await page.check('#rank input[value="newest"]', { force: true });
+    assert.equal(await first(), stories[2][0].title);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.selectOption("#sort-mobile", "top");
+    assert.equal(await first(), stories[0][0].title);
+    await page.click("#about");
+    assert.match(await page.locator("#about-text").textContent(), /publication date/);
+    await page.keyboard.press("Escape");
+  }],
+
+  ["the roundup links to more stories and respects filters and sort changes", { viewport: { width: 390, height: 844 } }, async (page) => {
+    await page.route("**/api/top", async (route) => {
+      const json = await (await route.fetch()).json();
+      const other = json.stories.pop().at(-1);
+      json.highlights = [{ section: "science", title: "Satellite launch succeeds", story: "abcd123", seenAt: other.seenAt, outlets: 12 }];
+      await route.fulfill({ json });
+    });
+    await open(page, "/");
+    const extra = page.locator(".section-roundup");
+    await extra.waitFor();
+    assert.equal(await extra.locator(".roundup-headline").getAttribute("href"), "/story/abcd123/satellite-launch-succeeds");
+    assert.equal(await extra.locator(".section-label").getAttribute("href"), "/?section=science");
+    assert.match(await extra.textContent(), /12 outlets/);
+    await page.selectOption("#sort-mobile", "newest");
+    assert.equal(await extra.count(), 0);
+    await page.selectOption("#sort-mobile", "top");
+    await extra.waitFor();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    if (!await page.isVisible("#country")) await page.click("#filters-toggle");
+    await pickCountry(page);
+    assert.equal(await extra.count(), 0);
+  }],
+
+  ["the home page shows the current edition and remembers search navigation", {}, async (page) => {
     await open(page, "/");
     assert.equal(await title(page), "Top stories");
     assert.ok((await cards(page).count()) > 3);

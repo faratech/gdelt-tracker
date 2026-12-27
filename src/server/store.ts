@@ -18,7 +18,7 @@ const idFrom = (time: number): number => Math.floor(time / MINUTE) * PER_MINUTE;
 /** GDELT's own search dates articles by the quarter of an hour. */
 const seenAt = (id: number): number => Math.floor((Math.floor(id / PER_MINUTE) * MINUTE) / QUARTER) * QUARTER;
 
-export type Entry = Pick<Article, "url" | "title" | "summary" | "image" | "domain" | "language" | "country">;
+export type Entry = Pick<Article, "url" | "title" | "summary" | "image" | "domain" | "language" | "country" | "publishedAt">;
 type Row = { id: number; url: string; title: string; summary: string; image: string | null; domain: string; language: string; country: string };
 
 const TABLES = `
@@ -41,12 +41,14 @@ export class Store {
   /** Existing installations can keep their archive. Until older files expire,
    * ranges containing them use the exact SQL predicates without index hints. */
   private readonly taggedAfter: number;
+  private readonly hasDates: boolean;
 
   /** @param afresh Throw away what the file holds. */
   constructor(path: string, afresh = false, readOnly = false) {
     if (readOnly) {
       this.db = new DatabaseSync(path, { readOnly: true });
       this.db.exec("PRAGMA busy_timeout = 2000; PRAGMA cache_size = -32000");
+      this.hasDates = !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='publication'").get();
       this.taggedAfter = this.tagBoundary();
       return;
     }
@@ -64,6 +66,7 @@ export class Store {
     }
     if (!db) throw new Error("The news archive could not be opened.");
     this.db = db;
+    this.hasDates = true;
     this.taggedAfter = this.tagBoundary();
   }
 
@@ -107,10 +110,12 @@ export class Store {
       if (!added.changes || !entries) return;
       const article = this.write("INSERT INTO articles VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
       const words = this.write("INSERT INTO words (rowid, title, summary, place) VALUES (?, ?, ?, ?)");
+      const date = this.write("INSERT INTO publication VALUES (?, ?)");
       let id = idFrom(time);
       // Last first, so that the newest-first order keeps the order of the file.
-      for (const { url, title, image, domain, language, country, summary } of entries.slice(0, PER_MINUTE).reverse()) {
+      for (const { url, title, image, domain, language, country, summary, publishedAt } of entries.slice(0, PER_MINUTE).reverse()) {
         article.run(id, url, title, summary, image, domain, language, country);
+        if (publishedAt && publishedAt < seenAt(id)) date.run(id, publishedAt);
         words.run(id, toIndexed(title), toIndexed(summary), `${placeWord(country)} ${domainWords(domain)} ${languageWord(language)}`);
         id++;
       }
@@ -126,6 +131,7 @@ export class Store {
       this.together(() => {
         const range = [idFrom(from), idFrom(from) + PER_MINUTE] as const;
         this.write("DELETE FROM words WHERE rowid IN (SELECT id FROM articles WHERE id >= ? AND id < ?)").run(...range);
+        this.write("DELETE FROM publication WHERE id >= ? AND id < ?").run(...range);
         this.write("DELETE FROM articles WHERE id >= ? AND id < ?").run(...range);
         this.write("DELETE FROM files WHERE time = ?").run(from);
       });
@@ -172,11 +178,19 @@ export class Store {
   /** Every article in one language, newest first. */
   *recent(since: number, language: string): Generator<Omit<Article, "relevance">> {
     // Read a part at a time: a list held open for long would keep the file from being tidied.
-    const part = this.sql("SELECT * FROM articles WHERE id >= ? AND id < ? ORDER BY id DESC LIMIT 1000");
+    // Filter the language in SQLite to avoid materializing every other
+    // language in the server while preparing an edition.
+    const fields = this.hasDates ? "a.*, p.publishedAt" : "a.*";
+    const join = this.hasDates ? "LEFT JOIN publication p ON p.id = a.id" : "";
+    const part = this.sql(`SELECT ${fields} FROM articles a ${join} WHERE a.id >= ? AND a.id < ? AND a.language = ? ORDER BY a.id DESC LIMIT 1000`);
     const from = idFrom(Math.ceil(since / QUARTER) * QUARTER);
     for (let before = Number.MAX_SAFE_INTEGER; ; ) {
-      const rows = part.all(from, before) as Row[];
-      for (const row of rows) if (row.language === language) yield toArticle(row);
+      const rows = part.all(from, before, language) as (Row & { publishedAt?: number | null })[];
+      for (const { publishedAt, ...row } of rows) {
+        const article = toArticle(row);
+        if (publishedAt) article.publishedAt = publishedAt;
+        yield article;
+      }
       const last = rows.at(-1);
       if (!last) return;
       before = last.id;
@@ -219,6 +233,9 @@ function open(path: string): DatabaseSync | undefined {
     const version = Number(db.prepare("PRAGMA user_version").get()?.user_version);
     if (version === 0) db.exec(TABLES);
     if (version === 0 || version === VERSION) {
+      // Sparse date metadata is additive. Preserve existing archives and
+      // use the observation time for older batches that have no metadata.
+      db.exec("CREATE TABLE IF NOT EXISTS publication(id INTEGER PRIMARY KEY, publishedAt INTEGER NOT NULL) STRICT");
       db.exec("INSERT OR IGNORE INTO notes(name, value) VALUES ('tags-after', CAST((SELECT COALESCE(MAX(id), -1) FROM articles) AS BLOB))");
     }
     db.exec("COMMIT");

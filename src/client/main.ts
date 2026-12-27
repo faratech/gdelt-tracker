@@ -61,7 +61,7 @@ const state: State = {
   reading: false,
   hover: null,
   globe: false,
-  rank: "covered",
+  rank: hasPage(start) ? "top" : "covered",
   read: new ReadStories(),
   pictures: storage.get("pictures") !== "0",
   hideRead: storage.get("hide-read") === "1",
@@ -118,7 +118,7 @@ function follow(): void {
     if (state.reading !== wasReading || state.reading) focusOn();
     return;
   }
-  Object.assign(state, next, { rank: "covered", focus: null, reading: false, at: null, window: null, data: null, stories: [] });
+  Object.assign(state, next, { rank: hasPage(next) ? "top" : "covered", focus: null, reading: false, at: null, window: null, data: null, stories: [] });
   el.suggest.hidden = true;
   view.globe.follow();
   scrollTo(0, 0);

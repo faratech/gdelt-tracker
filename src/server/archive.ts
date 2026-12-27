@@ -2,6 +2,7 @@ import { Worker } from "node:worker_threads";
 import type { SearchQuery } from "../shared/query.ts";
 import { MINUTE, TIMESPANS } from "../shared/time.ts";
 import type { Article } from "../shared/types.ts";
+import type { Knowledge } from "./knowledge.ts";
 import { Reader } from "./reader.ts";
 import { toMatch } from "./match.ts";
 import { bounds } from "../shared/search.ts";
@@ -30,11 +31,14 @@ export class Archive {
   private readonly reader?: Reader;
   private readonly now: () => number;
   private status: Status | null = null;
+  knowledge?: Knowledge;
   private ready!: () => void;
   /** Settles once there is enough to answer from. */
   readonly loaded = new Promise<void>((resolve) => (this.ready = resolve));
   /** Called after new articles are loaded. */
   onArticles: () => void = () => undefined;
+  /** Age the edition even when an upstream batch is late. */
+  onPoll: () => void = () => undefined;
   /** Called when the file turns out to be damaged. */
   onDamage: () => void = () => undefined;
 
@@ -48,6 +52,7 @@ export class Archive {
     this.status = status;
     this.ready();
     if (status.added) this.onArticles();
+    else this.onPoll();
   }
 
   get progress(): Status | null {
@@ -60,6 +65,7 @@ export class Archive {
     this.store.close();
     this.store = store;
     this.status = null;
+    this.knowledge = undefined;
   }
 
   /** Every recent article in one language, newest first. */
@@ -107,7 +113,7 @@ export class Archive {
 }
 
 /** What the loading thread sends: how far it is, or that the file is damaged. */
-export type Message = Status | "damaged";
+export type Message = Status | { knowledge: Knowledge } | "damaged";
 
 /** Open the archive in this file, and keep it up to date on a thread of its own. */
 export function openArchive(path: string, days: number): Archive {
@@ -121,7 +127,10 @@ export function openArchive(path: string, days: number): Archive {
     };
     worker.on("message", (message: Message) => {
       if (message === "damaged") damaged = true;
-      else archive.update(message);
+      else if ("knowledge" in message) {
+        archive.knowledge = message.knowledge;
+        if (archive.progress) archive.onArticles();
+      } else archive.update(message);
     });
     worker.on("error", (error) => console.error("The news loader stopped.", error));
     worker.on("exit", () => {
