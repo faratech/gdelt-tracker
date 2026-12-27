@@ -8,7 +8,7 @@ import type { Edition, Editions } from "./editions.ts";
 import { candidates, collectEvidence, editionKey } from "./evidence.ts";
 import { publication } from "./publisher.ts";
 import type { Read } from "./reading.ts";
-import type { WriteReport } from "./writer.ts";
+import { Unpublished, type WriteReport } from "./writer.ts";
 
 export interface DeskOptions {
   editions: Editions;
@@ -16,6 +16,7 @@ export interface DeskOptions {
   write: WriteReport;
   allowed: (source: Pick<Article, "url" | "domain">) => boolean;
   now?: () => number;
+  rejected?: (category: string) => void;
 }
 
 const busy = () => new NewsError("upstream_busy", "The news desk is busy. Try again shortly.", 15);
@@ -26,7 +27,7 @@ export class NewsDesk {
   private readonly options: DeskOptions;
   private readonly pending = new Map<string, Promise<NewsReport | null>>();
   private readonly privateReports: Cache<NewsReport>;
-  private readonly unavailable: Cache<"empty" | "failed">;
+  private readonly unavailable: Cache<"empty" | "failed" | "busy">;
   private readonly now: () => number;
   private active = 0;
   private readonly waiting: (() => void)[] = [];
@@ -81,8 +82,9 @@ export class NewsDesk {
     }
     const problem = this.unavailable.get(key, 5 * MINUTE);
     if (problem === "empty") return last?.report ?? null;
-    if (problem === "failed" && this.unavailable.get(key, MINUTE)) {
+    if (problem && this.unavailable.get(key, MINUTE)) {
       if (last) return last.report;
+      if (problem === "failed") throw new Unpublished("recent_failure");
       throw busy();
     }
     if (this.pending.size >= 5) {
@@ -91,7 +93,8 @@ export class NewsDesk {
     }
     before?.();
     const task = this.prepare(id, key, selected, last).catch((error: unknown) => {
-      this.unavailable.set(key, "failed");
+      this.options.rejected?.(error instanceof Unpublished ? error.category : error instanceof NewsError ? error.code : "internal");
+      this.unavailable.set(key, error instanceof NewsError && error.code === "upstream_busy" ? "busy" : "failed");
       if (last && this.visible(last.report)) return last.report;
       throw error;
     }).finally(() => this.pending.delete(lock));

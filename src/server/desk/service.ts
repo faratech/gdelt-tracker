@@ -37,6 +37,9 @@ export function openDesk(options: {
   const desk = new NewsDesk({
     editions, read: (a) => reader.read(a), allowed: (a) => !removals.has(a),
     write: reporter((body, signal) => briefings.writeArticle(body, signal)),
+    // Fixed categories only. Never log reader queries, source URLs, model
+    // responses or request bodies.
+    rejected: (category) => console.warn(`News desk held an article (${category}).`),
   });
   const editor = new Editor({ desk, editions, perHour, days, idFor: (name) => pages.idFor(name) });
   top.onEdition = (stories) => editor.accept(stories.map((group) => shown(group, site, removals)));

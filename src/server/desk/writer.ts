@@ -1,7 +1,8 @@
 import { fullCount, sections, type NewsReport, type ReportBody, type ReportParagraph } from "../../shared/reports.ts";
 import { NewsError } from "../gdelt.ts";
-import { figures, freeOptions } from "../openrouter.ts";
-import { review } from "./review.ts";
+import { freeOptions } from "../openrouter.ts";
+import { quantities } from "./quantities.ts";
+import { review, ReviewError } from "./review.ts";
 import type { Evidence } from "./evidence.ts";
 
 export interface Draft {
@@ -30,7 +31,7 @@ const instructions = [
   "matters: 1–2 paragraphs on the specific people affected, practical consequences or stakes. Explain mechanisms from the reporting without taking sides. Never extrapolate from a local action to everyone or turn a background statistic into an impact estimate. Avoid generic claims about broader trends.",
   "next: 1–2 paragraphs on announced steps, deadlines and named decision makers. Where the future is open, explain exactly which decision or outcome is unresolved. Never predict or invent a plan, date, motive, or reaction.",
   "Give priority to article bodies over excerpts. When several articles document the story, synthesize at least two, adding distinct details. Treat wire copies as one account. Credit claims, allegations and forecasts to their sources. Report disagreements explicitly or omit disputed figures.",
-  "Avoid relative time words like today and tomorrow. Do not turn completed events into future plans. Keep quantities and units as written and only where supported by that paragraph’s sources. Never infer missing facts from truncated material. Do not mistake publication dates for event dates.",
+  "Avoid relative time words like today and tomorrow. Do not turn completed events into future plans. Distinguish recurring rates from total amounts or caps. Keep quantities and units as written and only where supported by that paragraph’s sources. Never infer missing facts from truncated material. Do not mistake publication dates for event dates.",
 ].join("\n");
 
 function background(evidence: Evidence[], previous: NewsReport | null, fresh: Set<string>) {
@@ -105,8 +106,8 @@ export function parseDraft(raw: string, evidence: Evidence[], previous: NewsRepo
   const copies = new Set(originals.flatMap((s) => phrases(s, 12)));
   const rewrites = new Set<string>();
   const unconfirmed = new Set<string>();
-  const numbers = evidence.map((e, i) => new Set(figures(originals[i]! + (e.source.publishedAt ? " " + new Date(e.source.publishedAt).toISOString().slice(0, 10) : ""))));
-  if (figures(headline).some((value) => !numbers.some((n) => n.has(value)))) throw invalid();
+  const numbers = evidence.map((e, i) => new Set(quantities(originals[i]! + (e.source.publishedAt ? " " + new Date(e.source.publishedAt).toISOString().slice(0, 10) : ""))));
+  if (quantities(headline).some((value) => !numbers.some((n) => n.has(value)))) throw invalid();
   const used = new Set<string>();
   const written = new Set<string>();
   const read = (value: unknown, change = false): ReportParagraph => {
@@ -121,7 +122,7 @@ export function parseDraft(raw: string, evidence: Evidence[], previous: NewsRepo
       if (!indices.includes(n - 1)) indices.push(n - 1);
     }
     // A number mentioned only in another outlet cannot support this paragraph.
-    if (figures(text).some((num) => !indices.some((index) => numbers[index]!.has(num)))) unconfirmed.add(text);
+    if (quantities(text).some((num) => !indices.some((index) => numbers[index]!.has(num)))) unconfirmed.add(text);
     const sources = indices.map((i) => evidence[i]!.source.id);
     if (change && !sources.some((id) => fresh.has(id))) throw invalid();
     if (!change) {
@@ -181,6 +182,14 @@ async function rewrite(complete: Complete, raw: string, problem: EditorialError)
     key === "text" && typeof value === "string" ? edited.get(value.replace(/\s+/gu, " ").trim()) ?? value : value));
 }
 
+export class Unpublished extends NewsError {
+  readonly category: string;
+  constructor(category: string) {
+    super("upstream_failed", "A verified article is not available yet.");
+    this.category = category;
+  }
+}
+
 export function reporter(complete: Complete): WriteReport {
   return async (material, previous, fresh) => {
     const context = background(material, previous, fresh);
@@ -206,7 +215,16 @@ export function reporter(complete: Complete): WriteReport {
         if (!(error instanceof EditorialError)) throw error;
         flagged = error.rewrites;
       }
-      const checked = await review(complete, context, raw, previous, flagged);
+      let checked: string | null;
+      try {
+        checked = await review(complete, context, raw, previous, flagged);
+      } catch (error) {
+        // A malformed edit is retryable. An editorial decision to withhold
+        // the story or a provider quota error is final for this request.
+        if (retried || !(error instanceof SyntaxError || (error instanceof ReviewError && error.reason === "review_format"))) throw error;
+        retried = true;
+        checked = await review(complete, context, raw, previous, flagged);
+      }
       if (!checked) return null;
       try {
         return parse(checked);
@@ -215,6 +233,9 @@ export function reporter(complete: Complete): WriteReport {
         return parse(await rewrite(complete, checked, error));
       }
     } catch (error) {
+      if (error instanceof ReviewError) throw new Unpublished(error.reason);
+      if (error instanceof EditorialError) throw new Unpublished(error.copyOnly ? "overlap" : error.rewrites.length ? "figures" : "validation");
+      if (error instanceof SyntaxError || error instanceof TypeError) throw new Unpublished("invalid_format");
       if (error instanceof NewsError) throw error;
       throw invalid();
     }

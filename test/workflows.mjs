@@ -478,6 +478,7 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
     ["a search keeps its source selection private and labels the brief when full text is unavailable", {}, async (page) => {
       const a = article(1, { title: "Ferry service suspended", summary: "All boats will remain in port until Friday." });
       const id = idOf(a.url);
+      let detailed = 0;
       await page.route("**/api/status", (route) => route.fulfill({ json: { summaries: true, openRouterSummaries: true, newsDesk: true, mode: "sample" } }));
       await page.route("**/api/news*", (route) => route.fulfill({ json: news([a]) }));
       await page.route("**/api/report?*", (route) => {
@@ -485,6 +486,9 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
         assert.equal(params.get("selection"), "1");
         assert.equal(params.get("story"), null);
         assert.deepEqual(params.getAll("source"), [id]);
+        detailed++;
+        if (detailed === 3) return route.fulfill({ json: { report: null, withheld: true } });
+        if (detailed === 2) return route.fulfill({ status: 502, contentType: "text/html", body: "<title>Bad gateway</title>" });
         return route.fulfill({ json: { report: null } });
       });
       await page.route("**/api/summary?*", (route) => route.fulfill({ json: {
@@ -496,6 +500,15 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       assert.match(await page.locator(".brief-basis").textContent(), /Short brief.*No readable article text/);
       assert.equal(await page.locator(".news-report").count(), 0);
       assert.equal(await page.locator(".brief-points .citations a").getAttribute("href"), a.url);
+      await press(page, "Escape");
+      await page.locator(".story .summarize").first().click();
+      await page.locator(".brief-points .citations a").waitFor();
+      assert.match(await page.locator(".brief-basis").textContent(), /Short brief.*checked article/);
+      await press(page, "Escape");
+      await page.locator(".story .summarize").first().click();
+      await page.locator(".brief-points .citations a").waitFor();
+      assert.match(await page.locator(".brief-basis").textContent(), /Short brief.*checked article/);
+      assert.equal(detailed, 3);
     }],
 
     ["OpenRouter summarizes in one click and attributes new wording to the reviewed reports", { viewport: { width: 390, height: 820 } }, async (page) => {

@@ -77,12 +77,15 @@ function prepare(state: State, focus: Standing) {
       signal, ...(cachedOnly ? {} : { method: "POST", headers: { "X-GDELT-Request": "summary" } }),
     });
     if (!response.ok) {
-      const failure = await response.json() as ErrorResponse;
       if (cachedOnly) return null;
-      if (failure.error.code === "upstream_failed") throw new EditionUnavailable(failure.error.message);
-      throw new SummaryError(failure.error.message);
+      // A proxy can substitute its own HTML gateway page for the API error.
+      // Preserve the brief fallback, but never retry provider quota errors.
+      const failure = await response.json().catch(() => null) as ErrorResponse | null;
+      if (response.status === 502 || response.status === 504 || failure?.error?.code === "upstream_failed") throw new EditionUnavailable();
+      throw new SummaryError(failure?.error?.message || "Full articles are temporarily unavailable. Please try again shortly.");
     }
-    const { report, checking } = await response.json() as { report: NewsReport | null; checking?: boolean };
+    const { report, checking, withheld } = await response.json() as { report: NewsReport | null; checking?: boolean; withheld?: boolean };
+    if (withheld) throw new EditionUnavailable();
     if (report && limited && (report.id || report.sources.some((s) => index.get(s.id)?.url !== s.url))) throw new Error();
     return report && checking ? { ...report, checking } : report;
   };
@@ -150,7 +153,7 @@ function openBriefing(state: State, focus: Standing): void {
           report = await detailed(controller.signal);
         } catch (error) {
           if (!(error instanceof EditionUnavailable)) throw error;
-          reason = "The full article did not pass our checks.";
+          reason = "A checked article isn’t available yet.";
         }
         if (controller.signal.aborted) return;
         if (report) {

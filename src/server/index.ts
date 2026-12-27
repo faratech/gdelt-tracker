@@ -7,6 +7,7 @@ import { gzip } from "node:zlib";
 import { coverage } from "../shared/coverage.ts";
 import { Metrics } from "./metrics.ts";
 import { configuredBriefing, summaryEdition } from "./briefing.ts";
+import { Unpublished } from "./desk/writer.ts";
 import { deskPage, reportsFeed } from "./desk/page.ts";
 import { openDesk, selection } from "./desk/service.ts";
 import { newsDirectory } from "./storage.ts";
@@ -108,6 +109,7 @@ const server = createServer((req, res) => {
   const began = performance.now();
   res.once("finish", () => metrics.record(performance.now() - began, res.statusCode));
   handle(req, res).catch((error: unknown) => {
+    if (error instanceof Unpublished) return sendJson(req, res, 200, { report: null, withheld: true });
     if (error instanceof NewsError) return sendError(req, res, error);
     console.error(error);
     sendError(req, res, new NewsError("internal", "Something went wrong on the server."));

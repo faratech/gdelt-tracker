@@ -261,7 +261,7 @@ GET /api/coverage?section=world
 
 With the news desk enabled, `GET /reports`, `GET /reports/<id>/<slug>` and `GET /reports.xml` serve published articles. `GET /api/report?story=<id>` returns `{report}` or `{report:null}` with no model call. Add `since=<updatedAt>` to receive `{current:true}` if the article is unchanged.
 
-`POST /api/report?story=<id>` with `X-GDELT-Request: summary` requests a current public article. The tracker resolves the story and source URLs itself. Use `selection=1` with the selected `source` IDs for a filtered view. A search uses the existing search parameters with its selected IDs. When an edition already exists, the server can return it immediately with `checking:true` while checking newer material. A private report has `id:null`. An empty result means the server could not read enough public text. Use the short summary endpoint with the selected IDs to request a brief.
+`POST /api/report?story=<id>` with `X-GDELT-Request: summary` requests a current public article. The tracker resolves the story and source URLs itself. Use `selection=1` with the selected `source` IDs for a filtered view. A search uses the existing search parameters with its selected IDs. When an edition already exists, the server can return it immediately with `checking:true` while checking newer material. A private report has `id:null`. Without enough readable material the server returns `{report:null}`. If a draft could not be verified it adds `withheld:true`. Use the short summary endpoint with the selected IDs to request a brief.
 
 Error statuses include `400` for bad requests, `404` for unavailable resources, `429` for rate limits, `502` for an upstream failure and `503` for temporary unavailability.
 

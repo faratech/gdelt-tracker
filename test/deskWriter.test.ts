@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { parseDraft, reporter, type Complete } from "../src/server/desk/writer.ts";
+import { parseDraft, reporter, Unpublished, type Complete } from "../src/server/desk/writer.ts";
 import { NewsError } from "../src/server/gdelt.ts";
 import { article, evidence, headline, sampleReport, submission } from "./deskFixtures.ts";
 
@@ -48,6 +48,21 @@ describe("source-grounded news writing", () => {
     assert.throws(() => parseDraft(JSON.stringify(draft), precise, null, fresh));
     draft.matters[0]!.sources = [2];
     assert.ok(parseDraft(JSON.stringify(draft), precise, null, fresh));
+  });
+
+  it("distinguishes daily rates from aggregate caps and financial amounts from percentages", () => {
+    const support = structuredClone(material);
+    support[0]!.text += " The operator faces a fine of €100,000 per day up to a total of €10 million. Ferry traffic is down 12 percent.";
+    const draft = submission();
+    const check = (claim: string) => parseDraft(JSON.stringify({
+      ...draft, matters: [{ text: draft.matters[0]!.text + " " + claim, sources: [1] }],
+    }), support, null, fresh);
+    assert.ok(check("Daily fines of 100,000 euros are capped at ten million euros. Passenger numbers fell by 12%."));
+    assert.throws(() => check("The operator could pay daily fines of up to ten million euros."));
+    assert.throws(() => check("The maximum charge is 10 million euros a day."));
+    assert.throws(() => check("The fine cannot exceed 10 billion euros."));
+    assert.throws(() => check("An operator must pay 12 million dollars."));
+    assert.throws(() => check("The number of ferry crossings fell by 10 percent."));
   });
 
   it("ties updates to new reporting and leaves an unchanged edition alone", () => {
@@ -101,6 +116,16 @@ describe("source-grounded news writing", () => {
     assert.equal(requests[2]!.model, "openrouter/free");
     assert.ok(!JSON.stringify(requests[2]!.messages).includes("sea wall"));
     await assert.rejects(sequence(draft, approval, { paragraphs: [draft.happened[1]!.text] }).write(material, null, fresh));
+  });
+
+  it("recovers a malformed review but respects a decision to withhold the article", async () => {
+    const malformed = { ...approval, fixes: [{ paragraph: 55, sources: [1], text: "Not a real paragraph in the draft." }] };
+    const repaired = sequence(submission(), malformed, approval);
+    assert.ok(await repaired.write(material, null, fresh));
+    assert.equal(repaired.requests.length, 3);
+    const withheld = sequence(submission(), { ...approval, decision: "withhold" }, approval);
+    await assert.rejects(withheld.write(material, null, fresh), (error) => error instanceof Unpublished && error.category === "withheld");
+    assert.equal(withheld.requests.length, 2);
   });
 
   it("does not retry exhausted quota or consume extra calls for a confirmed repeat", async () => {
