@@ -57,6 +57,37 @@ test("each HTML response provides a fresh script nonce for the reverse proxy", a
   }
 });
 
+test("the installable reader uses the configured brand, local icons and a revalidated worker", async (t) => {
+  const get = await start(t, { GDELT_FIXTURE: "1", PUBLIC_SITE: "1", SITE_NAME: "City & Coast" });
+  assert.match((await get("/")).headers.get("link"), /<\/api\/top>; rel=preload; as=fetch; crossorigin/);
+  for (const page of ["/?q=harbour", "/?section=saved", "/?section=business"]) {
+    assert.equal((await get(page)).headers.has("link"), false);
+  }
+  const response = await get("/manifest.webmanifest");
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /^application\/manifest\+json/);
+  const manifest = await response.json();
+  assert.equal(manifest.name, "City & Coast");
+  assert.equal(manifest.start_url, "/");
+  assert.equal(manifest.display, "standalone");
+  assert.deepEqual(manifest.icons.map((icon) => icon.sizes), ["192x192", "512x512"]);
+  for (const { src, sizes } of [...manifest.icons, { src: "/icon-180.png", sizes: "180x180" }]) {
+    assert.match(src, /^\/icon-\d+\.png$/);
+    const resource = await get(src);
+    assert.equal(resource.headers.get("content-type"), "image/png");
+    const bytes = Buffer.from(await resource.arrayBuffer());
+    assert.equal(bytes.toString("ascii", 1, 4), "PNG");
+    assert.equal(`${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`, sizes);
+  }
+  const worker = await get("/sw.js");
+  assert.equal(worker.headers.get("cache-control"), "no-cache");
+  assert.match(worker.headers.get("content-type"), /javascript/);
+  assert.doesNotMatch(await worker.text(), /\{\{version\}\}/);
+  const offline = await (await get("/offline.html")).text();
+  assert.match(offline, /City &#38; Coast/);
+  assert.doesNotMatch(offline, /\{\{\w+\}\}/);
+});
+
 test("historical queries, coverage, alerts and AI share the same publication-safe archive", async (t) => {
   const folder = await mkdtemp(join(tmpdir(), "gdelt-http-"));
   const now = Date.now();

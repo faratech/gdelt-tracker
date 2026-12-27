@@ -8,6 +8,10 @@
   <!-- head -->
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#fcfbf8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#10161c" media="(prefers-color-scheme: dark)">
   <script src="{{theme}}"></script>
   <link rel="preload" href="{{title-font}}" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="{{text-font}}" as="font" type="font/woff2" crossorigin>
@@ -16,7 +20,7 @@
 <body class="day">
   <a class="skip" href="#main">Skip to the news</a>
   <header>
-    <h1><a id="home" href="/">{{name}}</a></h1>
+    <h1><a id="home" href="/"><svg class="brand" aria-hidden="true" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15"/><g fill="none" stroke-width="1.6" transform="rotate(25 16 16)"><ellipse cx="16" cy="16" rx="7" ry="14"/><path d="M2 16h28M4 9q12 4 24 0M4 23q12-4 24 0"/></g></svg>{{name}}</a></h1>
     <form id="search" role="search" action="/">
       <label class="visually-hidden" for="q">Search the news</label>
       <input id="q" name="q" type="search" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Search the news">

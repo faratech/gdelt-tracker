@@ -55,7 +55,7 @@ export function bestAccount({ lead, articles }: Story, prefers: (a: Article) => 
     for (const word of subject) if (words.has(word)) shared++;
     if (shared === 0) continue;
     const score =
-      Math.min(article.summary.length, 220) + 40 * Math.min(shared, 4) + (article === lead ? 80 : 0) + (prefers(article) ? 1000 : 0) - (article.summary.endsWith("…") ? 40 : 0);
+      Math.min(article.summary.length, 220) + 40 * Math.min(shared, 4) + (article === lead ? 80 : 0) + (prefers(article) ? 1000 : 0) - (/(?:…|\.{3})$/u.test(article.summary) ? 160 : 0);
     if (score > top) [best, top] = [article, score];
   }
   return best;

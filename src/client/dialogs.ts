@@ -33,6 +33,7 @@ export function setUpDialogs(getState: () => State, capture: () => Snapshot, get
   }
 
   const link = byId("share-link", HTMLInputElement);
+  const device = byId("share-device", HTMLButtonElement);
   const csv = byId("export-csv", HTMLButtonElement);
   const json = byId("export-json", HTMLButtonElement);
   const report = byId("export-report", HTMLButtonElement);
@@ -54,6 +55,21 @@ export function setUpDialogs(getState: () => State, capture: () => Snapshot, get
     const text = [about, country, when, view === "search" && filterLabel(query)].filter(Boolean).join(" · ");
     byId("share-links", HTMLParagraphElement).replaceChildren(...shareLinks(link.value, text));
 
+    // Use the same canonical link and title as the explicit copy action.
+    // Native sharing only starts on a second, intentional tap.
+    const data = { title: text, url: link.value };
+    device.hidden = typeof navigator.share !== "function" || (typeof navigator.canShare === "function" && !navigator.canShare(data));
+    device.onclick = async () => {
+      try {
+        await navigator.share(data);
+        share.close();
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "AbortError")) {
+          device.hidden = true;
+          link.select();
+        }
+      }
+    };
     articles = getArticles();
     const count = articles.length;
     byId("export-title", HTMLHeadingElement).textContent =

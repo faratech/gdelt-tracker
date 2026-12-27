@@ -69,7 +69,11 @@ export function sectionsOf(articles: Article[]): Section[] {
   const folders = articles.map(({ url }) => folderOf(url)).filter((name) => name !== undefined);
   for (const folder of folders) add(folder, 1);
   const each = Math.max(HEADLINES, folders.length) / articles.length;
-  for (const { title } of articles) for (const name of names) if (WORDS[name].test(title)) add(name, each);
+  for (const { title } of articles) {
+    // Avoid interpreting a television programme as a football club.
+    const text = title.replace(/\bmade in chelsea\b/gi, "TV show");
+    for (const name of names) if (WORDS[name].test(text)) add(name, each);
+  }
   // Almost anything abroad is filed under world, so a real subject does not need as many votes.
   const top = Math.max(0, ...votes.values());
   return names.filter((name) => {

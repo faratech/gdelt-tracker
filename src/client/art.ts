@@ -1,26 +1,48 @@
-// Pictures the page draws itself, where a story has no photo.
+// Local editorial illustrations and interactive coverage maps.
 import shapes from "globe-shapes";
 import { groundOf, layoutOf, PALE, spotsOf, spread, YELLOW, type Layout, type Spot } from "../shared/map.ts";
 import type { Story } from "../shared/stories.ts";
 import { h, plural } from "./dom.ts";
-import { DRAWINGS } from "./drawings.ts";
-import { drawingFor } from "./topics.ts";
+import { subjectOf, type Illustration } from "./editorial.ts";
 
 export type Size = "large" | "small" | "wide";
 
-/** A drawing of the subject for a list, or for an open story a map, if it went around the world. Most stories get neither. */
-export function art(story: Story, size: Size): HTMLElement | null {
-  return size === "wide" ? mapOf(story) : drawingOf(story, size);
+/** A thematic illustration, or a coverage map on a widely reported story. */
+export function art(story: Story, size: Size, illustration?: Illustration | null): HTMLElement | null {
+  if (size === "wide") {
+    const map = mapOf(story);
+    if (map) return map;
+  }
+  const selected = illustration === undefined ? subjectOf(story).pictures[0] : illustration;
+  if (!selected) return null;
+  const frame = h("div", { className: `picture ${size} drawing editorial`, title: "AI-generated editorial illustration" },
+    size !== "small" && h("span", { className: "credit" }, "Illustration"));
+  if (size === "small") frame.dataset.art = selected;
+  else frame.classList.add(`art-${selected}`);
+  frame.setAttribute("role", "img");
+  frame.setAttribute("aria-label", "Thematic illustration, generated with AI");
+  return frame;
 }
 
-function drawingOf(story: Story, size: Size): HTMLElement | null {
-  const drawing = drawingFor(story.articles, story.lead);
-  if (!drawing) return null;
-  const frame = h("div", { className: `picture ${size} drawing` });
-  frame.style.setProperty("--ground", groundOf(story));
-  // The markup is our own, from drawings.ts, never from an article.
-  frame.innerHTML = `<svg viewBox="0 -4 120 88" aria-hidden="true">${DRAWINGS[drawing]}</svg>`;
-  return frame;
+/** Load only the small illustrations near the viewport. */
+const thumbnails = new IntersectionObserver((entries) => {
+  for (const { isIntersecting, target } of entries) {
+    if (!isIntersecting || !(target instanceof HTMLElement) || !target.dataset.art) continue;
+    thumbnails.unobserve(target);
+    target.classList.add(`art-${target.dataset.art}`);
+    delete target.dataset.art;
+  }
+}, { rootMargin: "500px 0px" });
+
+export function observeArt(root: Element): void {
+  // Release removed rows whenever the feed changes, including long-lived tabs.
+  thumbnails.disconnect();
+  for (const frame of root.querySelectorAll(".editorial[data-art]")) thumbnails.observe(frame);
+}
+
+/** A late photo failure needs its own fallback after the feed was rendered. */
+export function revealArt(frame: HTMLElement): void {
+  if (frame.dataset.art) thumbnails.observe(frame);
 }
 
 function mapOf(story: Story): HTMLElement | null {

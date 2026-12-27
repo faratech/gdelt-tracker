@@ -221,6 +221,23 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       assert.ok(Number(await page.locator(".totals dd").first().textContent()) <= filtered);
     }],
 
+    ["native sharing requires a tap and sends only the cleaned link", {}, async (page) => {
+      await page.addInitScript(() => {
+        window.shares = [];
+        Object.defineProperty(navigator, "share", { value: async (data) => { window.shares.push(data); } });
+        Object.defineProperty(navigator, "canShare", { value: () => true });
+      });
+      await open(page, "/?q=earthquake&timespan=7d&ref=private#device");
+      await page.click("#share");
+      assert.equal(await page.evaluate(() => window.shares.length), 0);
+      await page.click("#share-device");
+      const sent = await page.evaluate(() => window.shares);
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].url, base + "/?q=earthquake&timespan=7d");
+      assert.ok(sent[0].title.includes("earthquake"));
+      assert.equal(await page.isVisible("#share-dialog"), false);
+    }],
+
     ["research reports preserve literal source text with no active embeds", {}, async (page) => {
       const title = '<img src="https://a.example/track"> News in City';
       const source = article(1, { title });
@@ -330,6 +347,69 @@ export function workflows({ open, openStory, cards, articles, links, places, sto
       await press(page, "Escape");
       await page.click("#watchlist");
       await page.locator(".watch-link", { hasText: '"New York"' }).waitFor();
+    }],
+
+    ["offline reading shows saved reports, honors hidden outlets and caches no reader queries", { viewport: { width: 390, height: 810 } }, async (page) => {
+      const shown = article(1, { title: "New York ferry returns to service", summary: "A new ferry launched this morning in New York." });
+      const hidden = article(2, { title: "Hidden source article" });
+      await open(page);
+      const manifest = await (await page.request.get(base + "/manifest.webmanifest")).json();
+      assert.equal(manifest.start_url, "/");
+      assert.equal(manifest.display, "standalone");
+      assert.equal(manifest.icons.length, 2);
+      for (const icon of manifest.icons) {
+        const png = await page.request.get(base + icon.src);
+        assert.equal(png.headers()["content-type"], "image/png");
+        assert.equal((await png.body()).readUInt32BE(16), Number.parseInt(icon.sizes, 10));
+      }
+      await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+      const urls = await page.evaluate(async ([shown, hidden]) => {
+        localStorage.setItem("stories", JSON.stringify([[shown, hidden]]));
+        localStorage.setItem("outlets", JSON.stringify([[hidden.domain, "hide"]]));
+        const name = (await caches.keys()).find((n) => n.startsWith("gdelt-offline-"));
+        return (await (await caches.open(name)).keys()).map((r) => r.url);
+      }, [shown, hidden]);
+      assert.ok(urls.some((u) => u.endsWith("/offline.html")));
+      assert.ok(urls.every((u) => !u.includes("/api/") && !u.includes("?") && !u.includes("/story/")));
+      await page.context().setOffline(true);
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.locator("#saved-list h3").waitFor();
+      assert.equal(await page.locator("#saved-list h3").textContent(), shown.title);
+      await page.locator("#saved-list summary").click();
+      assert.equal(await page.locator("#saved-list section a").getAttribute("href"), shown.url);
+      assert.ok(!(await page.textContent("body")).includes(hidden.domain));
+      assert.match(await page.locator("#saved-list").textContent(), /ferry launched/);
+      await page.context().setOffline(false);
+      await page.click("#retry");
+      await cards(page).first().waitFor();
+    }],
+
+    ["the AI briefing follows the reader's ranked list and opens a story", { viewport: { width: 390, height: 820 } }, async (page) => {
+      const samples = [
+        "Major earthquake hits central coast", "Aviation officials reopen main airport",
+        "Court rules on a landmark case", "Parliament agrees on budget legislation",
+        "Championship team signs football star", "Researchers study deep ocean currents",
+      ].map((title, i) => article(i + 1, { title, summary: `Reporting from source group number ${i + 1} is available.` }));
+      let calls = 0;
+      await page.route("**/api/status", (route) => route.fulfill({ json: { summaries: true, localSummaries: true, mode: "sample", retentionDays: 7 } }));
+      await page.route("**/api/top", (route) => route.fulfill({ json: { stories: samples.map((s) => [s]), hours: 12, sample: true, fetchedAt: Date.now() } }));
+      await page.route("**/api/summary?*", (route) => {
+        const sources = new URL(route.request().url()).searchParams.getAll("source");
+        const text = samples[calls++].summary;
+        return route.fulfill({ json: { points: [{ text, sources, kind: "excerpt" }] } });
+      });
+      await open(page, "/");
+      await page.selectOption("#sort-mobile", "newest");
+      const titles = await links(page).allTextContents();
+      assert.equal(calls, 0);
+      await page.click("#digest");
+      await page.locator("#digest-list .citations a").nth(4).waitFor();
+      assert.deepEqual(await page.locator("#digest-list h3").allTextContents(), titles.slice(0, 5));
+      assert.equal(calls, 5);
+      await page.locator("#digest-list h3 a").nth(1).click();
+      await page.locator("#story-title").waitFor();
+      assert.equal(await page.locator("#story-title").textContent(), titles[1]);
+      assert.equal(await page.locator("#digest-dialog").isVisible(), false);
     }],
 
     ["local AI is reader initiated and rejects words missing from the displayed report", {}, async (page) => {

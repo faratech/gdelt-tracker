@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { illustrationFor, subjectOf, type Illustration } from "../src/client/editorial.ts";
+import { toStory } from "../src/shared/stories.ts";
 import { drawingFor } from "../src/client/topics.ts";
 import { fillPage, Removals, shown, siteFrom } from "../src/server/site.ts";
 import type { Article } from "../src/shared/types.ts";
@@ -66,5 +68,23 @@ describe("drawings", () => {
     assert.equal(drawn("Flooding hits capital", "Floods kill 115 in capital"), null);
     assert.equal(drawn("Singer dies aged 80, album due"), null);
     assert.equal(drawn("Football club sold", "Investor buys team", "Takeover agreed"), null);
+  });
+});
+
+describe("editorial illustrations", () => {
+  it("identifies a headline topic independently of the outlet's country", () => {
+    const lead = article({ title: "Bank cuts interest rates for the second time", country: "Peru" });
+    const subject = subjectOf(toStory([lead]));
+    assert.equal(subject.label, "Economy");
+    assert.deepEqual(subjectOf(toStory([{ ...lead, country: "France" }])), subject);
+  });
+
+  it("varies nearby pictures and leaves a story text-only when every option was just used", () => {
+    const recent = new Map<Illustration, number>();
+    const subject = subjectOf(toStory([article({ title: "Airlines plan more flights" })]));
+    assert.equal(illustrationFor(subject, recent, 0), "travel");
+    assert.equal(illustrationFor(subject, recent, 1), "world");
+    assert.equal(illustrationFor(subject, recent, 2), null);
+    assert.equal(illustrationFor(subject, recent, 7), "travel");
   });
 });

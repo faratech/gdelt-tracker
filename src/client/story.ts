@@ -108,12 +108,13 @@ export class StoryPage {
     const read = h("a", { className: "solid button", href: main.url, target: "_blank", rel: "noopener noreferrer", id: "read" }, `Read at ${siteName(main.domain)}`);
     const analyze = button("Analyze coverage", "outline", () => byId("analytics", HTMLButtonElement).click(), "chart");
     analyze.id = "story-analysis";
-    const actions = h("div", { className: "actions" }, seen.length > 0 && read,
+    const primary = h("div", { className: "reader-actions" }, seen.length > 0 && read,
       state.aiAvailable && !isSaved(state) && seen.length > 0 && summaryButton(state, focus),
-      focus.story.articles.length > 1 && button("Watch it spread", "outline", events.replay, "play"),
-      seen.length > 0 && analyze,
       seen.length > 0 && focus.story.articles.length === 1 && outletButton(lead.domain),
       starButton(sameStory(state.kept, focus.story) !== undefined, () => events.keep(focus)));
+    const actions = h("div", { className: "actions" },
+      focus.story.articles.length > 1 && button("Watch it spread", "outline", events.replay, "play"),
+      seen.length > 0 && analyze);
 
     const intro = best && h("div", { className: "intro" }, h("p", { dir: "auto" }, ...marked(summaryOf(state, best), words)), h("p", { className: "meta" }, h("span", null, `Summary by ${siteName(best.domain)}`), this.swap(state, best)));
     const parts: (HTMLElement | null)[] = [
@@ -121,6 +122,7 @@ export class StoryPage {
       heading,
       translated ? h("p", { className: "meta" }, h("span", null, `Translated from ${lead.language}`), this.swap(state, lead)) : isForeign(lead) && state.originals.has(lead.url) ? h("p", { className: "meta" }, this.swap(state, lead)) : null,
       facts,
+      primary,
       this.image,
       intro,
       actions,

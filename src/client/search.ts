@@ -104,7 +104,8 @@ export function setUpSearch(state: State, search: (query: SearchQuery) => void, 
   const placeFilters = () => {
     if (filterDialog.open) filterDialog.close();
     byId(small.matches ? "drawer" : "filter-slot", HTMLDivElement).append(filters);
-    filters.hidden = !small.matches && storage.get("filters-open") === "0";
+    const preference = storage.get("filters-open");
+    filters.hidden = !small.matches && (preference === "0" || (preference === null && !new URLSearchParams(location.search).has("q")));
     toggle.setAttribute("aria-expanded", String(!filters.hidden));
   };
   placeFilters();
@@ -155,7 +156,7 @@ export function setUpSearch(state: State, search: (query: SearchQuery) => void, 
     const lagging = latestFile && Date.now() - latestFile > 60 * MINUTE;
     freshness.dataset.state = mode === "archive" && (!latestFile || lagging) ? "delayed" : mode;
     freshness.textContent = mode === "sample" ? "Sample data" : mode === "search" ? "Search only"
-      : !latestFile ? "Loading archive" : (lagging ? "Delayed" : "Data") + " · " + formatAge(latestFile, Date.now()).toLowerCase();
+      : !latestFile ? "Loading archive" : (lagging ? "Delayed" : "Live") + " · " + formatAge(latestFile, Date.now()).toLowerCase();
     freshness.title = "Data status · " + freshness.textContent;
     freshness.setAttribute("aria-label", freshness.title);
     const entries = mode === "archive" ? [

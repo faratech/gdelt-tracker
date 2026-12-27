@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { initWasm, Resvg } from "@resvg/resvg-wasm";
 import { spawn } from "node:child_process";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import * as esbuild from "esbuild";
@@ -21,16 +23,22 @@ const page = {
         return found[0].slice(out.length);
       };
       const font = (name) => built.find(([path]) => path.includes(`${name}-normal`) && path.endsWith(".woff2"))[0].slice(out.length);
-      for (const file of ["index.html", "day.html"]) {
+      for (const file of ["index.html", "day.html", "offline.html"]) {
         const html = (await readFile(`src/client/${file}`, "utf8"))
           .replace("{{styles}}", entry("src/client/styles.css"))
           .replace("{{theme}}", entry("src/client/theme.ts"))
-          .replace("{{title-font}}", font("bricolage-grotesque-latin-opsz"))
+          .replace("{{offline}}", entry("src/client/offline.ts"))
+          .replace("{{title-font}}", font("newsreader-latin-standard"))
           .replace("{{text-font}}", font("geist-latin-wght"))
           .replace("{{main}}", entry("src/client/main.ts"));
         await writeFile(`${out}/${file}`, html);
       }
       await cp("src/client/favicon.svg", `${out}/favicon.svg`);
+      const shell = ["/offline.html", "/favicon.svg", entry("src/client/styles.css"), entry("src/client/theme.ts"),
+        entry("src/client/offline.ts"), font("bricolage-grotesque-latin-opsz"), font("newsreader-latin-standard"), font("geist-latin-wght")];
+      const worker = (await readFile("src/client/service-worker.js", "utf8")).replace("/* assets */ []", JSON.stringify(shell));
+      const version = createHash("sha256").update(worker).update(await readFile(`${out}/offline.html`)).update(await readFile("src/client/favicon.svg")).digest("hex").slice(0, 16);
+      await writeFile(`${out}/sw.js`, worker.replace("{{version}}", version));
     });
   },
 };
@@ -46,7 +54,7 @@ const land = {
 };
 
 const client = {
-  entryPoints: ["src/client/main.ts", "src/client/theme.ts", "src/client/styles.css"],
+  entryPoints: ["src/client/main.ts", "src/client/theme.ts", "src/client/styles.css", "src/client/offline.ts"],
   bundle: true,
   minify: !watch,
   sourcemap: watch,
@@ -55,7 +63,7 @@ const client = {
   outdir: `${out}/assets`,
   entryNames: "[name]-[hash]",
   assetNames: "[name]-[hash]",
-  loader: { ".woff2": "file" },
+  loader: { ".woff2": "file", ".webp": "file" },
   publicPath: "/assets",
   metafile: true,
   logLevel: "warning",
@@ -85,6 +93,7 @@ const notices = await Promise.all(
   [
     ["GDELT tracker", "LICENSE"],
     ["Bricolage Grotesque", "node_modules/@fontsource-variable/bricolage-grotesque/LICENSE"],
+    ["Newsreader", "node_modules/@fontsource-variable/newsreader/LICENSE"],
     ["Geist", "node_modules/@fontsource-variable/geist/LICENSE"],
     ["world-atlas", "node_modules/world-atlas/LICENSE"],
   ].map(async ([name, file]) => `${name}\n${"=".repeat(name.length)}\n\n${(await readFile(file, "utf8")).trim()}\n`),
@@ -94,6 +103,16 @@ notices.push("Pictures for shared links\n=========================\n\nresvg-js, 
 await writeFile(`${out}/licenses.txt`, notices.join("\n\n"));
 
 await cp("test/fixture.json", "dist/fixture.json");
+// The same vector mark supplies home-screen icons at each device size.
+await initWasm(await readFile("node_modules/@resvg/resvg-wasm/index_bg.wasm"));
+const appIcon = await readFile("src/client/app-icon.svg", "utf8");
+for (const width of [180, 192, 512]) {
+  const icon = new Resvg(appIcon, { fitTo: { mode: "width", value: width } });
+  const image = icon.render();
+  await writeFile(`${out}/icon-${width}.png`, image.asPng());
+  image.free();
+  icon.free();
+}
 // What draws the pictures for shared links.
 for (const [from, to] of [
   ["@resvg/resvg-wasm/index_bg.wasm", "resvg.wasm"],

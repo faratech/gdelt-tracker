@@ -4,8 +4,11 @@ import { HOUR } from "../shared/time.ts";
 import { sought } from "../shared/query.ts";
 import type { Article } from "../shared/types.ts";
 import { bestAccount } from "../shared/accounts.ts";
+import { observeArt } from "./art.ts";
 import { addressOf } from "./address.ts";
 import { summaryButton } from "./briefing.ts";
+import { illustrationFor, subjectOf, type Illustration } from "./editorial.ts";
+import { icon } from "./icons.ts";
 import { h, plural } from "./dom.ts";
 import { age, marked, namesOf, Pages, picture, starButton } from "./parts.ts";
 import { headline, isForeign, isSaved, sameStory, summaryOf, visibleStory, type Moment, type Standing, type State } from "./state.ts";
@@ -89,6 +92,7 @@ export class StoryList {
     const listed = moment.listed.slice(0, this.pages.shown);
     const words = state.view === "search" ? sought(state.query.q) : [];
     const rows: typeof this.rows = new Map();
+    const recent = new Map<Illustration, number>();
     for (const [i, standing] of listed.entries()) {
       const { key } = standing.story;
       const large = i === 0 && state.view === "home" && state.tab !== "saved";
@@ -96,11 +100,13 @@ export class StoryList {
       const speed = standing.outlets >= 3 && end - moment.period.from >= 2 * HOUR && (!state.data?.coveredFrom || state.data.coveredFrom <= end - 2 * HOUR)
         ? pace(standing.seen, end) : null;
       const breaking = speed?.breaking ? speed.recent : 0;
-      const signature = this.signature(state, standing, moment.now, large, words, breaking);
+      const subject = subjectOf(visibleStory(standing));
+      const illustration = illustrationFor(subject, recent, i);
+      const signature = this.signature(state, standing, moment.now, large, words, breaking) + illustration;
       const known = this.rows.get(key);
       if (known?.source === standing.story && known.signature === signature) rows.set(key, known);
       else {
-        const element = this.row(state, standing, moment.now, large, words, breaking);
+        const element = this.row(state, standing, moment.now, large, words, breaking, subject.label, illustration);
         // A new row takes over the focus of the one it replaces.
         const focused = known?.element.contains(document.activeElement) ? document.activeElement?.className : undefined;
         known?.element.replaceWith(element);
@@ -119,6 +125,7 @@ export class StoryList {
     const keep = new Set<Element>(wanted);
     for (const child of [...this.root.children]) if (!keep.has(child)) child.remove();
     for (const [i, element] of wanted.entries()) if (this.root.children[i] !== element) this.root.insertBefore(element, this.root.children[i] ?? null);
+    observeArt(this.root);
     this.pages.watch(this.root, moment.listed.length);
   }
 
@@ -132,7 +139,7 @@ export class StoryList {
       this.events.prefers(story.lead), state.country, state.english, state.summaries.size, state.aiAvailable && !isSaved(state), breaking]);
   }
 
-  private row(state: State, standing: Standing, now: number, large: boolean, words: string[], breaking: number): HTMLLIElement {
+  private row(state: State, standing: Standing, now: number, large: boolean, words: string[], breaking: number, section: string, illustration: Illustration | null): HTMLLIElement {
     const { seen, outlets, countries, gained } = standing;
     const story = visibleStory(standing);
     const { prefers } = this.events;
@@ -143,24 +150,29 @@ export class StoryList {
     const account = bestAccount(story, prefers);
     // A summary in another language says nothing under an English headline.
     const summary = account && !(translated && isForeign(account) && !state.summaries.has(account.url)) ? summaryOf(state, account) : "";
-    const meta = h(
-      "p",
-      { className: "meta" },
-      breaking > 0 && h("b", { className: "breaking", title: "Coverage grew across multiple countries and headlines" }, `Breaking · ${breaking} new outlets in 1h`),
+    const kicker = h("div", { className: "kicker" },
+      h("span", { className: "section-label" }, section),
       age(seen[0]?.seenAt ?? null, now),
-      h("span", null, namesOf(seen, story.lead, prefers)),
-      translated && h("span", null, `Translated from ${story.lead.language}`),
-      countries > 1 && h("span", null, `${countries} countries`),
-      countries === 1 && outlets === 1 && h("span", null, story.lead.country),
-      gained !== null && gained > 0 && h("b", { className: "gained" }, `${plural(gained, "new report")} since you read it`),
+      breaking > 0 && h("b", { className: "breaking", title: "Coverage grew across multiple countries and headlines" }, `Breaking · ${breaking} new outlets in 1h`),
+    );
+    const publishers = namesOf(seen, story.lead, prefers);
+    const sources = outlets > 1 ? plural(outlets, "outlet") : publishers;
+    const geography = countries > 1 ? plural(countries, "country", "countries") : story.lead.country;
+    const meta = h(
+      "div",
+      { className: "meta" },
       state.aiAvailable && !isSaved(state) && seen.length > 0 && summaryButton(state, standing),
+      h("span", { className: "byline", title: publishers }, icon("outlets"), sources, geography && ` · ${geography}`),
+      translated && h("span", null, `Translated from ${story.lead.language}`),
+      gained !== null && gained > 0 && h("b", { className: "gained" }, `${plural(gained, "new report")} since you read it`),
       starButton(sameStory(state.kept, story) !== undefined, () => this.events.keep(standing)),
     );
     const element = h(
       "li",
       { className: `story${large ? " is-large" : ""}${gained === 0 ? " is-read" : ""}` },
-      h("div", { className: "story-text" }, h("h3", null, link), summary !== "" && h("p", { className: "story-summary", dir: "auto" }, ...marked(summary, words)), meta),
-      picture(story, large ? "large" : "small"),
+      h("div", { className: "story-text" }, kicker, h("h3", { className: title.length > 95 ? "long-title" : "" }, link),
+        summary !== "" && h("p", { className: "story-summary", dir: "auto" }, ...marked(summary, words)), meta),
+      picture(story, large ? "large" : "small", illustration),
     );
     element.dataset.key = story.key;
     return element;

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{{name}}</title>
   <meta name="description" content="See which stories the world's news outlets are covering, where, and how they spread, using live GDELT data.">
   <!-- head -->
@@ -10,6 +10,10 @@
   <link rel="alternate" type="application/rss+xml" title="Each day" href="/daily.xml"><!-- /feeds -->
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#fcfbf8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#10161c" media="(prefers-color-scheme: dark)">
   <script src="{{theme}}"></script>
   <link rel="preload" href="{{title-font}}" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="{{text-font}}" as="font" type="font/woff2" crossorigin>
@@ -25,8 +29,9 @@
     <form id="search" role="search">
       <button id="submit" class="plain" type="submit" data-icon="search" aria-label="Search"></button>
       <label class="visually-hidden" for="q">Search the news</label>
-      <input id="q" name="q" type="search" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Search the news">
+      <input id="q" name="q" type="search" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Search news and topics">
       <span id="fresh" hidden></span>
+      <kbd aria-hidden="true">/</kbd>
       <button id="advanced" type="button" data-icon="filters" aria-label="Advanced search"><span>Advanced</span></button>
       <div id="suggest" hidden></div>
     </form>
@@ -35,7 +40,7 @@
       <button id="outlets" class="plain" type="button" data-icon="outlets" aria-label="Your outlets"></button>
       <button id="share" class="plain" type="button" data-icon="share" aria-label="Share or export"></button>
       <button id="help" class="plain" type="button" data-icon="help" aria-label="How to use this page"></button>
-      <button id="theme" class="plain" type="button" data-icon="theme" aria-label="Switch theme"></button>
+      <button id="theme" class="plain" type="button" data-icon="moon" aria-label="Switch theme"></button>
     </div>
     <div class="navigation">
       <nav id="tabs" aria-label="Sections"></nav>
@@ -52,18 +57,28 @@
   <div id="page">
     <main id="main" tabindex="-1">
       <div id="list-page">
-        <div class="heading">
-          <h2 id="title">Loading</h2>
-          <button id="save" type="button" class="outline" aria-pressed="false" hidden></button>
-        </div>
-        <p id="status-line"><span id="status"></span> <span class="together"><button id="about" class="link" type="button" aria-haspopup="dialog">How complete is this?</button> <button id="refresh" class="plain small" type="button" data-icon="refresh" aria-label="Check for newer articles"></button></span> <!-- feeds --><a id="days" class="link" href="/day">Day by day</a><!-- /feeds --></p>
-        <p id="summary" class="visually-hidden" aria-live="polite"></p>
-        <button id="query-info" type="button" class="quiet" hidden></button>
-        <div class="filter-bar">
-          <fieldset id="rank" class="segments">
-            <legend class="visually-hidden">Order of stories</legend>
-          </fieldset>
-          <button id="filters-toggle" type="button" data-icon="filters" aria-controls="filters" aria-expanded="true">Filters</button>
+        <noscript>
+          <p>Enable JavaScript for live search, AI summaries and the globe.<!-- feeds --> You can also <a href="/day">read the day’s top stories</a> or follow the <a href="/feed.xml">news feed</a>.<!-- /feeds --></p>
+        </noscript>
+        <div class="editions">
+          <div class="heading">
+            <h2 id="title">Loading</h2>
+            <button id="digest" class="summarize" type="button" data-icon="sparkles" aria-haspopup="dialog" hidden>AI briefing</button>
+            <button id="save" type="button" class="outline" aria-pressed="false" hidden></button>
+          </div>
+          <div class="edition-info">
+            <!-- feeds --><a id="days" class="edition-date" href="/day" aria-label="Day by day"><span data-icon="calendar"></span><time id="today">Day by day</time></a><!-- /feeds -->
+            <p id="status-line"><span id="status"></span> <span class="together"><button id="about" class="plain small" type="button" data-icon="info" aria-label="How complete is this?" aria-haspopup="dialog"></button> <button id="refresh" class="plain small" type="button" data-icon="refresh" aria-label="Check for newer articles"></button></span></p>
+          </div>
+          <p id="summary" class="visually-hidden" aria-live="polite"></p>
+          <button id="query-info" type="button" class="quiet" hidden></button>
+          <div class="filter-bar">
+            <select id="sort-mobile" aria-label="Order stories"></select>
+            <fieldset id="rank" class="segments">
+              <legend class="visually-hidden">Order of stories</legend>
+            </fieldset>
+            <button id="filters-toggle" type="button" data-icon="filters" aria-controls="filters" aria-expanded="true">Filters</button>
+          </div>
         </div>
         <div id="filter-slot">
         <div id="filters">
@@ -88,9 +103,11 @@
 
     <aside id="side" aria-label="Where and when">
       <div class="side-head">
+        <div class="coverage-controls"><strong>Coverage</strong>
         <div class="projection" role="group" aria-label="Map projection">
           <button type="button" id="sphere" aria-pressed="true">Globe</button>
           <button type="button" id="flat" aria-pressed="false">Map</button>
+        </div>
         </div>
         <h2 id="shown"></h2>
         <p id="extent"></p>
@@ -106,6 +123,7 @@
         <button id="expand" class="plain" type="button"></button>
         <button id="follow" class="outline" type="button" hidden>Follow the story</button>
       </div>
+      <div class="place-heading"><span>Publisher country</span><span>Outlets</span></div>
       <section id="places" aria-label="Countries reporting"></section>
       <section id="dock" aria-label="Time">
         <ul class="ages" aria-label="Colours">
@@ -118,8 +136,16 @@
   </div>
 
   <footer>
-    <p>News data from <a href="https://www.gdeltproject.org/" target="_blank" rel="noopener">the GDELT Project</a>. Headlines and summaries belong to the outlets they link to. <!-- removal --></p>
-    <p>What you read, save or hide is kept in this browser only. <!-- feeds -->Feeds: <a href="/feed.xml">big stories</a>, <a href="/daily.xml">each day</a>. <!-- /feeds --><a href="/licenses.txt">Licences</a></p>
+    <div class="footer-top">
+      <a href="/" data-go class="footer-brand"><img src="/favicon.svg" alt="" width="24" height="24">{{name}}</a>
+      <nav aria-label="More ways to read">
+        <button class="link" type="button" id="install-app" hidden>Install app</button>
+        <!-- feeds --><a href="/day">Day by day</a><a href="/feed.xml">Top stories RSS</a><a href="/daily.xml">Daily RSS</a><!-- /feeds -->
+        <a href="/licenses.txt">Licences</a>
+      </nav>
+    </div>
+    <p>News data from <a href="https://www.gdeltproject.org/" target="_blank" rel="noopener">the GDELT Project</a>. Headlines and excerpts belong to their publishers. Thematic illustrations are AI-generated. <!-- removal --></p>
+    <p>Reading history, saved stories and outlet preferences stay in this browser.</p>
   </footer>
 
   <dialog id="outlet-popup" aria-label="Outlet options">
@@ -181,6 +207,12 @@
     <div class="dialog-head"><h2 id="analysis-title">Coverage analytics</h2><button class="plain" type="button" data-close data-icon="close" aria-label="Close"></button></div>
     <div id="analysis-content"></div>
   </dialog>
+  <dialog id="digest-dialog" aria-labelledby="digest-title" class="panel">
+    <div class="dialog-head"><h2 id="digest-title"><span data-icon="sparkles"></span>AI briefing</h2><button class="plain" type="button" data-close data-icon="close" aria-label="Close"></button></div>
+    <p id="digest-status" role="status" class="brief-note"></p>
+    <ol id="digest-list"></ol>
+  </dialog>
+
   <dialog id="briefing-dialog" aria-labelledby="briefing-title" class="panel">
     <div class="dialog-head"><h2 id="briefing-title"><span data-icon="sparkles"></span>AI summary</h2><button class="plain" type="button" data-close data-icon="close" aria-label="Close"></button></div>
     <div id="briefing-content"></div>
@@ -195,6 +227,7 @@
       <input id="share-link" readonly>
       <button id="copy" class="solid" type="button">Copy link</button>
     </div>
+    <button id="share-device" type="button" data-icon="share" hidden>Share with another app</button>
     <p class="links" id="share-links"></p>
     <h3 id="export-title">Download</h3>
     <div class="row">
@@ -224,11 +257,15 @@
       <dt>Outlets</dt>
       <dd>Use the three dots beside a report to prefer or hide its outlet. Preferred outlets supply the headline and summary where they can, and hidden ones disappear.</dd>
       <dt>Your topics</dt>
-      <dd>Save a search, and its newest stories appear on the home page. The star beside a story keeps it under <b>Saved</b>, also after it has left the news.</dd>
+      <dd>Save a search, and its newest stories appear on the home page. The bookmark beside a story keeps it under <b>Saved</b>, also after it has left the news.</dd>
       <!-- feeds --><dt>Day by day</dt>
       <dd>The most widely reported stories of each day have a page. To follow them in a news reader, use the feeds at the foot of the page.</dd><!-- /feeds -->
+      <dt>Install and read offline</dt>
+      <dd>Use your browser’s install or Add to Home Screen option. Once the offline reader is ready, saved headlines and excerpts stay available on this device without a connection. Full reports open at their publishers when you’re online.</dd>
+      <dt>AI summaries</dt>
+      <dd>When available, choose <b>AI summary</b> to compare up to eight reports or <b>AI briefing</b> to catch up on five stories. The local model selects headlines and complete passages from the sources in their original languages. Check the publisher links for context and corrections.</dd>
       <dt>Pictures</dt>
-      <dd>Turn them all off or on above the list. Drawings only show the subject of a story. A story taken up around the world also has a map: the country where it was first seen is yellow, and the others are white. That may not be where it happened.</dd>
+      <dd>Show or hide pictures in <b>Filters</b>. Thematic illustrations are AI-generated and represent a topic. They do not depict actual events. A story taken up around the world also has a map: the country where it was first seen is yellow, and the others are white. That may not be where it happened.</dd>
       <dt>Globe</dt>
       <dd>Lit countries have outlets reporting the story you point at, which may not be where it happened. Taller beams mean more outlets. Select a country to see only its outlets. The shading is daylight at the time shown.</dd>
       <dt>Time</dt>
@@ -251,6 +288,5 @@
   </dialog>
 
   <div id="toast" role="status"></div>
-  <noscript>This page needs JavaScript to draw the globe and load articles.</noscript>
 </body>
 </html>

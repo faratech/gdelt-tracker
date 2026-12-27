@@ -1,11 +1,12 @@
 import { briefingSources } from "../shared/briefing.ts";
 import { idOf } from "../shared/links.ts";
 import { paramsFromQuery } from "../shared/query.ts";
-import type { Briefing, ErrorResponse } from "../shared/types.ts";
+import type { Article, Briefing, ErrorResponse } from "../shared/types.ts";
+import { addressOf } from "./address.ts";
 import { byId, h, plural } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { sourceLink } from "./report.ts";
-import { headline, visibleStory, type Standing, type State } from "./state.ts";
+import { headline, isSaved, visibleStory, type Standing, type State } from "./state.ts";
 
 export function summaryButton(state: State, focus: Standing): HTMLButtonElement {
   const button = h("button", { type: "button", className: "summarize", ariaHasPopup: "dialog" }, icon("sparkles"), "AI summary");
@@ -13,14 +14,58 @@ export function summaryButton(state: State, focus: Standing): HTMLButtonElement 
   return button;
 }
 
-function openBriefing(state: State, focus: Standing): void {
-  const dialog = byId("briefing-dialog", HTMLDialogElement);
-  const area = byId("briefing-content", HTMLDivElement);
+interface Point {
+  text: string;
+  sources: Article[];
+  kind?: "headline" | "excerpt";
+}
+
+class SummaryError extends Error {}
+
+/** Capture the visible sources and query before the feed can update. */
+function prepare(state: State, focus: Standing) {
   const local = state.aiLocal;
   const sources = briefingSources(visibleStory(focus).lead, focus.seen);
   const index = new Map(sources.map((a) => [idOf(a.url), a]));
   const params = state.view === "search" ? paramsFromQuery(state.query) : new URLSearchParams({ story: idOf(focus.story.key) });
   for (const id of index.keys()) params.append("source", id);
+  const request = async (signal: AbortSignal): Promise<Point[]> => {
+    const response = await fetch(`/api/summary?${params}`, { method: "POST", headers: { "X-GDELT-Request": "summary" }, signal });
+    if (!response.ok) {
+      const failure = await response.json() as ErrorResponse;
+      throw new SummaryError(failure.error.message);
+    }
+    const result = await response.json() as Briefing;
+    if (!result.points.length || result.points.length > 3) throw new Error();
+    return result.points.map(({ text, sources, kind }) => {
+      if (!sources.length || !text.trim()) throw new Error();
+      const cited = sources.map((id) => {
+        const source = index.get(id);
+        if (!source) throw new Error();
+        // The publisher may have corrected an article since the list loaded.
+        if (local && !(kind === "excerpt" ? source.summary : source.title).includes(text)) throw new Error();
+        return source;
+      });
+      return { text, sources: cited, kind };
+    });
+  };
+  return { sources, request };
+}
+
+function citations(point: Point): HTMLElement {
+  const links = point.sources.map((source) => {
+    const link = sourceLink(source, source.domain);
+    link.title = source.title;
+    return link;
+  });
+  return h("div", { className: "citations" }, ...links, point.kind && h("span", null, point.kind === "headline" ? "Headline" : "Excerpt"));
+}
+
+function openBriefing(state: State, focus: Standing): void {
+  const dialog = byId("briefing-dialog", HTMLDialogElement);
+  const area = byId("briefing-content", HTMLDivElement);
+  const local = state.aiLocal;
+  const { sources, request } = prepare(state, focus);
   const status = h("p", { role: "status", className: "helper brief-status" });
   const run = h("button", { type: "button", className: "solid" }, "Generate summary");
   const output = h("ol", { className: "brief-points" });
@@ -30,7 +75,7 @@ function openBriefing(state: State, focus: Standing): void {
     h("ol", null, ...sources.map((a) => h("li", null, sourceLink(a, a.title), a.summary && h("p", { dir: "auto" }, a.summary), h("p", { className: "caption" }, a.domain)))));
   const basis = sources.some((a) => a.summary) ? "headlines and excerpts" : "headlines only";
   const note = h("p", { className: "brief-note" }, local
-    ? `AI selected these passages from ${plural(sources.length, "report")}. Wording is the publishers’ own. Details may change.`
+    ? `AI selects key passages from ${plural(sources.length, "report")} in the publishers’ own words. Details may change.`
     : `Based on ${basis} from ${plural(sources.length, "report")}. AI can make mistakes. Check the sources.`);
   const loading = h("div", { className: "brief-loading", ariaHidden: "true", hidden: true }, h("i", null), h("i", null), h("i", null));
   area.replaceChildren(h("h3", { dir: "auto" }, headline(state, sources[0]!).title), about, loading, output, status, run, note, list);
@@ -46,35 +91,16 @@ function openBriefing(state: State, focus: Standing): void {
       status.textContent = "Still working. You can review the sources below while you wait.";
     }, 10_000);
     try {
-      const response = await fetch(`/api/summary?${params}`, { method: "POST", headers: { "X-GDELT-Request": "summary" }, signal: controller.signal });
-      if (!response.ok) {
-        const failure = await response.json() as ErrorResponse;
-        status.textContent = failure.error.message;
-        return;
-      }
-      const result = await response.json() as Briefing;
-      if (!result.points.length) throw new Error();
+      const points = await request(controller.signal);
       const title = area.querySelector("h3")!;
-      const rows = result.points.map(({ text, sources, kind }) => {
-        if (!sources.length || !text.trim()) throw new Error();
-        const links = sources.map((id) => {
-          const source = index.get(id);
-          if (!source) throw new Error();
-          // A publisher may have corrected an article since the list loaded.
-          if (local && !(kind === "excerpt" ? source.summary : source.title).includes(text)) throw new Error();
-          const link = sourceLink(source, source.domain);
-          link.title = source.title;
-          return link;
-        });
-        return h("li", null, h("p", { dir: "auto" }, text), h("div", { className: "citations" }, ...links, kind && h("span", null, kind === "headline" ? "Headline" : "Excerpt")));
-      });
-      if (result.points.some((p) => p.text === title.textContent)) title.hidden = true;
+      const rows = points.map((point) => h("li", null, h("p", { dir: "auto" }, point.text), citations(point)));
+      if (points.some((p) => p.text === title.textContent)) title.hidden = true;
       output.replaceChildren(...rows);
       status.classList.add("visually-hidden");
       status.textContent = "Summary ready. Each point links to its sources.";
       about.hidden = true;
-    } catch {
-      status.textContent = "Could not load a summary with sources. Please try again.";
+    } catch (error) {
+      status.textContent = error instanceof SummaryError ? error.message : "Could not load a summary with sources. Please try again.";
     } finally {
       window.clearTimeout(slow);
       loading.hidden = true;
@@ -87,4 +113,50 @@ function openBriefing(state: State, focus: Standing): void {
   // Only the reader's explicit click starts inference. External providers
   // retain the additional disclosure and confirmation inside the dialog.
   if (local) run.click();
+}
+
+/** A short read across the current edition. Work in sequence so another
+ * visitor can still use the model. Closing the dialog stops further requests. */
+export async function readDigest(state: State, listed: Standing[]): Promise<void> {
+  if (!state.aiLocal || isSaved(state)) return;
+  const dialog = byId("digest-dialog", HTMLDialogElement);
+  const list = byId("digest-list", HTMLOListElement);
+  const status = byId("digest-status", HTMLParagraphElement);
+  const controller = new AbortController();
+  const stories = listed.filter((s) => s.seen.length).slice(0, 5).map((focus) => {
+    const { lead, key } = visibleStory(focus);
+    const { title } = headline(state, lead);
+    const url = addressOf(state, { story: idOf(key), title: lead.title });
+    const link = h("a", { href: url, dir: "auto" }, title);
+    link.dataset.go = "";
+    link.addEventListener("click", (event) => {
+      if (!event.metaKey && !event.ctrlKey && !event.shiftKey && event.button === 0) dialog.close();
+    });
+    const output = h("div", { className: "digest-point" }, h("div", { className: "brief-loading", ariaHidden: "true" }, h("i", null), h("i", null)));
+    const item = h("li", null, h("h3", null, link), output);
+    return { ...prepare(state, focus), item, title, output, lead };
+  });
+  if (!stories.length) return;
+  status.textContent = `Selecting key passages from ${plural(stories.length, "story", "stories")}…`;
+  list.replaceChildren(...stories.map((s) => s.item));
+  dialog.addEventListener("close", () => {
+    controller.abort();
+    list.replaceChildren();
+  }, { once: true });
+  dialog.showModal();
+  let count = 0;
+  for (const entry of stories) {
+    if (controller.signal.aborted) return;
+    try {
+      const points = await entry.request(controller.signal);
+      const point = points.find((p) => p.text !== entry.title && p.kind === "excerpt") ?? points.find((p) => p.text !== entry.title) ?? points[0]!;
+      entry.output.replaceChildren(...(point.text === entry.title ? [] : [h("p", { dir: "auto" }, point.text)]), citations(point));
+      count += entry.sources.length;
+    } catch {
+      entry.output.replaceChildren(h("p", { className: "caption" }, "Summary unavailable. ", sourceLink(entry.lead, `Read at ${entry.lead.domain}`)));
+    }
+  }
+  if (!controller.signal.aborted) status.textContent = count
+    ? `${plural(stories.length, "story", "stories")} · AI selected passages from ${plural(count, "report")} in the publishers’ own words.`
+    : "Summaries are unavailable. Open a headline for full coverage.";
 }

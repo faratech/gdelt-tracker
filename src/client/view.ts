@@ -28,6 +28,8 @@ export const el = {
   fresh: byId("fresh", HTMLSpanElement),
   suggest: byId("suggest", HTMLDivElement),
   save: byId("save", HTMLButtonElement),
+  digest: byId("digest", HTMLButtonElement),
+  sortMobile: byId("sort-mobile", HTMLSelectElement),
   theme: byId("theme", HTMLButtonElement),
   tabs: byId("tabs", HTMLElement),
   main: byId("main", HTMLElement),
@@ -150,6 +152,7 @@ export class PageView {
     if (document.activeElement !== el.q) el.q.value = home ? "" : state.query.q;
     document.body.classList.toggle("globe-full", state.globe);
     document.body.classList.toggle("no-pictures", !state.pictures);
+    document.body.classList.toggle("home-feed", home && !reading);
     document.body.setAttribute("aria-busy", String(state.loading));
     el.progress.hidden = !state.loading && !state.adding;
     el.refresh.disabled = state.loading;
@@ -188,7 +191,8 @@ export class PageView {
     const charted = (story ? story.story.articles : candidates(state).flatMap((s) => s.articles)).filter(passes(state, "time"));
     this.dock.update(state, charted, period, now);
 
-    el.shown.textContent = story ? headline(state, visibleStory(story).lead).title : state.globe ? this.heading() : "Where these stories are reported";
+    el.shown.textContent = story ? headline(state, visibleStory(story).lead).title : state.globe ? this.heading() : "Global coverage";
+    el.shown.classList.toggle("story-shown", !!story);
     el.shown.dir = "auto";
     const { outlets, where } = extent(story ? story.seen : ranked.flatMap((s) => s.seen));
     el.extent.textContent = outlets === 0 ? (state.data ? "No reports" : "") : `${plural(outlets, "outlet")} ${where}`;
@@ -261,7 +265,7 @@ export class PageView {
       if (story.key === selected) link.setAttribute("aria-current", "true");
       return link;
     });
-    el.readingList.replaceChildren(h("h3", null, this.heading()), ...rows);
+    el.readingList.replaceChildren(h("h2", null, this.heading()), ...rows);
     const selectedRow = rows[at - start];
     el.readingList.scrollTop = selectedRow && selectedRow.offsetTop + selectedRow.offsetHeight > el.readingList.clientHeight
       ? (rows[Math.max(0, at - start - 1)]?.offsetTop ?? 0) : 0;
@@ -270,6 +274,18 @@ export class PageView {
   private renderHeading(): void {
     const { state } = this;
     el.title.textContent = this.heading();
+    el.digest.hidden = !state.aiLocal || isSaved(state) || this.moment.listed.length < 2;
+    const today = document.getElementById("today");
+    if (today instanceof HTMLTimeElement) {
+      const date = new Date(this.moment.now);
+      const key = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+      if (today.dateTime !== key) {
+        today.dateTime = key;
+        const formatted = (length: "long" | "short") => date.toLocaleDateString("en", { weekday: length, month: length, day: "numeric" });
+        today.replaceChildren(h("span", { className: "full-date" }, formatted("long")), h("span", { className: "short-date" }, formatted("short")));
+        today.parentElement!.title = "Browse news by date";
+      }
+    }
     const filter = state.view === "search" ? filterLabel(state.query) : "";
     el.queryInfo.hidden = !filter;
     if (filter) el.queryInfo.textContent = `${filter} · Edit search`;
@@ -338,7 +354,14 @@ export class PageView {
     const home = state.view === "home";
     const ranks = RANKS[state.view];
     if (el.rank.dataset.view !== state.view) {
+      const filters = byId("filters", HTMLDivElement);
+      if (storage.get("filters-open") === null && filters.parentElement?.id === "filter-slot") {
+        filters.hidden = home;
+        byId("filters-toggle", HTMLButtonElement).setAttribute("aria-expanded", String(!home));
+      }
       el.rank.dataset.view = state.view;
+      el.sortMobile.replaceChildren(...ranks.map(([value, label]) => h("option", { value }, label)));
+      el.sortMobile.onchange = () => this.actions.setRank(el.sortMobile.value as Rank);
       el.rank.querySelectorAll("label").forEach((label) => label.remove());
       for (const [value, label] of ranks) {
         const input = h("input", { type: "radio", name: "rank", value });
@@ -346,6 +369,7 @@ export class PageView {
         el.rank.append(h("label", null, input, h("span", null, label)));
       }
     }
+    el.sortMobile.value = state.rank;
     for (const input of el.rank.querySelectorAll("input")) input.checked = input.value === state.rank;
     el.timespan.hidden = home || !!state.query.range;
     el.timespan.value = state.query.timespan;
@@ -407,7 +431,7 @@ export class PageView {
       if (state.loading && state.view === "search") parts.push("Looking for articles…");
     } else {
       const articles = moment.listed.reduce((sum, s) => sum + s.seen.length, 0);
-      if (data.sample) parts.push("Recorded articles about earthquakes, not live news.");
+      if (data.sample) parts.push("Recorded articles · Sample data.");
       if (data.stale) parts.push("GDELT is not answering, so this is an earlier result.");
       if (articles > 0) {
         summary.push(`${plural(moment.listed.length, "story", "stories")}, ${plural(articles, "article")}`);
@@ -451,7 +475,7 @@ export class PageView {
         return say("Saved stories are hidden", "All their outlets are hidden. Your saved copies are still in this browser.",
           button("Review outlets", () => byId("outlets", HTMLButtonElement).click(), true));
       }
-      if (state.kept.length === 0) return say("No saved stories yet", "Use the star beside a story to keep it here.", button("See the top stories", () => actions.goTo("top"), true));
+      if (state.kept.length === 0) return say("No saved stories yet", "Use the bookmark beside a story to keep it here.", button("See the top stories", () => actions.goTo("top"), true));
     } else if (!data) {
       if (state.failure) {
         const { title, advice } = explain(state.failure, state.retrying);

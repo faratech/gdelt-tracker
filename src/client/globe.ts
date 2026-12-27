@@ -81,7 +81,7 @@ export class Globe {
 
   /** Read the colours again after the theme changes. */
   setTheme(): void {
-    const style = getComputedStyle(document.documentElement);
+    const style = getComputedStyle(this.canvas);
     const read = (name: string): string => style.getPropertyValue(name).trim();
     this.paint = {
       new: read("--age-new"), recent: read("--age-recent"), older: read("--age-older"),
@@ -327,7 +327,7 @@ export class Globe {
   private drawBall(g: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
     const { paint } = this;
     const halo = g.createRadialGradient(cx, cy, r * 0.96, cx, cy, r * 1.16);
-    halo.addColorStop(0, `${paint.rim}70`);
+    halo.addColorStop(0, `${paint.rim}4d`);
     halo.addColorStop(1, `${paint.rim}00`);
     g.fillStyle = halo;
     g.beginPath();
@@ -346,6 +346,15 @@ export class Globe {
     g.beginPath();
     g.arc(cx, cy, r, 0, 7);
     g.fill();
+    const air = g.createRadialGradient(cx, cy, r * 0.76, cx, cy, r);
+    air.addColorStop(0, `${paint.rim}00`);
+    air.addColorStop(0.95, `${paint.rim}22`);
+    air.addColorStop(1, `${paint.rim}66`);
+    g.fillStyle = air;
+    g.fill();
+    g.strokeStyle = `${paint.rim}80`;
+    g.lineWidth = 0.8;
+    g.stroke();
   }
 
   private drawBeams(g: CanvasRenderingContext2D, time: number, cx: number, cy: number, r: number, w: number): void {
@@ -353,11 +362,15 @@ export class Globe {
     const { places, now, country, playing } = this.view;
     const most = Math.max(1, ...places.map((p) => p.outlets));
     const width = Math.max(4, Math.min(9, r * 0.02));
+    const box = this.stage.getBoundingClientRect();
+    const outer = this.canvas.getBoundingClientRect();
+    const ceiling = box.top - outer.top + 12;
     const beams = places
       .map((p) => {
         const [x, y, z] = this.turn(positionOf(p.name));
         const [bx, by] = [cx + x * r, cy - y * r];
-        return { ...p, z, x: bx, y: by, top: by - r * (0.03 + 0.42 * (p.outlets / most)) };
+        const height = r * (0.03 + 0.42 * (p.outlets / most));
+        return { ...p, z, x: bx, y: by, top: Math.min(by, Math.max(ceiling, by - height)) };
       })
       .filter((p) => p.z > 0.04)
       .sort((a, b) => a.z - b.z);
@@ -396,19 +409,23 @@ export class Globe {
 
     // Name the largest that have room.
     const taken: { x: number; y: number; wide: number }[] = [];
-    const box = this.stage.getBoundingClientRect();
-    const outer = this.canvas.getBoundingClientRect();
-    const right = Math.min(w, box.right - outer.left + 28) - 12;
-    g.font = `600 14px ${getComputedStyle(document.body).fontFamily}`;
+    const left = Math.max(0, box.left - outer.left - 28) + 8;
+    const right = Math.min(w, box.right - outer.left + 28) - 10;
+    g.font = `550 ${w < 440 ? 12 : 14}px ${getComputedStyle(document.body).fontFamily}`;
     g.textBaseline = "middle";
     g.lineJoin = "round";
     for (const p of beams.filter((b) => b.z > 0.25).sort((a, b) => b.outlets - a.outlets)) {
       if (taken.length >= (w <= NARROW ? 3 : 6)) break;
       const text = `${p.name}  ${p.outlets.toLocaleString()}`;
       const wide = g.measureText(text).width;
-      const [x, y] = [p.x + 12, p.top];
-      const hit = taken.some((t) => x < t.x + t.wide + 8 && x + wide + 8 > t.x && Math.abs(y - t.y) < 22);
-      if (hit || x + wide > right || y < box.top - outer.top) continue;
+      const y = p.top;
+      if (y < ceiling || y > box.bottom - outer.top - 9) continue;
+      // Try both sides of the beam. Leave the expand button unobscured.
+      const bound = !this.zooms && y < ceiling + 32 ? right - 38 : right;
+      const x = [p.x + 11, p.x - wide - 11].find((start) =>
+        start >= left && start + wide <= bound &&
+        !taken.some((t) => start < t.x + t.wide + 8 && start + wide + 8 > t.x && Math.abs(y - t.y) < 22));
+      if (x === undefined) continue;
       taken.push({ x, y, wide });
       g.strokeStyle = paint.paper;
       g.lineWidth = 5;

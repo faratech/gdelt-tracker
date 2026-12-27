@@ -205,9 +205,19 @@ export function groupStories(articles: Iterable<Article>, translations?: Readonl
 
 const time = (article: Article): number => article.seenAt ?? 0;
 
-/** Chains print one text in many papers, so different headlines count for more than copies. */
+/** Use the first report per outlet, matching the public list. Each doubling
+ * of repeated coverage adds just half the weight of a different headline. */
 export function reach(articles: Article[], countries: number): number {
-  return new Set(articles.map((a) => a.title.toLowerCase())).size * Math.sqrt(countries);
+  const outlets = new Set<string>();
+  const titles = new Set<string>();
+  for (let i = articles.length - 1; i >= 0; i--) {
+    const article = articles[i]!;
+    if (outlets.has(article.domain)) continue;
+    outlets.add(article.domain);
+    titles.add(article.title.toLowerCase());
+  }
+  const repeats = outlets.size - titles.size;
+  return (titles.size + 0.5 * Math.log2(1 + repeats)) * Math.sqrt(countries);
 }
 
 /** @param prefers Outlets to take the headline from, where they have the story. */

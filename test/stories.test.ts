@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { topStories } from "../src/server/top.ts";
-import { groupStories, headlineWords } from "../src/shared/stories.ts";
+import { groupStories, headlineWords, reach } from "../src/shared/stories.ts";
 import type { Article } from "../src/shared/types.ts";
 
 let next = 0;
@@ -86,6 +86,23 @@ describe("top stories", () => {
       ...spread(["Court bans smart glasses over privacy fears", "Smart glasses banned by court over privacy", "Privacy fears: court bans smart glasses sale"]),
     ]);
     assert.deepEqual(top.map((s) => /glasses|bridge/.exec(s[0]?.title ?? "")?.[0]), ["glasses", "bridge"]);
+  });
+
+  it("gives repeated publication some weight without letting a wire copy outrank distinct reports", () => {
+    const same = spread(["Governor opens a new library"]);
+    const varied = spread(["City library opens", "Governor opens library", "New library welcomes readers"]);
+    assert.ok(reach(same, 3) > reach(same.slice(0, 3), 3));
+    assert.ok(reach(same, 3) < reach(varied, 3));
+    assert.equal(reach([{ ...same[0]!, title: "Another update" }, ...same], 3), reach(same, 3));
+  });
+
+  it("leaves invitations to lead lawsuits out of the front page but keeps news of a filing", async () => {
+    const { top } = await topStories([
+      ...spread(["ACME investors have opportunity to lead ACME securities fraud lawsuit"]),
+      ...spread(["Investors file new lawsuit after port collapse"]),
+    ]);
+    assert.equal(top.length, 1);
+    assert.match(top[0]![0]!.title, /file new lawsuit/);
   });
 
   it("joins stories told in different words", async () => {

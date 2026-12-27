@@ -144,6 +144,13 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
 
   switch (url.pathname) {
+    case "/manifest.webmanifest":
+      return sendText(req, res, 200, "application/manifest+json; charset=utf-8", JSON.stringify({
+        name: site.name, short_name: site.name, id: "/", start_url: "/", scope: "/", display: "standalone",
+        description: "Follow global news, compare sources and save stories to read offline.",
+        theme_color: "#0c2030", background_color: "#fcfbf8",
+        icons: [192, 512].map((size) => ({ src: `/icon-${size}.png`, sizes: `${size}x${size}`, type: "image/png", purpose: "any maskable" })),
+      }));
     case "/api/news":
       return news(req, res, url.searchParams);
     case "/api/top":
@@ -204,6 +211,11 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (day && isDay(day) && pages && days) return dayHtml(req, res, day, pages, days);
   const pictured = /^\/preview\/([0-9a-z]{1,12})\.png$/.exec(url.pathname)?.[1];
   if (pictured) return preview(req, res, pictured);
+  // Start the front page request alongside the app bundle. A search or saved
+  // view has its own data and must not request the front page speculatively.
+  if (req.method === "GET" && url.pathname === "/" && !url.search && (archive || sample)) {
+    res.setHeader("Link", "</api/top>; rel=preload; as=fetch; crossorigin");
+  }
   if (!serveAsset(assets, url.pathname, req, res)) {
     throw new NewsError("not_found", "There is nothing at this address.");
   }

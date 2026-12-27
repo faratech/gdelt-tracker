@@ -268,6 +268,7 @@ const checks = [
     const name = await openStory(page);
     await page.click("#back");
     assert.match(await rowOf(page, name).getAttribute("class"), /is-read/);
+    if (!(await page.locator("#hide-read").isVisible())) await page.click("#filters-toggle");
     await page.check("#hide-read");
     assert.equal(await cards(page).count(), all - 1);
     await page.route("**/api/top*", async (route) => {
@@ -523,10 +524,10 @@ const checks = [
   ["the theme follows the system until it is changed", { colorScheme: "dark" }, async (page) => {
     await open(page);
     const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    assert.equal(await background(), "rgb(13, 16, 38)");
+    assert.equal(await background(), "rgb(16, 22, 28)");
     await page.click("#theme");
     await page.reload();
-    assert.equal(await background(), "rgb(230, 233, 246)");
+    assert.equal(await background(), "rgb(252, 251, 248)");
   }],
 
   ["a phone shows the news first, without sideways scrolling", { viewport: { width: 360, height: 700 }, hasTouch: true }, async (page) => {

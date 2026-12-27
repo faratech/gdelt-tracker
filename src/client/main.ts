@@ -1,5 +1,7 @@
 import { findCountry } from "../shared/countries.ts";
 import { idOf } from "../shared/links.ts";
+import { setUpInstall } from "./install.ts";
+import { readDigest } from "./briefing.ts";
 import { setUpWatchlist } from "./watchlist.ts";
 import { setUpAnalytics } from "./analytics.ts";
 import { snapshot } from "./report.ts";
@@ -402,6 +404,7 @@ const builder = setUpSearch(state, search, () => {
   view.render();
 });
 const watchlist = setUpWatchlist(saved, search, () => builder.open(true));
+byId("digest", HTMLButtonElement).onclick = () => void readDigest(state, view.moment.listed);
 const capture = () => snapshot(state, view.moment);
 setUpAnalytics(capture, saved, watchlist.track);
 saved.onChange = () => {
@@ -464,6 +467,10 @@ setUpDialogs(
 );
 
 // ---- Controls --------------------------------------------------------------
+
+if (el.home.textContent === "GDELT tracker") {
+  el.home.lastChild?.replaceWith("GDELT ", h("span", { className: "brand-name" }, "tracker"));
+}
 
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-icon]")) {
   button.prepend(icon(button.dataset.icon as IconName));
@@ -579,6 +586,8 @@ el.english.addEventListener("change", () => {
 
 // ---- Theme -----------------------------------------------------------------
 
+setUpInstall();
+
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 
 function isDark(): boolean {
@@ -587,7 +596,7 @@ function isDark(): boolean {
 }
 
 function showTheme(): void {
-  setIcon(el.theme, "theme", isDark() ? "Use light colours" : "Use dark colours");
+  setIcon(el.theme, isDark() ? "sun" : "moon", isDark() ? "Use light colours" : "Use dark colours");
   view.globe.setTheme();
 }
 

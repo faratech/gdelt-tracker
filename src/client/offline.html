@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="light dark">
+  <title>Saved stories · {{name}}</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <script src="{{theme}}"></script>
+  <link rel="stylesheet" href="{{styles}}">
+  <script src="{{offline}}" defer></script>
+</head>
+<body class="offline">
+  <main>
+    <header>
+      <h1><a href="/"><img src="/favicon.svg" alt="" width="30" height="30">{{name}}</a></h1>
+      <button id="retry" class="outline" type="button">Try again</button>
+    </header>
+    <h2>Saved stories</h2>
+    <p id="offline-note" role="status">Live news is unavailable. Showing headlines and excerpts saved on this device.</p>
+    <ol id="saved-list"></ol>
+  </main>
+</body>
+</html>

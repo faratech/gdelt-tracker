@@ -2,7 +2,8 @@
 import { ageBand, formatAge } from "../shared/time.ts";
 import type { Story } from "../shared/stories.ts";
 import type { Article } from "../shared/types.ts";
-import { art, type Size } from "./art.ts";
+import type { Illustration } from "./editorial.ts";
+import { art, revealArt, type Size } from "./art.ts";
 import { h, plural } from "./dom.ts";
 import { icon } from "./icons.ts";
 
@@ -26,19 +27,21 @@ export function marked(text: string, words: string[]): (Node | string)[] {
 const PHOTOS = document.documentElement.dataset.photos !== "off";
 
 /** A story's photo. If one cannot be loaded, another report's is tried, and then the page draws a picture itself. */
-export function picture(story: Story, size: Size): HTMLElement | null {
+export function picture(story: Story, size: Size, illustration?: Illustration | null): HTMLElement | null {
   const sources = PHOTOS ? [...new Set([story.lead, ...story.articles].map((a) => a.image).filter((src) => src !== null))].slice(0, 4) : [];
   const [first] = sources;
-  if (!first) return art(story, size);
+  if (!first) return art(story, size, illustration);
   const image = h("img", { alt: "", loading: "lazy", decoding: "async", referrerPolicy: "no-referrer" });
   const frame = h("div", { className: `picture ${size}` }, image);
   const next = (): void => {
     sources.shift();
     if (sources[0]) image.src = sources[0];
     else {
-      const drawn = art(story, size);
-      if (drawn) frame.replaceWith(drawn);
-      else frame.classList.add("is-empty");
+      const drawn = art(story, size, illustration);
+      if (drawn) {
+        frame.replaceWith(drawn);
+        if (drawn.isConnected) revealArt(drawn);
+      } else frame.classList.add("is-empty");
     }
   };
   image.addEventListener("error", next);
@@ -78,7 +81,7 @@ export function outletButton(domain: string): HTMLButtonElement {
 }
 
 export function starButton(kept: boolean, onClick: () => void): HTMLButtonElement {
-  const button = h("button", { type: "button", className: "plain small star", title: kept ? "Remove from saved stories" : "Save this story" }, icon("star"));
+  const button = h("button", { type: "button", className: "plain small star", title: kept ? "Remove from saved stories" : "Save this story" }, icon("bookmark"));
   button.setAttribute("aria-label", button.title);
   button.setAttribute("aria-pressed", String(kept));
   button.addEventListener("click", onClick);

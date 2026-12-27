@@ -45,6 +45,14 @@ describe("summaries", () => {
     assert.equal(accounts(reports, (a) => a === reports[2])[0]?.article, reports[2], "a preferred outlet comes first");
   });
 
+  it("prefers a complete excerpt to a truncated lead while respecting preferred outlets", () => {
+    const cut = report({ summary: "A dam bursts near the northern town. City workers have been…" });
+    const full = report({ summary: "The dam near the northern town gave way after rain." });
+    const story = { ...toStory([cut, full]), lead: cut };
+    assert.equal(bestAccount(story), full);
+    assert.equal(bestAccount(story, (a) => a === cut), cut);
+  });
+
   it("lead with one about the story, not the outlet", () => {
     const about = report({ summary: "A dam near the town burst on Monday, and hundreds left." });
     assert.equal(bestAccount(toStory([report({ summary: "Example Media is the voice of the valley since 1950, on air and online every single day." }), about])), about);
@@ -116,6 +124,11 @@ describe("sections", () => {
     assert.deepEqual(sectionsOf([filed("sport"), filed("sport"), filed("news")]), ["sport"]);
     assert.ok(sectionsOf([report({ title: "Stock market falls as inflation rises" }), report({ title: "Inflation rises and stock market falls" })]).includes("business"));
     assert.deepEqual(sectionsOf([report(), report(), report()]), []);
+  });
+
+  it("distinguishes the television programme from Chelsea football coverage", () => {
+    assert.deepEqual(sectionsOf([report({ title: "Made in Chelsea star talks about next series" })]), ["culture"]);
+    assert.deepEqual(sectionsOf([report({ title: "Chelsea sign new midfielder" })]), ["sport"]);
   });
 
   it("take stories with fewer outlets than the top stories", async () => {

@@ -87,11 +87,14 @@ function widest(stories: Story[], count: number): Story[] {
 }
 
 const ROUTINE = /horoscope|crossword|wordle|lottery|obituar|weather (forecast|statement|advisory|alert)|last.minute|\bhints?\b.*\banswers?\b|\banswers?\b.*\bhints?\b|spangram|net worth|how to watch|viewing options|live stream|\bpreview\b|\bodds\b|predictions?\b|\binactives\b/i;
+// A replicated invitation to join a lawsuit can resemble independent reporting
+// on several different companies. These notices remain searchable in the archive.
+const SOLICITATION = /\b(investors?|shareholders?) (have|has) (an? |the )?opportunity to lead\b.{1,180}\b(lawsuit|class action)\b|\bsecurities lawsuit alert\b/i;
 const DATE_WORDS = /^(\d+\w*|january|february|march|april|june|july|august|september|october|november|december|\w+day|\w+sday|merry|happy|christma|christmas|year)$/;
 
 /** Some headlines appear everywhere without telling of any event. */
 function isNews(title: string): boolean {
-  return !ROUTINE.test(title) && [...headlineWords(title)].filter((w) => !DATE_WORDS.test(w)).length >= 3;
+  return !ROUTINE.test(title) && !SOLICITATION.test(title) && [...headlineWords(title)].filter((w) => !DATE_WORDS.test(w)).length >= 3;
 }
 
 /**
